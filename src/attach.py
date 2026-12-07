@@ -9,6 +9,7 @@ import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
 
+import activation as activation_mod
 import extract as ex
 
 ALLOWED_EXT = {".xlsx", ".csv", ".pdf", ".doc", ".docx"}
@@ -278,9 +279,9 @@ def _image_to_pdf(data: bytes, dest: str, ext: str) -> None:
 
 
 def _ocr_pdf(cfg, work_dir: str, pdf_path: str, on_progress=None) -> str:
-    token = (cfg.data.get("paddle_token") or "").strip()
+    token, ocr_base = activation_mod.resolve_ocr(cfg.data)
     if not token:
-        raise ValueError("扫描件需要先在设置中填入 PaddleOCR Token")
+        raise ValueError("扫描件需要先在设置中填入 PaddleOCR Token，或在「关于」中配置云端激活码")
     d = ex.Doc(key="att", dept="", rel_path=os.path.basename(pdf_path), abs_path=pdf_path)
     cache = os.path.join(work_dir, "ocr_cloud")
 
@@ -298,7 +299,7 @@ def _ocr_pdf(cfg, work_dir: str, pdf_path: str, on_progress=None) -> str:
         else:
             on_progress(min(pct, 95), f"识别 {done}/{total}")
 
-    if not ex.run_cloud_ocr(d, token, cache, on_progress=hook):
+    if not ex.run_cloud_ocr(d, token, cache, on_progress=hook, base_url=ocr_base):
         raise ValueError(d.note or "PaddleOCR 识别失败")
     return "\n\n".join(d.pages)
 

@@ -1,5 +1,9 @@
-import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue/dist/vue.esm-bundler.js'
+import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount, getCurrentInstance } from 'vue/dist/vue.esm-bundler.js'
 import { auiMessage as message } from './aui_components.js'
+import { pushUndoToast, clipUndoLabel } from './undo_toast.js'
+import { L, isEn, translateTextToEn, newsTitle, geoTitle, geoOutcome, geoTopOutcome } from './i18n.js'
+import { marketColorStore } from './quant/store.js'
+import { ProKlineV5, LightweightLiveChart } from './kline_drawing.js'
 import * as echarts from 'echarts/core'
 import {
   TreemapChart, LineChart, BarChart, PieChart, ScatterChart,
@@ -26,139 +30,188 @@ echarts.use([
 const STAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>'
 const STAR_FILL_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>'
 const SEARCH_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>'
+const COPY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>'
+const CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>'
+const BOARD_ADD_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.2"/><rect x="14" y="3" width="7" height="5" rx="1.2"/><rect x="3" y="16" width="7" height="5" rx="1.2"/><path d="M17.5 13v8"/><path d="M13.5 17h8"/></svg>'
+const DOWNLOAD_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>'
+const REFRESH_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>'
+const SETTINGS_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>'
+const PLAY_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4.75a1.25 1.25 0 0 1 1.9-1.07l11.25 7.25a1.25 1.25 0 0 1 0 2.14L7.9 20.32A1.25 1.25 0 0 1 6 19.25V4.75z"/></svg>'
+const FIT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'
+const INSIGHT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3z"/></svg>'
+const SPARKLE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3z"/></svg>'
+
+const REFRESH_POLICY_OPTS = [
+  { id: 'manual', label: '手动' },
+  { id: '1m', label: '1 分钟' },
+  { id: '5m', label: '5 分钟' },
+  { id: '15m', label: '15 分钟' },
+  { id: '1h', label: '1 小时' },
+  { id: '4h', label: '4 小时' },
+  { id: 'daily', label: '每日' },
+]
+const REFRESH_POLICY_LABELS = Object.fromEntries(REFRESH_POLICY_OPTS.map((x) => [x.id, x.label]))
+const REFRESH_POLICY_SEC = { manual: 0, '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, daily: 79200 }
+
+function fmtShortRunTime(ts) {
+  const n = Number(ts) || 0
+  if (!n) return ''
+  const d = new Date(n * 1000)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mi = String(d.getMinutes()).padStart(2, '0')
+  return `${mm}-${dd} ${hh}:${mi}`
+}
+
+function isLiveStale(policy, lastRunAt) {
+  const p = String(policy || 'manual')
+  if (p === 'manual') return false
+  const lr = Number(lastRunAt) || 0
+  if (!lr) return true
+  const nowSec = Math.floor(Date.now() / 1000)
+  if (p === 'daily') {
+    const d1 = new Date(lr * 1000)
+    const d2 = new Date()
+    if (d1.getFullYear() !== d2.getFullYear() || d1.getMonth() !== d2.getMonth() || d1.getDate() !== d2.getDate()) {
+      return true
+    }
+    return (nowSec - lr) >= REFRESH_POLICY_SEC.daily
+  }
+  const ttl = REFRESH_POLICY_SEC[p] || 0
+  return ttl > 0 && (nowSec - lr) >= ttl
+}
 
 function makeSvgThumb(kind) {
   const shapes = {
     pro_kline: `
-      <rect x="24" y="20" width="192" height="48" rx="2" fill="rgba(59,130,246,0.07)" stroke="#1e293b"/>
-      <path d="M28 56 Q84 26 144 38 T212 28" fill="none" stroke="#60a5fa" stroke-width="1.4" stroke-dasharray="3 2"/>
-      <path d="M28 66 Q84 44 144 54 T212 46" fill="none" stroke="#60a5fa" stroke-width="1.4" stroke-dasharray="3 2"/>
-      <line x1="48" y1="30" x2="48" y2="62" stroke="#10b981" stroke-width="1.8"/><rect x="44" y="38" width="8" height="16" fill="#10b981"/>
-      <line x1="82" y1="34" x2="82" y2="64" stroke="#ef4444" stroke-width="1.8"/><rect x="78" y="42" width="8" height="14" fill="#ef4444"/>
-      <line x1="118" y1="24" x2="118" y2="56" stroke="#10b981" stroke-width="1.8"/><rect x="114" y="30" width="8" height="18" fill="#10b981"/>
-      <line x1="154" y1="28" x2="154" y2="58" stroke="#10b981" stroke-width="1.8"/><rect x="150" y="34" width="8" height="16" fill="#10b981"/>
-      <line x1="190" y1="22" x2="190" y2="52" stroke="#ef4444" stroke-width="1.8"/><rect x="186" y="28" width="8" height="15" fill="#ef4444"/>
-      <rect x="38" y="76" width="10" height="14" fill="#10b981" opacity="0.75"/><rect x="56" y="80" width="10" height="10" fill="#10b981" opacity="0.75"/>
-      <rect x="74" y="90" width="10" height="10" fill="#ef4444" opacity="0.75"/><rect x="92" y="74" width="10" height="16" fill="#10b981" opacity="0.75"/>
-      <path d="M126 96 L152 82 L178 88 L208 76" fill="none" stroke="#f59e0b" stroke-width="2"/>`,
+      <path d="M28 56 Q84 28 144 38 T212 28" fill="none" stroke="#38bdf8" stroke-width="1.3" stroke-opacity="0.7" stroke-dasharray="3 2"/>
+      <path d="M28 66 Q84 46 144 54 T212 46" fill="none" stroke="#38bdf8" stroke-width="1.3" stroke-opacity="0.7" stroke-dasharray="3 2"/>
+      <line x1="48" y1="30" x2="48" y2="62" stroke="#ff453a" stroke-width="1.6"/><rect x="44.5" y="38" width="7" height="16" rx="1.5" fill="#ff453a"/>
+      <line x1="82" y1="34" x2="82" y2="64" stroke="#30d158" stroke-width="1.6"/><rect x="78.5" y="42" width="7" height="14" rx="1.5" fill="#30d158"/>
+      <line x1="118" y1="24" x2="118" y2="56" stroke="#ff453a" stroke-width="1.6"/><rect x="114.5" y="30" width="7" height="18" rx="1.5" fill="#ff453a"/>
+      <line x1="154" y1="28" x2="154" y2="58" stroke="#ff453a" stroke-width="1.6"/><rect x="150.5" y="34" width="7" height="16" rx="1.5" fill="#ff453a"/>
+      <line x1="190" y1="22" x2="190" y2="52" stroke="#30d158" stroke-width="1.6"/><rect x="186.5" y="28" width="7" height="15" rx="1.5" fill="#30d158"/>
+      <rect x="40" y="78" width="9" height="14" rx="1.5" fill="#ff453a" opacity="0.55"/><rect x="58" y="82" width="9" height="10" rx="1.5" fill="#ff453a" opacity="0.55"/>
+      <rect x="76" y="84" width="9" height="8" rx="1.5" fill="#30d158" opacity="0.55"/><rect x="94" y="76" width="9" height="16" rx="1.5" fill="#ff453a" opacity="0.55"/>
+      <path d="M126 92 L152 80 L178 85 L208 74" fill="none" stroke="#0a84ff" stroke-width="2" stroke-linecap="round"/>`,
     rebased: `
-      <line x1="20" y1="72" x2="220" y2="72" stroke="#475569" stroke-dasharray="3 3"/>
-      <path d="M22 72 L64 60 L108 64 L154 38 L216 24" fill="none" stroke="#3b82f6" stroke-width="2.6"/>
-      <path d="M22 72 L64 68 L108 58 L154 52 L216 44" fill="none" stroke="#10b981" stroke-width="2.2"/>
-      <path d="M22 72 L64 78 L108 82 L154 74 L216 68" fill="none" stroke="#f59e0b" stroke-width="2"/>`,
+      <line x1="22" y1="72" x2="218" y2="72" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
+      <path d="M22 72 L64 60 L108 64 L154 38 L216 24" fill="none" stroke="#0a84ff" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M22 72 L64 68 L108 58 L154 52 L216 44" fill="none" stroke="#30d158" stroke-width="2" stroke-linecap="round"/>
+      <path d="M22 72 L64 78 L108 82 L154 74 L216 68" fill="none" stroke="#ff9f0a" stroke-width="1.8" stroke-linecap="round"/>`,
     formula: `
-      <rect x="20" y="26" width="200" height="64" fill="rgba(59,130,246,0.08)"/>
-      <line x1="20" y1="26" x2="220" y2="26" stroke="#ef4444" stroke-dasharray="4 3"/>
-      <line x1="20" y1="58" x2="220" y2="58" stroke="#64748b" stroke-dasharray="3 3"/>
-      <line x1="20" y1="90" x2="220" y2="90" stroke="#10b981" stroke-dasharray="4 3"/>
-      <path d="M22 78 L62 64 L98 70 L138 40 L178 46 L218 30" fill="none" stroke="#3b82f6" stroke-width="2.6"/>`,
+      <rect x="22" y="28" width="196" height="58" rx="4" fill="rgba(10,132,255,0.08)"/>
+      <line x1="22" y1="28" x2="218" y2="28" stroke="#ff453a" stroke-opacity="0.65" stroke-dasharray="4 3"/>
+      <line x1="22" y1="57" x2="218" y2="57" stroke="rgba(255,255,255,0.22)" stroke-dasharray="3 3"/>
+      <line x1="22" y1="86" x2="218" y2="86" stroke="#30d158" stroke-opacity="0.65" stroke-dasharray="4 3"/>
+      <path d="M24 76 L62 62 L98 68 L138 40 L178 46 L216 32" fill="none" stroke="#0a84ff" stroke-width="2.4" stroke-linecap="round"/>`,
     barcode: `
-      <rect x="24" y="22" width="192" height="10" rx="3" fill="#1e293b"/><rect x="24" y="22" width="178" height="10" rx="3" fill="#ef4444"/>
-      <rect x="24" y="40" width="192" height="10" rx="3" fill="#1e293b"/><rect x="24" y="40" width="142" height="10" rx="3" fill="#f59e0b"/>
-      <rect x="24" y="58" width="192" height="10" rx="3" fill="#1e293b"/><rect x="24" y="58" width="96" height="10" rx="3" fill="#3b82f6"/>
-      <rect x="24" y="76" width="192" height="10" rx="3" fill="#1e293b"/><rect x="24" y="76" width="32" height="10" rx="3" fill="#38bdf8"/>`,
+      <rect x="26" y="24" width="188" height="8" rx="4" fill="rgba(255,255,255,0.08)"/><rect x="26" y="24" width="172" height="8" rx="4" fill="#ff453a"/>
+      <rect x="26" y="42" width="188" height="8" rx="4" fill="rgba(255,255,255,0.08)"/><rect x="26" y="42" width="136" height="8" rx="4" fill="#ff9f0a"/>
+      <rect x="26" y="60" width="188" height="8" rx="4" fill="rgba(255,255,255,0.08)"/><rect x="26" y="60" width="94" height="8" rx="4" fill="#0a84ff"/>
+      <rect x="26" y="78" width="188" height="8" rx="4" fill="rgba(255,255,255,0.08)"/><rect x="26" y="78" width="38" height="8" rx="4" fill="#30d158"/>`,
     flow: `
-      <line x1="120" y1="18" x2="120" y2="98" stroke="#475569"/>
-      <rect x="120" y="24" width="78" height="11" rx="2" fill="#10b981"/>
-      <rect x="120" y="40" width="56" height="11" rx="2" fill="#10b981"/>
-      <rect x="120" y="56" width="38" height="11" rx="2" fill="#34d399"/>
-      <rect x="52" y="72" width="68" height="11" rx="2" fill="#ef4444"/>
-      <rect x="74" y="88" width="46" height="11" rx="2" fill="#f87171"/>`,
+      <line x1="120" y1="20" x2="120" y2="94" stroke="rgba(255,255,255,0.18)"/>
+      <rect x="120" y="24" width="76" height="10" rx="3" fill="#ff453a"/>
+      <rect x="120" y="40" width="54" height="10" rx="3" fill="#ff453a" opacity="0.8"/>
+      <rect x="120" y="56" width="36" height="10" rx="3" fill="#ff453a" opacity="0.6"/>
+      <rect x="54" y="72" width="66" height="10" rx="3" fill="#30d158"/>
+      <rect x="76" y="86" width="44" height="10" rx="3" fill="#30d158" opacity="0.75"/>`,
     quadrant: `
-      <line x1="120" y1="16" x2="120" y2="100" stroke="#475569" stroke-dasharray="3 3"/>
-      <line x1="22" y1="58" x2="218" y2="58" stroke="#475569" stroke-dasharray="3 3"/>
-      <circle cx="172" cy="34" r="11" fill="#10b981" opacity="0.8"/>
-      <circle cx="148" cy="44" r="7" fill="#34d399" opacity="0.8"/>
-      <circle cx="76" cy="36" r="9" fill="#3b82f6" opacity="0.85"/>
-      <circle cx="164" cy="80" r="8" fill="#f59e0b" opacity="0.8"/>
-      <circle cx="68" cy="82" r="10" fill="#ef4444" opacity="0.8"/>`,
+      <line x1="120" y1="18" x2="120" y2="96" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
+      <line x1="24" y1="57" x2="216" y2="57" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
+      <circle cx="170" cy="34" r="10" fill="#ff453a" opacity="0.85"/>
+      <circle cx="146" cy="44" r="6.5" fill="#ff453a" opacity="0.65"/>
+      <circle cx="76" cy="36" r="8.5" fill="#0a84ff" opacity="0.85"/>
+      <circle cx="164" cy="78" r="7.5" fill="#ff9f0a" opacity="0.8"/>
+      <circle cx="68" cy="80" r="9.5" fill="#30d158" opacity="0.8"/>`,
     shipping: `
-      <rect x="34" y="42" width="14" height="52" rx="2" fill="#3b82f6"/><rect x="50" y="58" width="14" height="36" rx="2" fill="#f59e0b"/>
-      <rect x="86" y="28" width="14" height="66" rx="2" fill="#3b82f6"/><rect x="102" y="48" width="14" height="46" rx="2" fill="#f59e0b"/>
-      <rect x="138" y="36" width="14" height="58" rx="2" fill="#3b82f6"/><rect x="154" y="62" width="14" height="32" rx="2" fill="#f59e0b"/>
-      <rect x="186" y="52" width="14" height="42" rx="2" fill="#3b82f6"/>`,
+      <rect x="36" y="42" width="13" height="50" rx="3" fill="#0a84ff"/><rect x="52" y="58" width="13" height="34" rx="3" fill="#ff9f0a"/>
+      <rect x="88" y="28" width="13" height="64" rx="3" fill="#0a84ff"/><rect x="104" y="48" width="13" height="44" rx="3" fill="#ff9f0a"/>
+      <rect x="140" y="36" width="13" height="56" rx="3" fill="#0a84ff"/><rect x="156" y="62" width="13" height="30" rx="3" fill="#ff9f0a"/>
+      <rect x="188" y="52" width="13" height="40" rx="3" fill="#0a84ff"/>`,
     analog: `
-      <line x1="138" y1="18" x2="138" y2="98" stroke="#64748b" stroke-dasharray="3 3"/>
-      <path d="M22 82 L56 68 L94 74 L138 46" fill="none" stroke="#f8fafc" stroke-width="2.8"/>
-      <path d="M138 46 L168 34 L196 38 L218 22" fill="none" stroke="#3b82f6" stroke-width="2.2" stroke-dasharray="4 3"/>
-      <path d="M138 46 L168 50 L196 42 L218 36" fill="none" stroke="#10b981" stroke-width="1.8" stroke-dasharray="3 3"/>
-      <path d="M138 46 L168 58 L196 64 L218 54" fill="none" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="3 3"/>`,
+      <line x1="138" y1="20" x2="138" y2="94" stroke="rgba(255,255,255,0.22)" stroke-dasharray="3 3"/>
+      <path d="M24 80 L58 66 L94 72 L138 46" fill="none" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M138 46 L168 34 L196 38 L216 24" fill="none" stroke="#0a84ff" stroke-width="2" stroke-dasharray="4 3"/>
+      <path d="M138 46 L168 50 L196 42 L216 36" fill="none" stroke="#30d158" stroke-width="1.6" stroke-dasharray="3 3"/>
+      <path d="M138 46 L168 58 L196 64 L216 54" fill="none" stroke="#ff9f0a" stroke-width="1.5" stroke-dasharray="3 3"/>`,
     factor: `
-      <polygon points="72,66 116,52 164,36 214,24 214,72 164,76 116,74 72,66" fill="rgba(16,185,129,0.2)" />
-      <line x1="72" y1="18" x2="72" y2="98" stroke="#f59e0b" stroke-dasharray="3 3"/>
-      <path d="M24 72 L48 69 L72 66 L116 58 L164 48 L214 38" fill="none" stroke="#10b981" stroke-width="2.6"/>`,
+      <polygon points="72,66 116,52 164,36 214,24 214,72 164,76 116,74 72,66" fill="rgba(10,132,255,0.18)" />
+      <line x1="72" y1="20" x2="72" y2="94" stroke="#ff9f0a" stroke-opacity="0.7" stroke-dasharray="3 3"/>
+      <path d="M24 72 L48 69 L72 66 L116 58 L164 48 L214 38" fill="none" stroke="#0a84ff" stroke-width="2.4" stroke-linecap="round"/>`,
     radar_alert: `
-      <rect x="26" y="24" width="188" height="20" rx="4" fill="rgba(239,68,68,0.18)" stroke="#ef4444"/>
-      <rect x="26" y="50" width="188" height="20" rx="4" fill="rgba(245,158,11,0.16)" stroke="#f59e0b"/>
-      <rect x="26" y="76" width="188" height="20" rx="4" fill="rgba(16,185,129,0.16)" stroke="#10b981"/>`,
+      <rect x="28" y="24" width="184" height="18" rx="5" fill="rgba(255,69,58,0.14)" stroke="rgba(255,69,58,0.45)"/>
+      <rect x="28" y="48" width="184" height="18" rx="5" fill="rgba(255,159,10,0.12)" stroke="rgba(255,159,10,0.4)"/>
+      <rect x="28" y="72" width="184" height="18" rx="5" fill="rgba(10,132,255,0.12)" stroke="rgba(10,132,255,0.4)"/>`,
     heatmap: `
-      <rect x="22" y="20" width="94" height="46" rx="3" fill="#059669"/>
-      <rect x="120" y="20" width="98" height="28" rx="3" fill="#10b981"/>
-      <rect x="120" y="52" width="48" height="44" rx="3" fill="#ef4444"/>
-      <rect x="172" y="52" width="46" height="44" rx="3" fill="#3b82f6"/>
-      <rect x="22" y="70" width="94" height="26" rx="3" fill="#f59e0b"/>`,
+      <rect x="24" y="20" width="92" height="44" rx="4" fill="#ff453a" opacity="0.85"/>
+      <rect x="120" y="20" width="96" height="26" rx="4" fill="#ff453a" opacity="0.58"/>
+      <rect x="120" y="50" width="46" height="42" rx="4" fill="#30d158" opacity="0.8"/>
+      <rect x="170" y="50" width="46" height="42" rx="4" fill="#0a84ff" opacity="0.72"/>
+      <rect x="24" y="68" width="92" height="24" rx="4" fill="#30d158" opacity="0.58"/>`,
     list_panel: `
-      <rect x="22" y="20" width="196" height="14" rx="2" fill="#1e293b"/>
-      <rect x="22" y="40" width="196" height="14" rx="2" fill="#1e293b"/>
-      <rect x="22" y="60" width="196" height="14" rx="2" fill="#1e293b"/>
-      <rect x="22" y="80" width="196" height="14" rx="2" fill="#1e293b"/>
-      <circle cx="32" cy="27" r="3" fill="#10b981"/><rect x="164" y="24" width="42" height="6" rx="2" fill="#10b981"/>
-      <circle cx="32" cy="47" r="3" fill="#ef4444"/><rect x="164" y="44" width="42" height="6" rx="2" fill="#ef4444"/>
-      <circle cx="32" cy="67" r="3" fill="#10b981"/><rect x="164" y="64" width="42" height="6" rx="2" fill="#10b981"/>
-      <circle cx="32" cy="87" r="3" fill="#3b82f6"/><rect x="164" y="84" width="42" height="6" rx="2" fill="#3b82f6"/>`,
+      <rect x="24" y="22" width="192" height="13" rx="3.5" fill="rgba(255,255,255,0.06)"/>
+      <rect x="24" y="41" width="192" height="13" rx="3.5" fill="rgba(255,255,255,0.06)"/>
+      <rect x="24" y="60" width="192" height="13" rx="3.5" fill="rgba(255,255,255,0.06)"/>
+      <rect x="24" y="79" width="192" height="13" rx="3.5" fill="rgba(255,255,255,0.06)"/>
+      <rect x="166" y="25.5" width="40" height="6" rx="3" fill="#ff453a"/>
+      <rect x="166" y="44.5" width="40" height="6" rx="3" fill="#30d158"/>
+      <rect x="166" y="63.5" width="40" height="6" rx="3" fill="#ff453a"/>
+      <rect x="166" y="82.5" width="40" height="6" rx="3" fill="#0a84ff"/>`,
     macro_clock: `
-      <rect x="24" y="18" width="92" height="36" rx="4" fill="rgba(16,185,129,0.22)" stroke="#10b981"/>
-      <rect x="124" y="18" width="92" height="36" rx="4" fill="rgba(245,158,11,0.14)" stroke="#334155"/>
-      <rect x="24" y="60" width="92" height="36" rx="4" fill="rgba(59,130,246,0.14)" stroke="#334155"/>
-      <rect x="124" y="60" width="92" height="36" rx="4" fill="rgba(239,68,68,0.14)" stroke="#334155"/>
-      <circle cx="70" cy="36" r="7" fill="#10b981"/><circle cx="70" cy="36" r="12" fill="none" stroke="#10b981" stroke-opacity="0.45"/>`,
+      <rect x="26" y="20" width="90" height="34" rx="5" fill="rgba(48,209,88,0.16)" stroke="rgba(48,209,88,0.6)"/>
+      <rect x="124" y="20" width="90" height="34" rx="5" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.1)"/>
+      <rect x="26" y="60" width="90" height="34" rx="5" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.1)"/>
+      <rect x="124" y="60" width="90" height="34" rx="5" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.1)"/>`,
     corr_matrix: `
-      <rect x="42" y="16" width="34" height="18" rx="2" fill="#ef4444"/><rect x="80" y="16" width="34" height="18" rx="2" fill="#f59e0b"/>
-      <rect x="118" y="16" width="34" height="18" rx="2" fill="#334155"/><rect x="156" y="16" width="34" height="18" rx="2" fill="#2563eb"/>
-      <rect x="42" y="38" width="34" height="18" rx="2" fill="#f59e0b"/><rect x="80" y="38" width="34" height="18" rx="2" fill="#ef4444"/>
-      <rect x="118" y="38" width="34" height="18" rx="2" fill="#10b981"/><rect x="156" y="38" width="34" height="18" rx="2" fill="#3b82f6"/>
-      <rect x="42" y="60" width="34" height="18" rx="2" fill="#334155"/><rect x="80" y="60" width="34" height="18" rx="2" fill="#10b981"/>
-      <rect x="118" y="60" width="34" height="18" rx="2" fill="#ef4444"/><rect x="156" y="60" width="34" height="18" rx="2" fill="#1e293b"/>
-      <rect x="42" y="82" width="34" height="18" rx="2" fill="#2563eb"/><rect x="80" y="82" width="34" height="18" rx="2" fill="#3b82f6"/>
-      <rect x="118" y="82" width="34" height="18" rx="2" fill="#1e293b"/><rect x="156" y="82" width="34" height="18" rx="2" fill="#ef4444"/>`,
+      <rect x="44" y="18" width="34" height="17" rx="3" fill="#ff453a" opacity="0.85"/><rect x="82" y="18" width="34" height="17" rx="3" fill="#ff9f0a" opacity="0.7"/>
+      <rect x="120" y="18" width="34" height="17" rx="3" fill="rgba(255,255,255,0.1)"/><rect x="158" y="18" width="34" height="17" rx="3" fill="#0a84ff" opacity="0.8"/>
+      <rect x="44" y="39" width="34" height="17" rx="3" fill="#ff9f0a" opacity="0.7"/><rect x="82" y="39" width="34" height="17" rx="3" fill="#ff453a" opacity="0.85"/>
+      <rect x="120" y="39" width="34" height="17" rx="3" fill="#30d158" opacity="0.7"/><rect x="158" y="39" width="34" height="17" rx="3" fill="#0a84ff" opacity="0.6"/>
+      <rect x="44" y="60" width="34" height="17" rx="3" fill="rgba(255,255,255,0.1)"/><rect x="82" y="60" width="34" height="17" rx="3" fill="#30d158" opacity="0.7"/>
+      <rect x="120" y="60" width="34" height="17" rx="3" fill="#ff453a" opacity="0.85"/><rect x="158" y="60" width="34" height="17" rx="3" fill="rgba(255,255,255,0.08)"/>
+      <rect x="44" y="81" width="34" height="17" rx="3" fill="#0a84ff" opacity="0.8"/><rect x="82" y="81" width="34" height="17" rx="3" fill="#0a84ff" opacity="0.6"/>
+      <rect x="120" y="81" width="34" height="17" rx="3" fill="rgba(255,255,255,0.08)"/><rect x="158" y="81" width="34" height="17" rx="3" fill="#ff453a" opacity="0.85"/>`,
     risk_drawdown: `
-      <line x1="20" y1="24" x2="220" y2="24" stroke="#475569" stroke-dasharray="3 3"/>
-      <polygon points="20,24 54,32 88,68 122,48 164,88 196,60 220,42 220,24" fill="rgba(239,68,68,0.28)"/>
-      <polyline points="20,24 54,32 88,68 122,48 164,88 196,60 220,42" fill="none" stroke="#ef4444" stroke-width="2.2"/>`,
+      <line x1="22" y1="24" x2="218" y2="24" stroke="rgba(255,255,255,0.18)" stroke-dasharray="3 3"/>
+      <polygon points="22,24 54,32 88,68 122,48 164,86 196,60 218,42 218,24" fill="rgba(255,69,58,0.22)"/>
+      <polyline points="22,24 54,32 88,68 122,48 164,86 196,60 218,42" fill="none" stroke="#ff453a" stroke-width="2" stroke-linecap="round"/>`,
     market_breadth: `
-      <rect x="24" y="20" width="122" height="12" rx="3" fill="#10b981"/>
-      <rect x="148" y="20" width="68" height="12" rx="3" fill="#ef4444"/>
-      <rect x="30" y="68" width="24" height="28" rx="2" fill="#b91c1c"/>
-      <rect x="62" y="56" width="24" height="40" rx="2" fill="#ef4444"/>
-      <rect x="94" y="48" width="24" height="48" rx="2" fill="#64748b"/>
-      <rect x="126" y="40" width="24" height="56" rx="2" fill="#10b981"/>
-      <rect x="158" y="52" width="24" height="44" rx="2" fill="#059669"/>
-      <rect x="190" y="72" width="24" height="24" rx="2" fill="#34d399"/>`,
+      <rect x="26" y="22" width="120" height="9" rx="4.5" fill="#ff453a"/>
+      <rect x="150" y="22" width="64" height="9" rx="4.5" fill="#30d158"/>
+      <rect x="32" y="68" width="22" height="24" rx="3" fill="#30d158" opacity="0.85"/>
+      <rect x="64" y="56" width="22" height="36" rx="3" fill="#30d158" opacity="0.6"/>
+      <rect x="96" y="48" width="22" height="44" rx="3" fill="rgba(255,255,255,0.22)"/>
+      <rect x="128" y="40" width="22" height="52" rx="3" fill="#ff453a" opacity="0.7"/>
+      <rect x="160" y="52" width="22" height="40" rx="3" fill="#ff453a" opacity="0.9"/>
+      <rect x="192" y="70" width="22" height="22" rx="3" fill="#ff453a" opacity="0.55"/>`,
     style_factor: `
-      <polygon points="120,16 172,38 172,78 120,98 68,78 68,38" fill="none" stroke="#334155" stroke-width="1"/>
-      <polygon points="120,30 156,45 156,71 120,84 84,71 84,45" fill="none" stroke="#334155" stroke-width="1"/>
-      <polygon points="120,22 166,46 148,74 120,86 78,66 94,38" fill="rgba(59,130,246,0.28)" stroke="#3b82f6" stroke-width="2"/>
-      <polygon points="120,34 148,42 162,76 120,72 86,74 96,46" fill="rgba(16,185,129,0.2)" stroke="#10b981" stroke-width="1.6"/>`,
+      <polygon points="120,18 170,38 170,76 120,96 70,76 70,38" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
+      <polygon points="120,32 154,46 154,70 120,82 86,70 86,46" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>
+      <polygon points="120,22 164,46 148,74 120,86 78,66 94,38" fill="rgba(10,132,255,0.24)" stroke="#0a84ff" stroke-width="1.8"/>
+      <polygon points="120,34 148,42 160,74 120,72 86,74 96,46" fill="rgba(48,209,88,0.18)" stroke="#30d158" stroke-width="1.5"/>`,
     commodity: `
-      <rect x="20" y="18" width="62" height="36" rx="4" fill="rgba(245,158,11,0.2)" stroke="#f59e0b"/>
-      <rect x="89" y="18" width="62" height="36" rx="4" fill="rgba(16,185,129,0.18)" stroke="#10b981"/>
-      <rect x="158" y="18" width="62" height="36" rx="4" fill="rgba(239,68,68,0.18)" stroke="#ef4444"/>
-      <rect x="20" y="60" width="96" height="36" rx="4" fill="rgba(59,130,246,0.16)" stroke="#3b82f6"/>
-      <rect x="124" y="60" width="96" height="36" rx="4" fill="rgba(139,92,246,0.16)" stroke="#8b5cf6"/>`,
+      <rect x="22" y="20" width="60" height="34" rx="5" fill="rgba(255,159,10,0.16)" stroke="rgba(255,159,10,0.45)"/>
+      <rect x="90" y="20" width="60" height="34" rx="5" fill="rgba(255,69,58,0.16)" stroke="rgba(255,69,58,0.45)"/>
+      <rect x="158" y="20" width="60" height="34" rx="5" fill="rgba(48,209,88,0.16)" stroke="rgba(48,209,88,0.45)"/>
+      <rect x="22" y="60" width="94" height="34" rx="5" fill="rgba(10,132,255,0.14)" stroke="rgba(10,132,255,0.4)"/>
+      <rect x="124" y="60" width="94" height="34" rx="5" fill="rgba(191,90,242,0.14)" stroke="rgba(191,90,242,0.4)"/>`,
     rate_spread: `
-      <path d="M22 72 Q76 42 132 48 T218 28" fill="none" stroke="#3b82f6" stroke-width="2.4"/>
-      <rect x="24" y="80" width="58" height="18" rx="3" fill="#1e293b" stroke="#10b981"/>
-      <rect x="91" y="80" width="58" height="18" rx="3" fill="#1e293b" stroke="#f59e0b"/>
-      <rect x="158" y="80" width="58" height="18" rx="3" fill="#1e293b" stroke="#3b82f6"/>`,
+      <path d="M24 70 Q76 42 132 48 T216 28" fill="none" stroke="#0a84ff" stroke-width="2.2" stroke-linecap="round"/>
+      <rect x="26" y="78" width="56" height="16" rx="4" fill="rgba(255,255,255,0.06)"/>
+      <rect x="92" y="78" width="56" height="16" rx="4" fill="rgba(255,255,255,0.06)"/>
+      <rect x="158" y="78" width="56" height="16" rx="4" fill="rgba(255,255,255,0.06)"/>`,
     catalyst: `
-      <rect x="22" y="18" width="136" height="10" rx="3" fill="#10b981"/>
-      <rect x="160" y="18" width="58" height="10" rx="3" fill="#ef4444"/>
-      <rect x="22" y="38" width="196" height="16" rx="3" fill="#1e293b" stroke="#f59e0b"/>
-      <rect x="22" y="60" width="196" height="16" rx="3" fill="#1e293b" stroke="#10b981"/>
-      <rect x="22" y="82" width="196" height="16" rx="3" fill="#1e293b" stroke="#3b82f6"/>`,
+      <rect x="24" y="20" width="132" height="8" rx="4" fill="#ff453a"/>
+      <rect x="160" y="20" width="56" height="8" rx="4" fill="#30d158"/>
+      <rect x="24" y="38" width="192" height="15" rx="4" fill="rgba(255,255,255,0.06)"/>
+      <rect x="24" y="59" width="192" height="15" rx="4" fill="rgba(255,255,255,0.06)"/>
+      <rect x="24" y="80" width="192" height="15" rx="4" fill="rgba(255,255,255,0.06)"/>`,
   }
   const body = shapes[kind] || shapes.rebased
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 112"><rect width="240" height="112" rx="6" fill="#0b1120"/>${body}</svg>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 112"><rect width="240" height="112" fill="#111827"/>${body}</svg>`
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg)
 }
 
@@ -220,446 +273,477 @@ export const DEFAULT_KLINE_OVERLAYS = {
   rsi: true,
 }
 
+const LIVE_THUMB_KEY = 'o2_widget_thumbs_v2'
+function _loadLiveThumbs() {
+  try {
+    const raw = localStorage.getItem(LIVE_THUMB_KEY)
+    const obj = raw ? JSON.parse(raw) : {}
+    return (obj && typeof obj === 'object') ? obj : {}
+  } catch (_e) {
+    return {}
+  }
+}
+export const liveWidgetThumbStore = reactive(_loadLiveThumbs())
+
+function _shrinkDataUrl(dataUrl, maxW = 420, maxH = 230) {
+  return new Promise((resolve) => {
+    if (!dataUrl || !String(dataUrl).startsWith('data:image/')) { resolve(''); return }
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const ratio = Math.min(1, maxW / (img.width || maxW), maxH / (img.height || maxH))
+        const w = Math.max(120, Math.round((img.width || maxW) * ratio))
+        const h = Math.max(70, Math.round((img.height || maxH) * ratio))
+        const cv = document.createElement('canvas')
+        cv.width = w
+        cv.height = h
+        const ctx = cv.getContext('2d')
+        ctx.drawImage(img, 0, 0, w, h)
+        resolve(cv.toDataURL('image/webp', 0.82))
+      } catch (_e) {
+        resolve(dataUrl)
+      }
+    }
+    img.onerror = () => resolve('')
+    img.src = dataUrl
+  })
+}
+
+export async function saveLiveWidgetThumb(type, dataUrl) {
+  if (!type || !dataUrl || !String(dataUrl).startsWith('data:image/')) return
+  const small = await _shrinkDataUrl(dataUrl)
+  if (!small) return
+  liveWidgetThumbStore[type] = small
+  try {
+    const keys = Object.keys(liveWidgetThumbStore)
+    if (keys.length > 36) {
+      for (const k of keys.slice(0, keys.length - 36)) delete liveWidgetThumbStore[k]
+    }
+    localStorage.setItem(LIVE_THUMB_KEY, JSON.stringify(liveWidgetThumbStore))
+  } catch (_e) { /* storage full */ }
+}
+
+export function captureSvgElementToPng(svgEl, bg = '#ffffff') {
+  return new Promise((resolve) => {
+    if (!svgEl) { resolve(''); return }
+    try {
+      const rect = svgEl.getBoundingClientRect()
+      const w = Math.max(240, Math.round(rect.width || 420))
+      const h = Math.max(140, Math.round(rect.height || 230))
+      const clone = svgEl.cloneNode(true)
+      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+      clone.setAttribute('width', String(w))
+      clone.setAttribute('height', String(h))
+      const xml = new XMLSerializer().serializeToString(clone)
+      const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml)
+      const img = new Image()
+      img.onload = () => {
+        try {
+          const cv = document.createElement('canvas')
+          cv.width = 420
+          cv.height = Math.max(140, Math.round((420 * h) / w))
+          const ctx = cv.getContext('2d')
+          ctx.fillStyle = bg
+          ctx.fillRect(0, 0, cv.width, cv.height)
+          ctx.drawImage(img, 0, 0, cv.width, cv.height)
+          resolve(cv.toDataURL('image/webp', 0.82))
+        } catch (_e) { resolve('') }
+      }
+      img.onerror = () => resolve('')
+      img.src = src
+    } catch (_e) { resolve('') }
+  })
+}
+
 export const BUILTIN_GALLERY_CATALOG = [
   {
     type: 'pro_kline',
-    badge: 'PK',
-    title: '多指标共振 K 线',
+    title: '专业 K 线',
     category: 'kline',
-    categoryLabel: '走势与叠加',
+    categoryLabel: '走势',
     scopes: ['dashboard', 'markets'],
     defaultW: 16, defaultH: 14, minW: 8, minH: 9,
-    summary: '支持全市场搜股，所有均线/EMA/BOLL/成交量/MACD/RSI 与多条价格预警线均可自由勾选叠层。',
+    summary: 'K 线叠加均线、布林、成交量、MACD、RSI 与画线',
     thumbnail: makeSvgThumb('pro_kline'),
   },
   {
     type: 'rebased_compare',
-    badge: 'RB',
-    title: '多标的超额收益对比',
+    title: '收益对比',
     category: 'kline',
-    categoryLabel: '走势与叠加',
+    categoryLabel: '走势',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 11, minW: 6, minH: 7,
-    summary: '任意 2～6 只股票或指数起点归零对比超额表现，可选回看天数、基准线与面积叠层。',
+    summary: '多标的起点归零累计收益对比',
     thumbnail: makeSvgThumb('rebased'),
   },
   {
     type: 'formula_spread',
-    badge: 'FS',
-    title: '跨资产比值与分位通道',
+    title: '价差比值',
     category: 'macro',
-    categoryLabel: '宏观跨资产',
+    categoryLabel: '宏观',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 11, minW: 6, minH: 7,
-    summary: '内置金油比、铜金比、金银比与股债比，并支持任意双标的比值/价差及均值/±1σ/±2σ 叠层开关。',
+    summary: '金油比、铜金比、股债比及双标的比值通道',
     thumbnail: makeSvgThumb('formula'),
   },
   {
     type: 'percentile_barcode',
-    badge: 'PB',
-    title: '全景资产历史分位',
+    title: '历史分位',
     category: 'factor',
-    categoryLabel: '因子与分位',
+    categoryLabel: '因子',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 12, minW: 6, minH: 7,
-    summary: '快速定位高估与低估区间，支持切换全景资产、我的自选股或自定义搜股池。',
+    summary: '大类资产与自选标的 200 日价格分位矩阵',
     thumbnail: makeSvgThumb('barcode'),
   },
   {
     type: 'event_study',
-    badge: 'EF',
-    title: '量化事件因子回测',
+    title: '事件回测',
     category: 'factor',
-    categoryLabel: '因子与分位',
+    categoryLabel: '因子',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 12, minW: 7, minH: 8,
-    summary: '支持全市场搜股回测恐慌反转、压缩突破、金叉共振与放量脉冲的历史胜率与收益区间。',
+    summary: '反转、突破、金叉与放量因子的事件后收益分布',
     thumbnail: makeSvgThumb('factor'),
   },
   {
     type: 'analog_finder',
-    badge: 'AN',
-    title: '历史相似走势推演',
+    title: '走势类比',
     category: 'factor',
-    categoryLabel: '因子与分位',
+    categoryLabel: '因子',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 11, minW: 6, minH: 7,
-    summary: '支持全市场搜股检索近 30 日最相似历史阶段，可自定义推演叠层与样本条数。',
+    summary: '近 30 日形态历史匹配与后验路径推演',
     thumbnail: makeSvgThumb('analog'),
   },
   {
     type: 'capital_flow',
-    badge: 'CF',
-    title: '行业主力资金净流向',
+    title: '主力资金',
     category: 'flow',
-    categoryLabel: '资金结构',
+    categoryLabel: '资金',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 11, minW: 6, minH: 7,
-    summary: '双向对比全市场主力资金净流入与净流出行业板块，可选展示条数与流入/流出过滤。',
+    summary: '行业板块主力资金净流入与净流出排行',
     thumbnail: makeSvgThumb('flow'),
   },
   {
     type: 'rotation_quadrant',
-    badge: 'RQ',
-    title: '板块轮动四象限',
+    title: '板块轮动',
     category: 'flow',
-    categoryLabel: '资金结构',
+    categoryLabel: '资金',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 11, minW: 6, minH: 7,
-    summary: '结合板块涨跌幅、主力净流入与市值体量，识别领涨主线、左侧潜伏与诱多背离板块。',
+    summary: '行业涨跌幅、主力净流入与体量四象限分布',
     thumbnail: makeSvgThumb('quadrant'),
   },
   {
     type: 'divergence_radar',
-    badge: 'DR',
-    title: '跨市场背离雷达',
+    title: '背离雷达',
     category: 'intel',
-    categoryLabel: '情报风控',
+    categoryLabel: '情报',
     scopes: ['dashboard', 'markets'],
     defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '自动扫描金美同涨、跨资产分化、板块量价背离等市场异动信号。',
+    summary: '跨资产分化与板块量价背离信号扫描',
     thumbnail: makeSvgThumb('radar_alert'),
   },
   {
     type: 'chokepoint_watch',
-    badge: 'CP',
-    title: '全球贸易要道监测',
-    analyst: '航运物流师',
+    title: '航运咽喉',
     category: 'shipping',
-    categoryLabel: '商品与航运',
+    categoryLabel: '商品',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 10, minW: 5, minH: 6,
-    summary: '监测苏伊士、霍尔木兹、马六甲等全球关键通道的货运与能源通行量变化，窄卡自动切横向排行。',
+    summary: '苏伊士、霍尔木兹、马六甲等航道货运日通行量',
     thumbnail: makeSvgThumb('shipping'),
   },
-  // ======== 8 个跨领域分析师精选小模块 ========
   {
     type: 'macro_clock',
-    badge: 'MC',
-    title: '美林时钟与流动性仪表',
-    analyst: '宏观策略师',
+    title: '美林时钟',
     category: 'macro',
-    categoryLabel: '宏观与固收',
+    categoryLabel: '宏观',
     scopes: ['dashboard', 'markets'],
     defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '借鉴桥水与美林宏观框架，以铜金/油金/美债美元实时动量定位复苏、过热、滞胀或衰退象限与配置主线。',
+    summary: '增长、通胀与美元流动性动量象限',
     thumbnail: makeSvgThumb('macro_clock'),
   },
   {
     type: 'corr_matrix',
-    badge: 'CM',
-    title: '跨资产相关性矩阵',
-    analyst: '组合风险经理',
+    title: '相关性矩阵',
     category: 'macro',
-    categoryLabel: '宏观与固收',
+    categoryLabel: '宏观',
     scopes: ['dashboard', 'markets'],
     defaultW: 10, defaultH: 11, minW: 6, minH: 7,
-    summary: '实时计算股/债/金/油/汇或自选标的滚动相关系数热力图，量化分散度并自动识别最佳对冲配对。',
+    summary: '跨资产与自选组合滚动相关系数热力矩阵',
     thumbnail: makeSvgThumb('corr_matrix'),
   },
   {
     type: 'risk_drawdown',
-    badge: 'RD',
-    title: '波动率与最大回撤监控',
-    analyst: '量化风控师',
+    title: '风险回撤',
     category: 'factor',
-    categoryLabel: '因子与风控',
+    categoryLabel: '因子',
     scopes: ['dashboard', 'markets'],
     defaultW: 10, defaultH: 10, minW: 5, minH: 6,
-    summary: '借鉴 CTA 风控台，支持全市场搜股实时测算年化波动率、动态水下回撤曲线、95% VaR 与夏普/卡玛比率。',
+    summary: '年化波动率、水下回撤曲线、VaR 与夏普比率',
     thumbnail: makeSvgThumb('risk_drawdown'),
   },
   {
     type: 'market_breadth',
-    badge: 'MB',
-    title: '市场广度与赚钱效应',
-    analyst: '盘面交易员',
+    title: '市场广度',
     category: 'flow',
-    categoryLabel: '资金与盘面',
+    categoryLabel: '资金',
     scopes: ['dashboard', 'markets'],
     defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '实时统计全市场行业涨跌比、资金净流入占比与收益率分布直方图，一眼判断赚钱效应冷暖。',
+    summary: '行业涨跌比、资金净流入占比与涨跌幅分布',
     thumbnail: makeSvgThumb('market_breadth'),
   },
   {
     type: 'style_factor',
-    badge: 'SF',
-    title: '风格轮动雷达',
-    analyst: '权益策略师',
+    title: '风格轮动',
     category: 'factor',
-    categoryLabel: '因子与风控',
+    categoryLabel: '因子',
     scopes: ['dashboard', 'markets'],
     defaultW: 10, defaultH: 10, minW: 5, minH: 6,
-    summary: '横跨大盘核心、A股成长、港股科技、美股科技、国债防御与黄金，对比 5D/20D/60D 动量切换雷达。',
+    summary: '核心风格与大类资产 5D / 20D / 60D 动量排行',
     thumbnail: makeSvgThumb('style_factor'),
   },
   {
     type: 'commodity_dashboard',
-    badge: 'CD',
-    title: '大宗商品与通胀链',
-    analyst: '大宗商品师',
+    title: '大宗商品',
     category: 'shipping',
-    categoryLabel: '商品与航运',
+    categoryLabel: '商品',
     scopes: ['dashboard', 'markets'],
     defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '一屏聚合贵金属、能源、工业金属与航运压力热力卡片，捕捉上游成本传导与通胀预期脉冲。',
+    summary: '贵金属、能源、工业金属与航运链路实时报价',
     thumbnail: makeSvgThumb('commodity'),
   },
   {
     type: 'rate_spread_watch',
-    badge: 'RS',
-    title: '利差与汇率压力计',
-    analyst: 'FICC固收师',
+    title: '利率利差',
     category: 'macro',
-    categoryLabel: '宏观与固收',
+    categoryLabel: '宏观',
     scopes: ['dashboard', 'markets'],
     defaultW: 8, defaultH: 9, minW: 5, minH: 6,
-    summary: '盯盘美债 10Y-2Y / 10Y-3M 利差（倒挂预警）、美元指数、离岸人民币与长久期债基强弱。',
+    summary: '美债期限利差、美元指数与主要汇率跟踪',
     thumbnail: makeSvgThumb('rate_spread'),
   },
   {
     type: 'intel_catalyst',
-    badge: 'IC',
-    title: '热点催化与多空脉搏',
-    analyst: '事件情报师',
+    title: '催化快讯',
     category: 'intel',
-    categoryLabel: '情报与催化',
+    categoryLabel: '情报',
     scopes: ['dashboard', 'markets'],
     defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '按事件冲击度排序多语种快讯与多空情绪占比，并支持一键发起 AI 产业链与市场影响推演。',
+    summary: '高冲击度快讯排序与多空情绪比例',
     thumbnail: makeSvgThumb('catalyst'),
   },
   {
     type: 'sector_heatmap',
-    badge: 'H',
-    title: '行业市值热力图',
+    title: '板块热力图',
     category: 'flow',
-    categoryLabel: '资金结构',
+    categoryLabel: '资金',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 10, minW: 6, minH: 7,
-    summary: '按行业市值面积与涨跌幅度渲染全景矩形热力图，直观呈现市场冷暖。',
+    summary: '申万一级行业市值面积与涨跌幅热力图',
     thumbnail: makeSvgThumb('heatmap'),
   },
-  // Dashboard 核心模块
   {
     type: 'watchlist_slot',
-    badge: 'M',
-    title: '自选与事件 K 线',
+    title: '自选 K 线',
     category: 'kline',
-    categoryLabel: '走势与叠加',
+    categoryLabel: '走势',
     scopes: ['dashboard'],
     defaultW: 16, defaultH: 12, minW: 8, minH: 8,
-    summary: '左侧自选实时报价（支持卡内搜股、置顶与移出），右侧交互式 K 线支持自定义叠层与预警线。',
+    summary: '自选实时报价与事件 K 线双栏联动',
     thumbnail: makeSvgThumb('pro_kline'),
   },
   {
     type: 'macro_curve',
-    badge: 'Y',
-    title: '国债利率与汇率矩阵',
+    title: '美债汇率',
     category: 'macro',
-    categoryLabel: '宏观跨资产',
+    categoryLabel: '宏观',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 10, minW: 6, minH: 7,
-    summary: '展示美债各期限利率曲线、跨境核心汇率牌价与宏观序列指标。',
+    summary: '美债收益率曲线与核心跨境汇率牌价',
     thumbnail: makeSvgThumb('rebased'),
   },
   {
     type: 'geo_odds',
-    badge: 'G',
-    title: '宏观与地缘预期概率',
+    title: '预测赔率',
     category: 'macro',
-    categoryLabel: '宏观跨资产',
+    categoryLabel: '宏观',
     scopes: ['dashboard', 'markets'],
     defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '聚合全球宏观决议与地缘热点事件的实时市场隐含概率。',
+    summary: 'Polymarket 宏观与地缘多选项隐含概率',
     thumbnail: makeSvgThumb('barcode'),
   },
   {
     type: 'entity_pulse',
-    badge: 'E',
-    title: '实体热度与关系图谱',
+    title: '地缘实体',
     category: 'intel',
-    categoryLabel: '情报风控',
+    categoryLabel: '情报',
     scopes: ['dashboard'],
     defaultW: 8, defaultH: 10, minW: 5, minH: 7,
-    summary: '呈现近期多语种情报中的高频关联机构、地区与核心资产共现拓扑。',
+    summary: '多语种情报实体地缘态势与因果传导',
     thumbnail: makeSvgThumb('quadrant'),
   },
   {
     type: 'live_wire',
-    badge: 'N',
-    title: '多语种实时快讯',
+    title: '实时快讯',
     category: 'intel',
-    categoryLabel: '情报风控',
+    categoryLabel: '情报',
     scopes: ['dashboard', 'markets'],
     defaultW: 16, defaultH: 11, minW: 7, minH: 6,
-    summary: '自动汇聚并翻译中、英、俄、日最新财经与地缘快讯，支持单卡独立语种与情绪筛选。',
+    summary: '中、英、俄、日财经与地缘实时快讯流',
     thumbnail: makeSvgThumb('radar_alert'),
   },
   {
     type: 'sentiment_gauge',
-    badge: 'S',
-    title: '情报情绪温度计',
+    title: '市场情绪',
     category: 'intel',
-    categoryLabel: '情报风控',
+    categoryLabel: '情报',
     scopes: ['dashboard'],
     defaultW: 8, defaultH: 10, minW: 5, minH: 7,
-    summary: '展示全网多语种快讯净情绪得分、各语种占比及译文/向量化覆盖进度。',
+    summary: '快讯净情绪指数与语种覆盖结构',
     thumbnail: makeSvgThumb('barcode'),
   },
   {
     type: 'desk_note',
-    badge: 'D',
-    title: '24h 情报简报',
+    title: 'Golden Note',
     category: 'intel',
-    categoryLabel: '情报风控',
+    categoryLabel: '情报',
     scopes: ['dashboard'],
     defaultW: 8, defaultH: 11, minW: 5, minH: 6,
-    summary: 'AI 自动归纳近 24 小时跨语种核心宏观与市场动态，一键刷新研报摘要。',
+    summary: '近 24 小时跨语种核心宏观与市场简报',
     thumbnail: makeSvgThumb('list_panel'),
   },
   {
     type: 'connector_hub',
-    badge: 'A',
-    title: '数据源连接状态',
+    title: '数据源',
     category: 'macro',
-    categoryLabel: '宏观跨资产',
+    categoryLabel: '宏观',
     scopes: ['dashboard'],
     defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '实时监控外部行情、宏观与新闻 API 连接器配置状态，点击直达设置。',
+    summary: '外部行情、宏观与新闻接口连接状态',
     thumbnail: makeSvgThumb('list_panel'),
   },
-  // Markets 专属模块
   {
     type: 'kline_main',
-    badge: 'K',
     title: 'K 线主图',
     category: 'kline',
-    categoryLabel: '走势与叠加',
+    categoryLabel: '走势',
     scopes: ['markets'],
     defaultW: 16, defaultH: 14, minW: 8, minH: 8,
-    summary: '交互式专业 K 线主图，支持单卡独立锁定标的、自定义均线/布林/量能/事件叠层与多条预警线。',
+    summary: '独立标的锁定、均线布林量能与价格水平线',
     thumbnail: makeSvgThumb('pro_kline'),
   },
   {
     type: 'watchlist',
-    badge: 'W',
-    title: '自选标的列表',
+    title: '自选列表',
     category: 'kline',
-    categoryLabel: '走势与叠加',
+    categoryLabel: '走势',
     scopes: ['markets'],
     defaultW: 8, defaultH: 12, minW: 5, minH: 6,
-    summary: '自选股实时报价、涨跌额、涨幅与 5 日微走势图，支持卡内搜股添加、置顶与移除。',
+    summary: '自选股实时报价、涨跌幅与 5 日微走势',
     thumbnail: makeSvgThumb('list_panel'),
   },
   {
     type: 'panel_indices',
-    badge: 'I',
-    title: '核心指数报价',
+    title: '核心指数',
     category: 'kline',
-    categoryLabel: '走势与叠加',
+    categoryLabel: '走势',
     scopes: ['markets'],
     defaultW: 8, defaultH: 12, minW: 5, minH: 6,
-    summary: '沪深、港股、美股与亚欧核心股指实时报价与分时迷你线，支持自定义列与追加关注标的。',
+    summary: '沪深、港股、美股与亚欧核心股指报价',
     thumbnail: makeSvgThumb('list_panel'),
   },
   {
     type: 'panel_cn_logistics',
-    badge: 'A',
-    title: 'A 股核心资产',
+    title: 'A 股核心',
     category: 'kline',
-    categoryLabel: '走势与叠加',
+    categoryLabel: '走势',
     scopes: ['markets'],
     defaultW: 8, defaultH: 12, minW: 5, minH: 6,
-    summary: 'A 股大盘权重与核心龙头实时盯盘表，支持点击 ⚙️ 自由增减股票与列显隐。',
+    summary: 'A 股大盘权重与行业龙头实时行情',
     thumbnail: makeSvgThumb('list_panel'),
   },
   {
     type: 'panel_us_hk',
-    badge: 'U',
-    title: '美港核心资产',
+    title: '美港核心',
     category: 'kline',
-    categoryLabel: '走势与叠加',
+    categoryLabel: '走势',
     scopes: ['markets'],
     defaultW: 8, defaultH: 12, minW: 5, minH: 6,
-    summary: '美股与港股科技、消费、工业龙头实时行情列表，支持自由扩展标的。',
+    summary: '美股与港股核心资产实时行情',
     thumbnail: makeSvgThumb('list_panel'),
   },
   {
     type: 'panel_forex',
-    badge: 'F',
-    title: '全球外汇牌价',
+    title: '全球外汇',
     category: 'macro',
-    categoryLabel: '宏观跨资产',
+    categoryLabel: '宏观',
     scopes: ['markets'],
     defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '离岸人民币、美元指数、欧元、日元等主要货币对实时走势。',
+    summary: '离岸人民币、美元指数与主要货币对行情',
     thumbnail: makeSvgThumb('list_panel'),
   },
   {
     type: 'panel_commodities',
-    badge: 'C',
-    title: '大宗商品期货',
+    title: '大宗期货',
     category: 'macro',
-    categoryLabel: '宏观跨资产',
+    categoryLabel: '宏观',
     scopes: ['markets'],
     defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '黄金、白银、原油、铜与天然气等大宗商品核心品种实时报价。',
+    summary: '黄金、白银、原油、铜与天然气实时报价',
     thumbnail: makeSvgThumb('list_panel'),
   },
   {
     type: 'panel_etf_bonds',
-    badge: 'E',
-    title: 'ETF 与债券',
+    title: 'ETF 债券',
     category: 'macro',
-    categoryLabel: '宏观跨资产',
+    categoryLabel: '宏观',
     scopes: ['markets'],
     defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '境内外宽基 ETF 与长久期国债 ETF 实时行情。',
+    summary: '宽基 ETF 与国债 ETF 实时行情',
     thumbnail: makeSvgThumb('list_panel'),
   },
   {
     type: 'panel_crypto',
-    badge: 'B',
     title: '加密资产',
     category: 'macro',
-    categoryLabel: '宏观跨资产',
+    categoryLabel: '宏观',
     scopes: ['markets'],
     defaultW: 12, defaultH: 10, minW: 5, minH: 6,
-    summary: 'BTC、ETH 等 7×24 全球风险流动性风向标实时行情。',
+    summary: 'BTC、ETH 等加密资产实时行情',
     thumbnail: makeSvgThumb('list_panel'),
   },
   {
     type: 'movers_gainers',
-    badge: '▲',
-    title: '领涨异动榜',
+    title: '领涨榜',
     category: 'flow',
-    categoryLabel: '资金结构',
+    categoryLabel: '资金',
     scopes: ['markets'],
     defaultW: 8, defaultH: 11, minW: 5, minH: 6,
-    summary: '实时追踪当日涨幅居前且成交活跃的强势标的。',
+    summary: '当日涨幅居前且成交活跃标的',
     thumbnail: makeSvgThumb('flow'),
   },
   {
     type: 'movers_losers',
-    badge: '▼',
-    title: '领跌异动榜',
+    title: '领跌榜',
     category: 'flow',
-    categoryLabel: '资金结构',
+    categoryLabel: '资金',
     scopes: ['markets'],
     defaultW: 8, defaultH: 11, minW: 5, minH: 6,
-    summary: '实时追踪当日跌幅居前的调整标的与风控异动。',
+    summary: '当日跌幅居前标的实时跟踪',
     thumbnail: makeSvgThumb('flow'),
   },
   {
     type: 'movers_active',
-    badge: '⚡',
-    title: '成交活跃榜',
+    title: '成交活跃',
     category: 'flow',
-    categoryLabel: '资金结构',
+    categoryLabel: '资金',
     scopes: ['markets'],
     defaultW: 8, defaultH: 11, minW: 5, minH: 6,
-    summary: '按成交额排行呈现当日全市场主力资金最集中的焦点个股。',
+    summary: '当日全市场成交额居前标的',
     thumbnail: makeSvgThumb('flow'),
   },
 ]
@@ -852,7 +936,7 @@ export const SymbolPicker = {
     return {
       rootRef, inputRef, popRef, open, query, hits, searching, activeIdx, popStyle, popOrigin,
       watchlistSet, displayLabel, presetFallback,
-      STAR_SVG, STAR_FILL_SVG, SEARCH_SVG,
+      STAR_SVG, STAR_FILL_SVG, REFRESH_SVG, FIT_SVG, DOWNLOAD_SVG, INSIGHT_SVG, SPARKLE_SVG, SEARCH_SVG,
       openPopover, closePopover, onInput, onKeydown, onPick, onToggleStar,
     }
   },
@@ -880,10 +964,10 @@ export const SymbolPicker = {
           <div ref="popRef">
           <div v-if="query.trim()" class="sp-pop-body">
             <div class="sp-pop-sec">
-              <span>全市场搜索（↑↓选择 · Enter确认）</span>
-              <span class="ft-mono">{{ searching ? '搜索中…' : hits.length + ' 条' }}</span>
+              <span>搜索结果</span>
+              <span class="ft-mono">{{ searching ? '搜索中…' : hits.length }}</span>
             </div>
-            <div v-if="!searching && !hits.length" class="sp-pop-empty">未找到匹配标的，可输入代码、中文名或英文 Ticker</div>
+            <div v-if="!searching && !hits.length" class="sp-pop-empty">未找到匹配标的</div>
             <div v-for="(it, idx) in hits" :key="'h-' + it.secid"
                  class="sp-pop-item" :class="{ on: modelValue === it.secid || activeIdx === idx }"
                  @mouseenter="activeIdx = idx" @click="onPick(it)">
@@ -891,7 +975,7 @@ export const SymbolPicker = {
               <span class="sp-name">{{ it.name }}</span>
               <span class="sp-mkt">{{ it.market || '' }}</span>
               <aui-star-button v-if="showWatchlistStar" btn-class="sp-wl-pill" :active="watchlistSet.has(it.secid)"
-                               :title="watchlistSet.has(it.secid) ? '移出自选（不关闭列表）' : '加入自选（不关闭列表）'"
+                               :title="watchlistSet.has(it.secid) ? '移出自选' : '加入自选'"
                                @click="onToggleStar(it)">
                 <span class="sp-wl-ico" v-html="watchlistSet.has(it.secid) ? STAR_FILL_SVG : STAR_SVG"></span>
                 <span>{{ watchlistSet.has(it.secid) ? '已选' : '自选' }}</span>
@@ -902,7 +986,7 @@ export const SymbolPicker = {
           <div v-else class="sp-pop-body">
             <template v-if="watchlist && watchlist.length">
               <div class="sp-pop-sec">
-                <span>我的自选</span>
+                <span>自选标的</span>
                 <span class="ft-mono">{{ watchlist.length }}</span>
               </div>
               <div v-for="(w, idx) in watchlist" :key="'w-' + w.secid"
@@ -913,18 +997,16 @@ export const SymbolPicker = {
                 <span v-if="w.pct != null" class="ft-mono sp-pct" :style="{ color: w.pct >= 0 ? 'var(--up)' : 'var(--down)' }">
                   {{ w.pct >= 0 ? '+' : '' }}{{ Number(w.pct).toFixed(2) }}%
                 </span>
-                <span v-else class="sp-mkt">自选</span>
+                <span v-else class="sp-mkt"></span>
                 <aui-star-button v-if="showWatchlistStar" btn-class="sp-wl-pill" :active="true" title="移出自选"
                                  @click="onToggleStar(w)">
                   <span class="sp-wl-ico" v-html="STAR_FILL_SVG"></span>
-                  <span>已选</span>
                 </aui-star-button>
               </div>
             </template>
 
             <div class="sp-pop-sec">
-              <span>常用核心标的</span>
-              <span class="hint">输入代码可搜全市场</span>
+              <span>常用标的</span>
             </div>
             <div v-for="(p, pidx) in presetFallback" :key="'p-' + p.secid"
                  class="sp-pop-item" :class="{ on: modelValue === p.secid || activeIdx === ((watchlist ? watchlist.length : 0) + pidx) }"
@@ -936,7 +1018,6 @@ export const SymbolPicker = {
                                :title="watchlistSet.has(p.secid) ? '移出自选' : '加入自选'"
                                @click="onToggleStar(p)">
                 <span class="sp-wl-ico" v-html="watchlistSet.has(p.secid) ? STAR_FILL_SVG : STAR_SVG"></span>
-                <span>{{ watchlistSet.has(p.secid) ? '已选' : '自选' }}</span>
               </aui-star-button>
             </div>
           </div>
@@ -995,7 +1076,11 @@ function harmonizeEchartsOption(rawOpt, dark, env = {}) {
   opt.backgroundColor = 'transparent'
   if (typeof opt.animation === 'undefined') opt.animation = true
   opt.animationDurationUpdate = 160
-  opt.textStyle = { ...(opt.textStyle || {}), color: fg }
+  opt.textStyle = {
+    fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
+    ...(opt.textStyle || {}),
+    color: fg,
+  }
 
   if (opt.title) {
     const patchTitle = (t) => {
@@ -1332,10 +1417,10 @@ export const O2Echarts = {
     let lastW = 0
     let lastH = 0
 
-    function capturePng() {
+    function capturePng(pixelRatio = 1.5) {
       if (!inst) return ''
       try {
-        return inst.getDataURL({ type: 'png', pixelRatio: 1.5, backgroundColor: props.theme === 'dark' ? '#0f172a' : '#ffffff' })
+        return inst.getDataURL({ type: 'png', pixelRatio, backgroundColor: props.theme === 'dark' ? '#0f172a' : '#ffffff' })
       } catch (e) {
         return ''
       }
@@ -1367,6 +1452,22 @@ export const O2Echarts = {
       }
     }
 
+    let dirtyOnHidden = false
+    let drawRaf = 0
+    function scheduleDraw() {
+      if (drawRaf) cancelAnimationFrame(drawRaf)
+      drawRaf = requestAnimationFrame(() => {
+        drawRaf = 0
+        const el = elRef.value
+        if (!el || !el.clientWidth || !el.clientHeight) {
+          dirtyOnHidden = true
+          return
+        }
+        dirtyOnHidden = false
+        draw()
+      })
+    }
+
     onMounted(() => {
       nextTick(() => {
         draw()
@@ -1380,19 +1481,17 @@ export const O2Echarts = {
             rafId = requestAnimationFrame(() => {
               rafId = 0
               if (!elRef.value) return
-              if (!inst) {
+              if (!inst || dirtyOnHidden) {
+                dirtyOnHidden = false
                 draw()
                 return
               }
               inst.resize()
-              if (props.responsive && props.inCard && (Math.abs(nw - lastW) >= 16 || Math.abs(nh - lastH) >= 16)) {
+              if (props.responsive && props.inCard && (Math.abs(nw - lastW) >= 24 || Math.abs(nh - lastH) >= 24)) {
                 clearTimeout(relayoutTimer)
                 relayoutTimer = setTimeout(() => {
-                  if (elRef.value && inst) {
-                    draw()
-                    inst.resize()
-                  }
-                }, 95)
+                  if (elRef.value && inst) draw()
+                }, 140)
               }
             })
           })
@@ -1401,12 +1500,13 @@ export const O2Echarts = {
       })
     })
 
-    watch(() => [props.option, props.theme, props.responsive, props.inCard], () => nextTick(draw), { deep: true })
+    watch(() => [props.option, props.theme, props.responsive, props.inCard], scheduleDraw)
 
     onBeforeUnmount(() => {
       clearTimeout(snapTimer)
       clearTimeout(relayoutTimer)
       if (rafId) cancelAnimationFrame(rafId)
+      if (drawRaf) cancelAnimationFrame(drawRaf)
       if (ro) ro.disconnect()
       if (inst) { inst.dispose(); inst = null }
     })
@@ -1443,8 +1543,11 @@ function normalizeRedlines(cfg) {
   return out
 }
 
+const QUANT_FETCH_CACHE = new Map()
+const QUANT_INFLIGHT = new Map()
+
 export const QuantWidget = {
-  components: { 'o2-echarts': O2Echarts, 'symbol-picker': SymbolPicker },
+  components: { 'o2-echarts': O2Echarts, 'symbol-picker': SymbolPicker, 'pro-kline-v5': ProKlineV5, 'lightweight-live-chart': LightweightLiveChart },
   props: {
     type: { type: String, required: true },
     config: { type: Object, default: () => ({}) },
@@ -1460,7 +1563,7 @@ export const QuantWidget = {
     newsStatus: { type: Object, default: () => ({}) },
     newsItems: { type: Array, default: () => [] },
   },
-  emits: ['pick-symbol', 'ask-ai', 'update-thumb', 'update-config', 'toggle-watchlist'],
+  emits: ['pick-symbol', 'pick-marker', 'ask-ai', 'update-thumb', 'update-config', 'toggle-watchlist'],
   setup(props, { emit, expose }) {
     const wrapRef = ref(null)
     const chartRef = ref(null)
@@ -1473,7 +1576,7 @@ export const QuantWidget = {
     const secidName = ref((props.config && props.config.secidName) || '')
     const interval = ref((props.config && props.config.interval) || '1d')
     const barLimit = ref(Number(props.config?.limit) || 140)
-    const showBoll = ref(props.config?.overlays ? props.config.overlays.boll !== false : props.config?.showBoll !== false)
+    const showBoll = ref(props.config?.overlays ? !!props.config.overlays.boll : !!props.config?.showBoll)
     const redlineVal = ref(props.config?.redline ?? '')
     const redlineLabel = ref(props.config?.redlineLabel || '预警线')
     const rebasedGroup = ref((props.config && props.config.group) || (props.config && props.config.secids ? 'custom' : 'cn_bluechip'))
@@ -1489,9 +1592,10 @@ export const QuantWidget = {
     const corrGroup = ref((props.config && props.config.corrGroup) || 'macro_core')
     const corrLimit = ref(Number(props.config?.corrLimit) || 60)
     const riskLimit = ref(Number(props.config?.riskLimit) || 240)
-    const styleView = ref((props.config && props.config.styleView) || 'bar')
+    const styleView = ref((props.config && props.config.styleView) || 'rank')
     const barcodeZoneFilter = ref('all')
-    const divFilter = ref('all')
+    const divFilter = ref((props.config && props.config.defaultFilter) || 'all')
+    const divSensitivity = ref((props.config && props.config.sensitivity) || 'standard')
     const chokeMode = ref((props.config && props.config.chokeMode) || 'split')
     const catalystFilter = ref((props.config && props.config.catalystFilter) || 'all')
 
@@ -1506,13 +1610,13 @@ export const QuantWidget = {
         ma5: ov.ma5 !== false,
         ma10: !!ov.ma10,
         ma20: ov.ma20 !== false,
-        ma60: ov.ma60 !== false,
+        ma60: !!ov.ma60,
         ema12: !!ov.ema12,
         ema26: !!ov.ema26,
         boll: ov.boll !== undefined ? !!ov.boll : showBoll.value,
-        vol: !!ov.vol,
-        macd: ov.macd !== false,
-        rsi: ov.rsi !== false,
+        vol: ov.vol !== false,
+        macd: !!ov.macd,
+        rsi: !!ov.rsi,
       }
     })
 
@@ -1548,6 +1652,13 @@ export const QuantWidget = {
       emitConfig({
         showBoll: showBoll.value,
         overlays: { ...klineOverlays.value, boll: showBoll.value },
+      })
+    }
+
+    function onToggleKlineOverlay(key) {
+      const cur = !!klineOverlays.value[key]
+      emitConfig({
+        overlays: { ...klineOverlays.value, [key]: !cur },
       })
     }
 
@@ -1595,11 +1706,28 @@ export const QuantWidget = {
         message.info('至少保留 2 只对比标的')
         return
       }
+      const idx = customCompareList.value.findIndex((x) => x.secid === sid)
+      if (idx < 0) return
+      const removed = customCompareList.value[idx]
       customCompareList.value = customCompareList.value.filter((x) => x.secid !== sid)
       emitConfig({
         group: 'custom',
         secids: customCompareList.value.map((x) => x.secid).join(','),
         customSymbols: customCompareList.value.slice(),
+      })
+      pushUndoToast({
+        message: `对比标的「${clipUndoLabel(removed.name || sid)}」已被移除`,
+        onUndo() {
+          if (customCompareList.value.some((x) => x.secid === removed.secid)) return
+          const next = customCompareList.value.slice()
+          next.splice(Math.min(idx, next.length), 0, removed)
+          customCompareList.value = next
+          emitConfig({
+            group: 'custom',
+            secids: next.map((x) => x.secid).join(','),
+            customSymbols: next.slice(),
+          })
+        },
       })
     }
 
@@ -1679,9 +1807,100 @@ export const QuantWidget = {
       a.click()
     }
 
-    async function fetchJson(url) {
-      const r = await fetch(url)
-      return r.json()
+    const QUANT_TTL_BY_TYPE = {
+      divergence_radar: 600000,   // 10 min scheduled cadence
+      macro_clock: 300000,        // 5 min
+      style_factor: 300000,
+      corr_matrix: 300000,
+      percentile_barcode: 300000,
+      risk_drawdown: 300000,
+      formula_spread: 300000,
+      analog_finder: 300000,
+      event_study: 300000,
+      rebased_compare: 180000,
+      pro_kline: 60000,
+    }
+    let _forceNextFetch = false
+    function resolveWidgetUrl(force = false) {
+      const t = props.type
+      if (t === 'pro_kline') {
+        const qs = new URLSearchParams({ secid: secid.value, interval: interval.value, limit: String(barLimit.value || 140), name: secidName.value || '' })
+        return '/api/market/kline?' + qs.toString()
+      }
+      if (t === 'rebased_compare') {
+        let sids = ''
+        if (rebasedGroup.value === 'custom' && customCompareList.value.length) {
+          sids = customCompareList.value.map((x) => x.secid).join(',')
+        } else {
+          sids = (REBASED_GROUPS.find((g) => g.id === rebasedGroup.value) || REBASED_GROUPS[0]).secids
+        }
+        const lim = Number(rebasedLimit.value) || 90
+        return `/api/market/quant?action=rebased&limit=${lim}&secids=` + encodeURIComponent(sids)
+      }
+      if (t === 'formula_spread') {
+        if (formulaPreset.value === 'custom') {
+          const qs = new URLSearchParams({
+            action: 'formula',
+            preset: 'custom',
+            secid_a: formulaSecidA.value,
+            secid_b: formulaSecidB.value,
+            op: formulaOp.value,
+          })
+          return '/api/market/quant?' + qs.toString()
+        }
+        return '/api/market/quant?action=formula&preset=' + encodeURIComponent(formulaPreset.value)
+      }
+      if (t === 'percentile_barcode') {
+        const sp = barcodeSecidsParam.value
+        return sp ? ('/api/market/quant?action=barcode&secids=' + encodeURIComponent(sp)) : '/api/market/quant?action=barcode'
+      }
+      if (t === 'analog_finder') {
+        return '/api/market/quant?action=analog&secid=' + encodeURIComponent(secid.value)
+      }
+      if (t === 'event_study') {
+        return `/api/market/quant?action=factors&secid=${encodeURIComponent(secid.value)}&factor_pack=${encodeURIComponent(factorPack.value)}`
+      }
+      if (t === 'divergence_radar') {
+        const qs = new URLSearchParams({ action: 'divergence', sensitivity: divSensitivity.value || 'standard' })
+        if (force === true) qs.set('force', '1')
+        return '/api/market/quant?' + qs.toString()
+      }
+      if (t === 'macro_clock') return '/api/market/quant?action=macro_regime'
+      if (t === 'corr_matrix') {
+        const qs = new URLSearchParams({ action: 'correlation', group: corrGroup.value, limit: String(corrLimit.value || 60) })
+        if (corrGroup.value === 'watchlist') {
+          const wlSids = (props.watchlist || []).map((w) => w.secid).filter(Boolean).slice(0, 7).join(',')
+          if (wlSids) qs.set('secids', wlSids)
+        }
+        return '/api/market/quant?' + qs.toString()
+      }
+      if (t === 'risk_drawdown') {
+        return `/api/market/quant?action=risk_metrics&secid=${encodeURIComponent(secid.value)}&limit=${riskLimit.value || 240}`
+      }
+      if (t === 'style_factor') return '/api/market/quant?action=style_rotation'
+      return ''
+    }
+
+    async function fetchJson(url, cacheKey, ttlMs = 180000) {
+      const now = Date.now()
+      const bypass = _forceNextFetch
+      const ck = cacheKey || url
+      if (!bypass) {
+        const hit = QUANT_FETCH_CACHE.get(ck)
+        if (hit && (now - hit.ts) < ttlMs) return hit.data
+        if (QUANT_INFLIGHT.has(ck)) return QUANT_INFLIGHT.get(ck)
+      }
+      const p = fetch(url).then((r) => r.json()).then((data) => {
+        if (data && data.ok !== false) {
+          if (QUANT_FETCH_CACHE.size > 80) QUANT_FETCH_CACHE.clear()
+          QUANT_FETCH_CACHE.set(ck, { ts: Date.now(), data })
+        }
+        return data
+      }).finally(() => {
+        QUANT_INFLIGHT.delete(ck)
+      })
+      if (!bypass) QUANT_INFLIGHT.set(ck, p)
+      return p
     }
 
     const LOCAL_ONLY_TYPES = new Set([
@@ -1689,79 +1908,70 @@ export const QuantWidget = {
       'market_breadth', 'commodity_dashboard', 'rate_spread_watch', 'intel_catalyst',
     ])
 
-    async function load() {
+    // Synchronous cache hydration before first paint (zero loading flash when switching tabs!)
+    const _initCacheKey = resolveWidgetUrl(false)
+    if (_initCacheKey && QUANT_FETCH_CACHE.has(_initCacheKey)) {
+      rawData.value = QUANT_FETCH_CACHE.get(_initCacheKey).data
+    }
+
+    async function load(force = false) {
       const t = props.type
       if (LOCAL_ONLY_TYPES.has(t)) return
-      loading.value = true
-      try {
-        if (t === 'pro_kline') {
-          const qs = new URLSearchParams({ secid: secid.value, interval: interval.value, limit: String(barLimit.value || 140), name: secidName.value || '' })
-          rawData.value = await fetchJson('/api/market/kline?' + qs.toString())
-        } else if (t === 'rebased_compare') {
-          let sids = ''
-          if (rebasedGroup.value === 'custom' && customCompareList.value.length) {
-            sids = customCompareList.value.map((x) => x.secid).join(',')
-          } else {
-            sids = (REBASED_GROUPS.find((g) => g.id === rebasedGroup.value) || REBASED_GROUPS[0]).secids
-          }
-          const lim = Number(rebasedLimit.value) || 90
-          rawData.value = await fetchJson(`/api/market/quant?action=rebased&limit=${lim}&secids=` + encodeURIComponent(sids))
-        } else if (t === 'formula_spread') {
-          if (formulaPreset.value === 'custom') {
-            const qs = new URLSearchParams({
-              action: 'formula',
-              preset: 'custom',
-              secid_a: formulaSecidA.value,
-              secid_b: formulaSecidB.value,
-              op: formulaOp.value,
-            })
-            rawData.value = await fetchJson('/api/market/quant?' + qs.toString())
-          } else {
-            rawData.value = await fetchJson('/api/market/quant?action=formula&preset=' + encodeURIComponent(formulaPreset.value))
-          }
-        } else if (t === 'percentile_barcode') {
-          const sp = barcodeSecidsParam.value
-          const url = sp ? ('/api/market/quant?action=barcode&secids=' + encodeURIComponent(sp)) : '/api/market/quant?action=barcode'
-          rawData.value = await fetchJson(url)
-        } else if (t === 'analog_finder') {
-          rawData.value = await fetchJson('/api/market/quant?action=analog&secid=' + encodeURIComponent(secid.value))
-        } else if (t === 'event_study') {
-          rawData.value = await fetchJson(`/api/market/quant?action=factors&secid=${encodeURIComponent(secid.value)}&factor_pack=${encodeURIComponent(factorPack.value)}`)
-        } else if (t === 'divergence_radar') {
-          rawData.value = await fetchJson('/api/market/quant?action=divergence')
-        } else if (t === 'macro_clock') {
-          rawData.value = await fetchJson('/api/market/quant?action=macro_regime')
-        } else if (t === 'corr_matrix') {
-          const qs = new URLSearchParams({ action: 'correlation', group: corrGroup.value, limit: String(corrLimit.value || 60) })
-          if (corrGroup.value === 'watchlist') {
-            const wlSids = (props.watchlist || []).map((w) => w.secid).filter(Boolean).slice(0, 7).join(',')
-            if (wlSids) qs.set('secids', wlSids)
-          }
-          rawData.value = await fetchJson('/api/market/quant?' + qs.toString())
-        } else if (t === 'risk_drawdown') {
-          rawData.value = await fetchJson(`/api/market/quant?action=risk_metrics&secid=${encodeURIComponent(secid.value)}&limit=${riskLimit.value || 240}`)
-        } else if (t === 'style_factor') {
-          rawData.value = await fetchJson('/api/market/quant?action=style_rotation')
+      const isForce = force === true
+      const baseKey = resolveWidgetUrl(false)
+      const reqUrl = resolveWidgetUrl(isForce)
+      if (!reqUrl) return
+      const ttl = QUANT_TTL_BY_TYPE[t] || 180000
+      const cached = QUANT_FETCH_CACHE.get(baseKey)
+      if (cached && cached.data) {
+        // Hydrate immediately so switching pages never shows blank loading text
+        rawData.value = cached.data
+        if (!isForce && (Date.now() - cached.ts) < ttl) {
+          loading.value = false
+          return
         }
+      }
+      loading.value = true
+      _forceNextFetch = isForce
+      try {
+        const res = await fetchJson(reqUrl, baseKey, ttl)
+        if (res) rawData.value = res
       } catch (e) { /* ignore */ } finally {
+        _forceNextFetch = false
         loading.value = false
       }
     }
 
+    let boxRaf = 0
+    let autoRefreshTimer = 0
     onMounted(() => {
-      load()
+      load(false)
+      // Scheduled silent background refresh for structural macro/risk widgets (no tab-switch recompute)
+      if (props.type === 'divergence_radar' || props.type === 'macro_clock') {
+        const periodMs = QUANT_TTL_BY_TYPE[props.type] || 300000
+        autoRefreshTimer = setInterval(() => load(false), periodMs)
+      }
       if (wrapRef.value && typeof ResizeObserver !== 'undefined') {
         boxRo = new ResizeObserver((entries) => {
           const cr = entries[0] && entries[0].contentRect
-          if (!cr) return
-          if (cr.width > 0) boxW.value = Math.round(cr.width)
-          if (cr.height > 0) boxH.value = Math.round(cr.height)
+          if (!cr || cr.width <= 0 || cr.height <= 0) return
+          const nw = Math.round(cr.width)
+          const nh = Math.round(cr.height)
+          if (nw === boxW.value && nh === boxH.value) return
+          if (boxRaf) cancelAnimationFrame(boxRaf)
+          boxRaf = requestAnimationFrame(() => {
+            boxRaf = 0
+            boxW.value = nw
+            boxH.value = nh
+          })
         })
         boxRo.observe(wrapRef.value)
       }
     })
     onBeforeUnmount(() => {
       clearTimeout(redlineTimer)
+      if (autoRefreshTimer) clearInterval(autoRefreshTimer)
+      if (boxRaf) cancelAnimationFrame(boxRaf)
       if (boxRo) boxRo.disconnect()
     })
 
@@ -1772,7 +1982,7 @@ export const QuantWidget = {
       corrGroup.value + ':' + corrLimit.value + ':' + (corrGroup.value === 'watchlist' ? (props.watchlist || []).map((w) => w.secid).join(',') : '')
     ))
 
-    watch(() => [props.type, secid.value, interval.value, barLimit.value, rebasedKey.value, formulaPreset.value, formulaSecidA.value, formulaSecidB.value, formulaOp.value, factorPack.value, barcodeSecidsParam.value, corrKey.value, riskLimit.value], load)
+    watch(() => [props.type, secid.value, interval.value, barLimit.value, rebasedKey.value, formulaPreset.value, formulaSecidA.value, formulaSecidB.value, formulaOp.value, factorPack.value, barcodeSecidsParam.value, corrKey.value, riskLimit.value, divSensitivity.value], load)
     watch(() => props.config, (nc) => {
       if (!nc) return
       if (nc.secid && nc.secid !== secid.value) secid.value = nc.secid
@@ -1793,6 +2003,8 @@ export const QuantWidget = {
       if (nc.corrLimit && Number(nc.corrLimit) !== corrLimit.value) corrLimit.value = Number(nc.corrLimit)
       if (nc.riskLimit && Number(nc.riskLimit) !== riskLimit.value) riskLimit.value = Number(nc.riskLimit)
       if (nc.styleView && nc.styleView !== styleView.value) styleView.value = nc.styleView
+      if (nc.sensitivity && nc.sensitivity !== divSensitivity.value) divSensitivity.value = nc.sensitivity
+      if (nc.defaultFilter && nc.defaultFilter !== divFilter.value) divFilter.value = nc.defaultFilter
       if (nc.chokeMode && nc.chokeMode !== chokeMode.value) chokeMode.value = nc.chokeMode
       if (nc.catalystFilter && nc.catalystFilter !== catalystFilter.value) catalystFilter.value = nc.catalystFilter
       if (nc.redline !== undefined && nc.redline !== redlineVal.value) redlineVal.value = nc.redline
@@ -1810,6 +2022,126 @@ export const QuantWidget = {
       const cid = props.config && props.config.customWidgetId
       if (!cid) return null
       return (props.customWidgets || []).find((x) => x.id === cid) || null
+    })
+
+    const liveOption = ref(null)
+    const liveRunAt = ref(0)
+    const liveError = ref('')
+    const liveRefreshing = ref(false)
+    let liveAutoTimer = 0
+
+    const customLiveCode = computed(() => (
+      (props.config && props.config.code)
+      || (customRecord.value && customRecord.value.spec && customRecord.value.spec.code)
+      || ''
+    ))
+    const customLiveParams = computed(() => (
+      (props.config && props.config.params)
+      || (customRecord.value && customRecord.value.spec && customRecord.value.spec.params)
+      || {}
+    ))
+    const customRefreshPolicy = computed(() => (
+      (props.config && props.config.refreshPolicy)
+      || (customRecord.value && customRecord.value.spec && customRecord.value.spec.refreshPolicy)
+      || (customLiveCode.value ? 'daily' : 'manual')
+    ))
+    const customLastRunAt = computed(() => {
+      const cfgRun = Number((props.config && props.config.lastRunAt) || 0)
+      const recRun = Number((customRecord.value && customRecord.value.spec && customRecord.value.spec.lastRunAt) || 0)
+      return Math.max(liveRunAt.value || 0, cfgRun, recRun)
+    })
+    const customLastError = computed(() => (
+      liveError.value
+      || (props.config && props.config.lastError)
+      || (customRecord.value && customRecord.value.spec && customRecord.value.spec.lastError)
+      || ''
+    ))
+    const customLiveStatusText = computed(() => {
+      if (!customLiveCode.value) return ''
+      return fmtShortRunTime(customLastRunAt.value)
+    })
+
+    async function refreshLiveCustom(manual = false) {
+      if (props.type !== 'custom_echarts' || !customLiveCode.value || liveRefreshing.value) return
+      liveRefreshing.value = true
+      liveError.value = ''
+      try {
+        const res = await fetch('/api/widgets/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: (props.config && props.config.customWidgetId) || '',
+            code: customLiveCode.value,
+            params: customLiveParams.value || {},
+            refreshPolicy: customRefreshPolicy.value,
+          }),
+        }).then((r) => r.json())
+        if (res && res.ok && res.option) {
+          liveOption.value = res.option
+          liveRunAt.value = Number(res.lastRunAt) || Math.floor(Date.now() / 1000)
+          liveError.value = ''
+          emitConfig({ option: res.option, lastRunAt: liveRunAt.value, lastError: '' })
+          if (manual) message.success(`数据已刷新（${res.elapsedMs || 0}ms）`)
+        } else {
+          const err = (res && res.error) || '数据刷新失败'
+          liveError.value = err
+          if (manual) message.error(err)
+        }
+      } catch (e) {
+        liveError.value = String(e)
+        if (manual) message.error('数据刷新失败：' + String(e))
+      } finally {
+        liveRefreshing.value = false
+      }
+    }
+
+    const _selfInst = getCurrentInstance()
+    function maybeAutoRefreshLive() {
+      if (props.type !== 'custom_echarts' || !customLiveCode.value) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      const hostEl = _selfInst && _selfInst.proxy && _selfInst.proxy.$el
+      if (hostEl && hostEl.nodeType === 1 && hostEl.offsetParent === null) return
+      if (isLiveStale(customRefreshPolicy.value, customLastRunAt.value)) {
+        refreshLiveCustom(false)
+      }
+    }
+
+    function restartLiveAutoTimer() {
+      if (liveAutoTimer) {
+        clearInterval(liveAutoTimer)
+        liveAutoTimer = 0
+      }
+      if (props.type !== 'custom_echarts' || !customLiveCode.value) return
+      const pol = customRefreshPolicy.value
+      if (!pol || pol === 'manual') return
+      const tickMs = pol === '1m' ? 15000 : (pol === '5m' ? 30000 : 60000)
+      liveAutoTimer = setInterval(maybeAutoRefreshLive, tickMs)
+    }
+
+    function onVisibilityChangeLive() {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        maybeAutoRefreshLive()
+      }
+    }
+
+    watch([customLiveCode, customRefreshPolicy], () => {
+      restartLiveAutoTimer()
+    })
+
+    onMounted(() => {
+      if (props.type === 'custom_echarts' && customLiveCode.value) {
+        maybeAutoRefreshLive()
+        restartLiveAutoTimer()
+      }
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibilityChangeLive)
+      }
+    })
+    onBeforeUnmount(() => {
+      if (liveAutoTimer) clearInterval(liveAutoTimer)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChangeLive)
+      }
     })
 
     const customDescription = computed(() => (
@@ -1838,6 +2170,12 @@ export const QuantWidget = {
       }
       return { price: d.price, pct: d.pct, state, stateCls }
     })
+
+    const proKlineRedlines = computed(() => normalizeRedlines({
+      ...(props.config || {}),
+      redline: redlineVal.value,
+      redlineLabel: redlineLabel.value,
+    }))
 
     const rebasedSummary = computed(() => {
       const d = rawData.value
@@ -1887,16 +2225,36 @@ export const QuantWidget = {
       return c
     })
 
+    const divRiskMeta = computed(() => {
+      const d = rawData.value
+      if (!d || !d.ok || d.risk_score === undefined || d.risk_score === null) return null
+      const turb = d.turbulence || {}
+      const ar = d.absorption || {}
+      return {
+        score: Number(d.risk_score),
+        regime: d.regime || '平静常态',
+        regimeLevel: d.regime_level || 'ok',
+        turbPct: turb.ok ? Math.round(Number(turb.pct || 0)) : null,
+        turbVal: turb.ok ? Number(turb.value_5d || 0).toFixed(2) : '',
+        arPct: ar.ok ? Math.round(Number(ar.ar_pct || 0)) : null,
+        arShift: ar.ok ? Number(ar.shift_z || 0) : 0,
+        asOf: d.as_of || '',
+        sectorStale: !!d.sector_stale,
+        showMeter: !(props.config && props.config.showMeter === false),
+      }
+    })
+
     const filteredDivergences = computed(() => {
       const list = (rawData.value && rawData.value.alerts) || []
       if (divFilter.value === 'all') return list
-      if (divFilter.value === 'macro') return list.filter((x) => /宏观|跨资产/.test(x.tag || ''))
-      if (divFilter.value === 'trap') return list.filter((x) => /背离|诱多/.test(x.tag || ''))
-      if (divFilter.value === 'lurk') return list.filter((x) => /潜伏|吸筹/.test(x.tag || ''))
+      if (divFilter.value === 'struct') return list.filter((x) => x.layer === 'struct' || /宏观|跨资产|结构/.test(x.tag || ''))
+      if (divFilter.value === 'intraday') return list.filter((x) => x.layer === 'intraday')
+      if (divFilter.value === 'warn') return list.filter((x) => x.level === 'high' || x.level === 'warn' || /诱多|背离/.test(x.tag || ''))
       return list
     })
 
     const breadthStats = computed(() => {
+      const isCn = marketColorStore.isCn
       const list = props.sectors || []
       const up = list.filter((s) => (Number(s.pct) || 0) > 0).length
       const down = list.filter((s) => (Number(s.pct) || 0) < 0).length
@@ -1908,13 +2266,19 @@ export const QuantWidget = {
       const pcts = list.map((s) => Number(s.pct) || 0)
       const maxPct = pcts.length ? Math.max(...pcts) : 0
       const minPct = pcts.length ? Math.min(...pcts) : 0
+      const negStrong = isCn ? '#047857' : '#b91c1c'
+      const negMid = isCn ? '#10b981' : '#ef4444'
+      const negSoft = isCn ? '#34d399' : '#f87171'
+      const posSoft = isCn ? '#fb7185' : '#34d399'
+      const posMid = isCn ? '#e11d48' : '#10b981'
+      const posStrong = isCn ? '#be123c' : '#059669'
       const buckets = [
-        { lbl: '<-2%', cnt: 0, col: '#b91c1c' },
-        { lbl: '-2~-1', cnt: 0, col: '#ef4444' },
-        { lbl: '-1~0', cnt: 0, col: '#f87171' },
-        { lbl: '0~1', cnt: 0, col: '#34d399' },
-        { lbl: '1~2', cnt: 0, col: '#10b981' },
-        { lbl: '>2%', cnt: 0, col: '#059669' },
+        { lbl: '<-2%', cnt: 0, col: negStrong },
+        { lbl: '-2~-1', cnt: 0, col: negMid },
+        { lbl: '-1~0', cnt: 0, col: negSoft },
+        { lbl: '0~1', cnt: 0, col: posSoft },
+        { lbl: '1~2', cnt: 0, col: posMid },
+        { lbl: '>2%', cnt: 0, col: posStrong },
       ]
       for (const p of pcts) {
         if (p < -2) buckets[0].cnt++
@@ -1924,20 +2288,20 @@ export const QuantWidget = {
         else if (p < 2) buckets[4].cnt++
         else buckets[5].cnt++
       }
-      let temp = '均衡震荡', tempColor = '#3b82f6'
-      if (upPct >= 75) { temp = '普涨过热'; tempColor = '#10b981' }
-      else if (upPct >= 58) { temp = '多头主导'; tempColor = '#34d399' }
-      else if (upPct <= 20) { temp = '情绪冰点'; tempColor = '#ef4444' }
-      else if (upPct <= 40) { temp = '弱势防御'; tempColor = '#f59e0b' }
+      let temp = L('Balanced', '均衡震荡'), tempColor = '#007aff'
+      if (upPct >= 75) { temp = L('Broad Rally', '普涨过热'); tempColor = marketColorStore.upHex }
+      else if (upPct >= 58) { temp = L('Bull-Led', '多头主导'); tempColor = marketColorStore.upHex }
+      else if (upPct <= 20) { temp = L('Oversold', '情绪冰点'); tempColor = marketColorStore.downHex }
+      else if (upPct <= 40) { temp = L('Defensive', '弱势防御'); tempColor = '#f59e0b' }
       return { total: list.length, up, down, flat, upPct, inflowUp, avgPct, dispersion: Number((maxPct - minPct).toFixed(2)), buckets, temp, tempColor }
     })
 
     const commodityTiles = computed(() => {
       const panels = (props.overview && props.overview.panels) || []
       const pickPanel = (id) => (panels.find((p) => p.id === id)?.items || [])
-      const comms = pickPanel('commodities').map((x) => ({ ...x, grp: /金|银/.test(x.name || '') ? '贵金属' : (/油|气/.test(x.name || '') ? '能源' : '工业') }))
-      const fx = pickPanel('forex').filter((x) => /美元|人民币|日元/.test(x.name || '') || /UDI|USDCNH/.test(x.secid || '')).slice(0, 2).map((x) => ({ ...x, grp: '汇率' }))
-      const ship = pickPanel('cn_logistics').filter((x) => /海控|顺丰|招轮|港/.test(x.name || '')).slice(0, 2).map((x) => ({ ...x, grp: '航运物流' }))
+      const comms = pickPanel('commodities').map((x) => ({ ...x, grp: /金|银/.test(x.name || '') ? L('Precious', '贵金属') : (/油|气/.test(x.name || '') ? L('Energy', '能源') : L('Metals', '工业')) }))
+      const fx = pickPanel('forex').filter((x) => /美元|人民币|日元/.test(x.name || '') || /UDI|USDCNH/.test(x.secid || '')).slice(0, 2).map((x) => ({ ...x, grp: L('FX', '汇率') }))
+      const ship = pickPanel('cn_logistics').filter((x) => /海控|顺丰|招轮|港/.test(x.name || '')).slice(0, 2).map((x) => ({ ...x, grp: L('Shipping', '航运物流') }))
       return [...comms, ...ship, ...fx]
     })
 
@@ -1953,10 +2317,11 @@ export const QuantWidget = {
       const r30 = findRate(/30[\s-]?Year|30Y/i)
       const s10_2 = (r10 != null && r2 != null) ? Math.round((r10 - r2) * 100) : null
       const s10_3m = (r10 != null && r3m != null) ? Math.round((r10 - r3m) * 100) : null
-      let curveState = '正常陡峭', curveCls = 'ok'
+      let curveState = L('No Spread', '暂无利差'), curveCls = 'info'
       if (s10_2 != null) {
-        if (s10_2 < 0) { curveState = '倒挂衰退预警'; curveCls = 'high' }
-        else if (s10_2 < 25) { curveState = '平坦观望'; curveCls = 'warn' }
+        if (s10_2 < 0) { curveState = L('Inverted', '曲线倒挂'); curveCls = 'high' }
+        else if (s10_2 < 25) { curveState = L('Flat', '曲线平坦'); curveCls = 'warn' }
+        else { curveState = L('Steep', '正常陡峭'); curveCls = 'ok' }
       }
       const panels = (props.overview && props.overview.panels) || []
       const fxItems = (panels.find((p) => p.id === 'forex')?.items || []).slice(0, 4)
@@ -1986,174 +2351,29 @@ export const QuantWidget = {
       const t = props.type
       const d = rawData.value
       const cfg = props.config || {}
+      const upHex = marketColorStore.upHex
+      const dnHex = marketColorStore.downHex
 
       if (t === 'custom_echarts') {
         const rec = customRecord.value
-        return (cfg && cfg.option) || (rec && rec.spec && rec.spec.option) || null
+        const recOpt = rec && rec.spec && rec.spec.option
+        const cfgOpt = cfg && cfg.option
+        const recRun = Number((rec && rec.spec && rec.spec.lastRunAt) || 0)
+        const cfgRun = Number((cfg && cfg.lastRunAt) || 0)
+        const locRun = Number(liveRunAt.value || 0)
+        if (liveOption.value && locRun >= recRun && locRun >= cfgRun) return liveOption.value
+        if (recOpt && recRun >= cfgRun) return recOpt
+        return cfgOpt || recOpt || liveOption.value || null
       }
 
       if (t === 'pro_kline') {
-        if (!d || !Array.isArray(d.bars) || !d.bars.length) return null
-        const bars = d.bars
-        const dates = bars.map((b) => b.time)
-        const closes = bars.map((b) => Number(b.close) || 0)
-        const ohlc = bars.map((b) => [b.open, b.close, b.low, b.high])
-        const ind = d.indicators || {}
-        const ov = klineOverlays.value
-        const mapSeries = (arr, key = 'value') => {
-          const mp = Object.fromEntries((arr || []).map((x) => [x.time, x[key]]))
-          return dates.map((dt) => (mp[dt] !== undefined ? mp[dt] : null))
-        }
-
-        const rlines = normalizeRedlines({ ...cfg, redline: redlineVal.value, redlineLabel: redlineLabel.value })
-        const series = [
-          {
-            name: d.name || secidName.value || secid.value,
-            type: 'candlestick',
-            data: ohlc,
-            itemStyle: { color: '#10b981', color0: '#ef4444', borderColor: '#10b981', borderColor0: '#ef4444' },
-            markLine: rlines.length ? {
-              symbol: 'none',
-              data: rlines.map((rl) => ({
-                yAxis: rl.price,
-                lineStyle: { color: rl.color || '#f43f5e', width: 1.7, type: 'dashed' },
-                label: {
-                  position: 'insideEndTop',
-                  formatter: `${rl.label}: ${rl.price}`,
-                  color: '#fff',
-                  backgroundColor: rl.color || '#e11d48',
-                  padding: [2, 5],
-                  borderRadius: 3,
-                  fontSize: 10,
-                },
-              })),
-            } : undefined,
-          },
-        ]
-
-        if (ov.ma5) series.push({ name: 'MA5', type: 'line', data: mapSeries(ind.ma5), smooth: true, showSymbol: false, lineStyle: { width: 1.2, color: '#3b82f6' } })
-        if (ov.ma10) series.push({ name: 'MA10', type: 'line', data: calcSma(closes, 10), smooth: true, showSymbol: false, lineStyle: { width: 1.2, color: '#06b6d4' } })
-        if (ov.ma20) series.push({ name: 'MA20', type: 'line', data: mapSeries(ind.ma20), smooth: true, showSymbol: false, lineStyle: { width: 1.2, color: '#f59e0b' } })
-        if (ov.ma60) series.push({ name: 'MA60', type: 'line', data: mapSeries(ind.ma60), smooth: true, showSymbol: false, lineStyle: { width: 1.2, color: '#a855f7' } })
-        if (ov.ema12) series.push({ name: 'EMA12', type: 'line', data: calcEma(closes, 12), smooth: true, showSymbol: false, lineStyle: { width: 1.1, type: 'dotted', color: '#14b8a6' } })
-        if (ov.ema26) series.push({ name: 'EMA26', type: 'line', data: calcEma(closes, 26), smooth: true, showSymbol: false, lineStyle: { width: 1.1, type: 'dotted', color: '#f97316' } })
-        if (ov.boll && ind.boll && ind.boll.length) {
-          series.push(
-            { name: 'BOLL上轨', type: 'line', data: mapSeries(ind.boll, 'upper'), smooth: true, showSymbol: false, lineStyle: { width: 1, type: 'dashed', color: '#38bdf8' } },
-            { name: 'BOLL下轨', type: 'line', data: mapSeries(ind.boll, 'lower'), smooth: true, showSymbol: false, lineStyle: { width: 1, type: 'dashed', color: '#38bdf8' } },
-          )
-        }
-
-        // 动态组装副图（按勾选叠加，并在极矮高度下自动精简防撞车）
-        const subPanes = []
-        if (ov.vol) subPanes.push('vol')
-        if (ov.macd) subPanes.push('macd')
-        if (ov.rsi) subPanes.push('rsi')
-        const maxSubs = boxH.value < 220 ? 1 : (boxH.value < 290 ? 2 : 3)
-        const activeSubs = subPanes.slice(0, maxSubs)
-
-        const leftPad = boxW.value < 380 ? 44 : 54
-        const grids = []
-        const xAxes = []
-        const yAxes = []
-        const topPad = boxH.value < 190 ? 12 : 26
-
-        if (activeSubs.length === 0) {
-          grids.push({ left: leftPad, right: 12, top: topPad, bottom: 20 })
-          xAxes.push({ type: 'category', data: dates, axisLabel: { hideOverlap: true } })
-          yAxes.push({ scale: true, splitNumber: 5, axisLabel: { formatter: fmtCompactAxis } })
-        } else if (activeSubs.length === 1) {
-          grids.push(
-            { left: leftPad, right: 12, top: topPad, height: '56%' },
-            { left: leftPad, right: 12, top: '69%', bottom: 20 },
-          )
-          xAxes.push(
-            { type: 'category', data: dates, axisLabel: { show: false } },
-            { type: 'category', gridIndex: 1, data: dates, axisLabel: { hideOverlap: true } },
-          )
-          yAxes.push({ scale: true, splitNumber: 4, axisLabel: { formatter: fmtCompactAxis } })
-        } else if (activeSubs.length === 2) {
-          grids.push(
-            { left: leftPad, right: 12, top: topPad, height: '44%' },
-            { left: leftPad, right: 12, top: '57%', height: '16%' },
-            { left: leftPad, right: 12, top: '77%', bottom: 20 },
-          )
-          xAxes.push(
-            { type: 'category', data: dates, axisLabel: { show: false } },
-            { type: 'category', gridIndex: 1, data: dates, axisLabel: { show: false } },
-            { type: 'category', gridIndex: 2, data: dates, axisLabel: { hideOverlap: true } },
-          )
-          yAxes.push({ scale: true, splitNumber: 4, axisLabel: { formatter: fmtCompactAxis } })
-        } else {
-          grids.push(
-            { left: leftPad, right: 12, top: topPad, height: '38%' },
-            { left: leftPad, right: 12, top: '50%', height: '12%' },
-            { left: leftPad, right: 12, top: '65%', height: '13%' },
-            { left: leftPad, right: 12, top: '81%', bottom: 20 },
-          )
-          xAxes.push(
-            { type: 'category', data: dates, axisLabel: { show: false } },
-            { type: 'category', gridIndex: 1, data: dates, axisLabel: { show: false } },
-            { type: 'category', gridIndex: 2, data: dates, axisLabel: { show: false } },
-            { type: 'category', gridIndex: 3, data: dates, axisLabel: { hideOverlap: true } },
-          )
-          yAxes.push({ scale: true, splitNumber: 4, axisLabel: { formatter: fmtCompactAxis } })
-        }
-
-        activeSubs.forEach((paneKind, i) => {
-          const gi = i + 1
-          if (paneKind === 'vol') {
-            yAxes.push({ scale: true, gridIndex: gi, splitNumber: 2, axisLabel: { formatter: fmtCompactAxis } })
-            series.push({
-              name: '成交量',
-              type: 'bar',
-              xAxisIndex: gi,
-              yAxisIndex: gi,
-              data: bars.map((b) => ({
-                value: Number(b.volume) || 0,
-                itemStyle: { color: b.close >= b.open ? 'rgba(16,185,129,0.65)' : 'rgba(239,68,68,0.65)' },
-              })),
-            })
-          } else if (paneKind === 'macd') {
-            yAxes.push({ scale: true, gridIndex: gi, splitNumber: 2, axisLabel: { formatter: fmtCompactAxis } })
-            const macdHist = mapSeries(ind.macd, 'hist')
-            series.push(
-              {
-                name: 'MACD柱', type: 'bar', xAxisIndex: gi, yAxisIndex: gi,
-                data: macdHist.map((v) => ({ value: v, itemStyle: { color: (v || 0) >= 0 ? '#10b981' : '#ef4444' } })),
-              },
-              { name: 'DIF', type: 'line', xAxisIndex: gi, yAxisIndex: gi, data: mapSeries(ind.macd, 'dif'), showSymbol: false, lineStyle: { width: 1.1, color: '#3b82f6' } },
-              { name: 'DEA', type: 'line', xAxisIndex: gi, yAxisIndex: gi, data: mapSeries(ind.macd, 'dea'), showSymbol: false, lineStyle: { width: 1.1, color: '#f59e0b' } },
-            )
-          } else if (paneKind === 'rsi') {
-            yAxes.push({ min: 0, max: 100, gridIndex: gi, splitNumber: 2 })
-            series.push({
-              name: 'RSI14', type: 'line', xAxisIndex: gi, yAxisIndex: gi, data: mapSeries(ind.rsi14), showSymbol: false,
-              lineStyle: { width: 1.4, color: '#ec4899' },
-              markLine: {
-                symbol: 'none', silent: true,
-                lineStyle: { type: 'dotted', color: '#64748b' },
-                data: [{ yAxis: 70 }, { yAxis: 30 }],
-                label: { fontSize: 9, position: 'insideEndTop' },
-              },
-            })
-          }
-        })
-
-        return {
-          legend: { show: boxH.value >= 190, type: 'scroll', top: 2, left: 6, right: 6, itemWidth: 10, itemHeight: 6, textStyle: { fontSize: 10 } },
-          axisPointer: { link: [{ xAxisIndex: 'all' }] },
-          dataZoom: [{ type: 'inside', xAxisIndex: grids.map((_, idx) => idx), start: 35, end: 100 }],
-          grid: grids,
-          xAxis: xAxes,
-          yAxis: yAxes,
-          series,
-        }
+        // Rendered natively via ProKlineV5 (lightweight-charts v5 multi-pane + drawing)
+        return null
       }
 
       if (t === 'rebased_compare') {
         if (!d || !Array.isArray(d.series) || !d.series.length) return null
-        const palette = ['#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4']
+        const palette = ['#007aff', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4']
         const smooth = cfg.smooth !== false
         const showZero = cfg.zeroLine !== false
         const areaFill = !!cfg.areaFill
@@ -2163,7 +2383,7 @@ export const QuantWidget = {
           xAxis: { type: 'category', data: d.dates || [], axisLabel: { hideOverlap: true } },
           yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
           series: d.series.map((s, idx) => ({
-            name: `${s.name} (${s.latest_pct >= 0 ? '+' : ''}${s.latest_pct}%)`,
+            name: `${s.name} ${s.latest_pct >= 0 ? '+' : ''}${s.latest_pct}%`,
             type: 'line',
             smooth,
             showSymbol: false,
@@ -2200,7 +2420,7 @@ export const QuantWidget = {
           )
         }
         if (cfg.showMean !== false) {
-          lines.push({ yAxis: d.mean, lineStyle: { color: '#94a3b8', type: 'dashed' }, label: { formatter: '均值', color: '#94a3b8', fontSize: 9.5, distance: 3 } })
+          lines.push({ yAxis: d.mean, lineStyle: { color: '#94a3b8', type: 'dashed' }, label: { formatter: L('Mean', '均值'), color: '#94a3b8', fontSize: 9.5, distance: 3 } })
         }
         return {
           grid: { left: 10, right: 48, top: 18, bottom: 20, containLabel: true },
@@ -2212,8 +2432,8 @@ export const QuantWidget = {
             smooth: true,
             showSymbol: false,
             data: d.values,
-            lineStyle: { width: 2.2, color: '#3b82f6' },
-            areaStyle: cfg.areaFill !== false ? { color: 'rgba(59,130,246,0.10)' } : undefined,
+            lineStyle: { width: 2.2, color: '#007aff' },
+            areaStyle: cfg.areaFill !== false ? { color: 'rgba(0,122,255,0.09)' } : undefined,
             markLine: lines.length ? { symbol: 'none', silent: true, data: lines } : undefined,
           }],
         }
@@ -2232,23 +2452,23 @@ export const QuantWidget = {
         return {
           tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
           grid: { left: 8, right: 18, top: 10, bottom: 20, containLabel: true },
-          xAxis: { type: 'value', axisLabel: { formatter: '{value}亿', hideOverlap: true } },
+          xAxis: { type: 'value', axisLabel: { formatter: isEn.value ? '{value}B' : '{value}亿', hideOverlap: true } },
           yAxis: {
             type: 'category',
-            data: merged.map((x) => x.name),
+            data: merged.map((x) => (isEn.value ? translateTextToEn(x.name) : x.name)),
             axisLabel: {
               interval: 0,
               fontSize: 10,
-              formatter: (v) => (String(v).length > 6 ? String(v).slice(0, 6) + '…' : v),
+              formatter: (v) => (String(v).length > (isEn.value ? 12 : 6) ? String(v).slice(0, isEn.value ? 12 : 6) + '…' : v),
             },
           },
           series: [{
-            name: '主力净流入(亿)',
+            name: L('Net Flow', '主力净流入'),
             type: 'bar',
             barMaxWidth: 14,
             data: merged.map((x) => {
               const v = Number(((Number(x.net_inflow) || 0) / 1e8).toFixed(2))
-              return { value: v, itemStyle: { color: v >= 0 ? '#10b981' : '#ef4444', borderRadius: v >= 0 ? [0, 3, 3, 0] : [3, 0, 0, 3] } }
+              return { value: v, itemStyle: { color: v >= 0 ? upHex : dnHex, borderRadius: v >= 0 ? [0, 3, 3, 0] : [3, 0, 0, 3] } }
             }),
           }],
         }
@@ -2262,10 +2482,10 @@ export const QuantWidget = {
           const y = Number(((Number(s.net_inflow) || 0) / 1e8).toFixed(2))
           const cap = Math.max(1, Number(s.mkt_cap) || 1)
           return {
-            name: s.name,
+            name: isEn.value ? translateTextToEn(s.name) : s.name,
             value: [x, y, cap],
             itemStyle: {
-              color: x >= 0 && y >= 0 ? '#10b981' : (x < 0 && y >= 0 ? '#3b82f6' : (x >= 0 && y < 0 ? '#f59e0b' : '#ef4444')),
+              color: x >= 0 && y >= 0 ? upHex : (x < 0 && y >= 0 ? '#007aff' : (x >= 0 && y < 0 ? '#f59e0b' : dnHex)),
               opacity: 0.85,
             },
           }
@@ -2276,24 +2496,26 @@ export const QuantWidget = {
         return {
           tooltip: {
             trigger: 'item',
-            formatter: (p) => `<b>${p.data.name}</b><br/>涨跌幅: ${p.data.value[0] >= 0 ? '+' : ''}${p.data.value[0]}%<br/>主力净流: ${p.data.value[1] >= 0 ? '+' : ''}${p.data.value[1]}亿`,
+            formatter: (p) => isEn.value
+              ? `<b>${p.data.name}</b><br/>Chg: ${p.data.value[0] >= 0 ? '+' : ''}${p.data.value[0]}%<br/>Net Flow: ${p.data.value[1] >= 0 ? '+' : ''}${p.data.value[1]}00M`
+              : `<b>${p.data.name}</b><br/>涨跌幅: ${p.data.value[0] >= 0 ? '+' : ''}${p.data.value[0]}%<br/>主力净流: ${p.data.value[1] >= 0 ? '+' : ''}${p.data.value[1]}亿`,
           },
           graphic: boxW.value >= 280 ? [
-            { type: 'text', right: 20, top: 24, silent: true, style: { text: '↗ 领涨主线', fill: '#10b981', opacity: 0.6, font: '600 10px sans-serif' } },
-            { type: 'text', left: 54, top: 24, silent: true, style: { text: '↖ 左侧潜伏', fill: '#3b82f6', opacity: 0.6, font: '600 10px sans-serif' } },
-            { type: 'text', right: 20, bottom: 34, silent: true, style: { text: '↘ 诱多背离', fill: '#f59e0b', opacity: 0.6, font: '600 10px sans-serif' } },
-            { type: 'text', left: 54, bottom: 34, silent: true, style: { text: '↙ 弱势出清', fill: wmColor, font: '600 10px sans-serif' } },
+            { type: 'text', right: 20, top: 24, silent: true, style: { text: L('Leaders', '领涨主线'), fill: upHex, opacity: 0.55, font: '600 10px sans-serif' } },
+            { type: 'text', left: 54, top: 24, silent: true, style: { text: L('Accumulating', '左侧潜伏'), fill: '#007aff', opacity: 0.55, font: '600 10px sans-serif' } },
+            { type: 'text', right: 20, bottom: 34, silent: true, style: { text: L('Divergence', '量价背离'), fill: '#f59e0b', opacity: 0.55, font: '600 10px sans-serif' } },
+            { type: 'text', left: 54, bottom: 34, silent: true, style: { text: L('Laggards', '弱势出清'), fill: wmColor, font: '600 10px sans-serif' } },
           ] : undefined,
           grid: { left: 10, right: 16, top: 22, bottom: 28, containLabel: true },
           xAxis: {
             type: 'value',
-            name: boxW.value >= 300 ? '涨跌%' : '',
+            name: boxW.value >= 300 ? L('Chg%', '涨跌%') : '',
             nameLocation: 'middle',
             nameGap: 18,
             splitLine: { show: true },
             axisLabel: { formatter: '{value}%', hideOverlap: true },
           },
-          yAxis: { type: 'value', name: boxW.value >= 300 ? '净流(亿)' : '', nameGap: 6, splitLine: { show: true } },
+          yAxis: { type: 'value', name: boxW.value >= 300 ? L('Flow (100M)', '净流 亿') : '', nameGap: 6, splitLine: { show: true } },
           series: [{
             type: 'scatter',
             data: pts,
@@ -2329,10 +2551,10 @@ export const QuantWidget = {
               axisLabel: { interval: 0, fontSize: 9.5, formatter: (v) => (String(v).length > 9 ? String(v).slice(0, 9) + '…' : v) },
             },
             series: chokeMode.value === 'total'
-              ? [{ name: '日通行总艘次', type: 'bar', barMaxWidth: 14, data: cps.map((c) => Number(c.n_total) || 0), itemStyle: { color: '#3b82f6', borderRadius: [0, 3, 3, 0] } }]
+              ? [{ name: L('Daily Vessels', '日通行总艘次'), type: 'bar', barMaxWidth: 14, data: cps.map((c) => Number(c.n_total) || 0), itemStyle: { color: '#007aff', borderRadius: [0, 3, 3, 0] } }]
               : [
-                { name: '集装箱船', type: 'bar', stack: 'ship', barMaxWidth: 14, data: cps.map((c) => Number(c.n_container) || 0), itemStyle: { color: '#3b82f6' } },
-                { name: '油轮', type: 'bar', stack: 'ship', barMaxWidth: 14, data: cps.map((c) => Number(c.n_tanker) || 0), itemStyle: { color: '#f59e0b', borderRadius: [0, 3, 3, 0] } },
+                { name: L('Container', '集装箱船'), type: 'bar', stack: 'ship', barMaxWidth: 14, data: cps.map((c) => Number(c.n_container) || 0), itemStyle: { color: '#007aff' } },
+                { name: L('Tanker', '油轮'), type: 'bar', stack: 'ship', barMaxWidth: 14, data: cps.map((c) => Number(c.n_tanker) || 0), itemStyle: { color: '#f59e0b', borderRadius: [0, 3, 3, 0] } },
               ],
           }
         }
@@ -2345,10 +2567,10 @@ export const QuantWidget = {
             data: names,
             axisLabel: { rotate: 20, interval: 0, fontSize: 9.5 },
           },
-          yAxis: { type: 'value', name: '艘次', nameGap: 6 },
+          yAxis: { type: 'value', name: L('Vessels', '艘次'), nameGap: 6 },
           series: [
-            { name: '集装箱船', type: 'bar', data: cps.map((c) => Number(c.n_container) || 0), itemStyle: { color: '#3b82f6', borderRadius: [3, 3, 0, 0] } },
-            { name: '油轮', type: 'bar', data: cps.map((c) => Number(c.n_tanker) || 0), itemStyle: { color: '#f59e0b', borderRadius: [3, 3, 0, 0] } },
+            { name: L('Container', '集装箱船'), type: 'bar', data: cps.map((c) => Number(c.n_container) || 0), itemStyle: { color: '#007aff', borderRadius: [3, 3, 0, 0] } },
+            { name: L('Tanker', '油轮'), type: 'bar', data: cps.map((c) => Number(c.n_tanker) || 0), itemStyle: { color: '#f59e0b', borderRadius: [3, 3, 0, 0] } },
           ],
         }
       }
@@ -2359,34 +2581,34 @@ export const QuantWidget = {
         const topN = Math.max(1, Math.min(3, Number(cfg.topN) || 3))
         const series = [
           {
-            name: `${d.name} 当前走势`,
+            name: `${isEn.value ? translateTextToEn(d.name) : d.name} ${L('Current', '当前走势')}`,
             type: 'line',
             data: d.current,
             showSymbol: false,
-            lineStyle: { width: 2.8, color: props.theme === 'dark' ? '#f8fafc' : '#0f172a' },
+            lineStyle: { width: 2.6, color: props.theme === 'dark' ? '#f8fafc' : '#0f172a' },
             markLine: cfg.showDivider !== false ? {
               symbol: 'none', silent: true,
               data: [{
                 xAxis: d.labels[d.window - 1],
-                lineStyle: { color: '#ef4444', type: 'dashed' },
-                label: { formatter: '今日→推演', fontSize: 9.5, position: 'insideEndTop' },
+                lineStyle: { color: '#94a3b8', type: 'dashed' },
+                label: { formatter: L('Now', '当前'), fontSize: 9.5, position: 'insideEndTop' },
               }],
             } : undefined,
           },
         ]
         if (cfg.showAvg !== false) {
           series.push({
-            name: 'Top均值推演',
+            name: L('Mean Projection', '均值推演'),
             type: 'line',
             data: d.avg_projection,
             showSymbol: false,
-            lineStyle: { width: 2.4, type: 'dashed', color: '#3b82f6' },
+            lineStyle: { width: 2.2, type: 'dashed', color: '#007aff' },
           })
         }
         if (cfg.showSamples !== false) {
           for (const [i, a] of (d.analogs || []).slice(0, topN).entries()) {
             series.push({
-              name: `${a.period.slice(0, 7)} (${a.similarity}%)`,
+              name: `${a.period.slice(0, 7)} · ${a.similarity}%`,
               type: 'line',
               data: a.path,
               showSymbol: false,
@@ -2405,44 +2627,45 @@ export const QuantWidget = {
 
       if (t === 'event_study') {
         if (!d || !d.ok || !Array.isArray(d.labels)) return null
+        const cleanLabels = d.labels.map((l) => String(l).replace(/[\(（].*?[\)）]/g, ''))
         const ml = []
         if (cfg.showTriggerLine !== false) {
-          ml.push({ xAxis: 'T0(触发)', lineStyle: { color: '#f59e0b', type: 'dashed' }, label: { formatter: '信号触发', fontSize: 9.5, position: 'insideEndTop' } })
+          ml.push({ xAxis: 'T0', lineStyle: { color: '#f59e0b', type: 'dashed' }, label: { formatter: L('Trigger', '触发'), fontSize: 9.5, position: 'insideEndTop' } })
         }
         if (cfg.showZeroLine !== false) {
           ml.push({ yAxis: 0, lineStyle: { color: '#64748b', type: 'dotted' } })
         }
         const series = [
           {
-            name: '平均累计收益',
+            name: L('Avg Cum Return', '平均累计收益'),
             type: 'line',
             data: d.mean_curve,
             showSymbol: false,
-            lineStyle: { width: 2.6, color: '#3b82f6' },
-            areaStyle: { color: 'rgba(59,130,246,0.13)' },
+            lineStyle: { width: 2.4, color: '#007aff' },
+            areaStyle: { color: 'rgba(0,122,255,0.11)' },
             markLine: ml.length ? { symbol: 'none', silent: true, data: ml } : undefined,
           },
         ]
         if (cfg.showBand !== false) {
           series.unshift({
-            name: '75%分位上沿',
+            name: L('75th Pct', '75%分位'),
             type: 'line',
             data: d.p75_curve,
             showSymbol: false,
-            lineStyle: { width: 1, type: 'dashed', color: '#10b981' },
+            lineStyle: { width: 1, type: 'dashed', color: upHex },
           })
           series.push({
-            name: '25%分位下沿',
+            name: L('25th Pct', '25%分位'),
             type: 'line',
             data: d.p25_curve,
             showSymbol: false,
-            lineStyle: { width: 1, type: 'dashed', color: '#ef4444' },
+            lineStyle: { width: 1, type: 'dashed', color: dnHex },
           })
         }
         return {
           legend: { type: 'scroll', top: 2, left: 6, right: 6, textStyle: { fontSize: 10 } },
           grid: { left: 10, right: 14, top: 30, bottom: 20, containLabel: true },
-          xAxis: { type: 'category', data: d.labels, axisLabel: { hideOverlap: true } },
+          xAxis: { type: 'category', data: cleanLabels, axisLabel: { hideOverlap: true } },
           yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
           series,
         }
@@ -2450,14 +2673,15 @@ export const QuantWidget = {
 
       if (t === 'corr_matrix') {
         if (!d || !d.ok || !Array.isArray(d.names) || !Array.isArray(d.matrix)) return null
-        const shortNames = d.names.map((n) => String(n).replace('COMEX', '').replace('布伦特', '').slice(0, boxW.value < 340 ? 4 : 6))
+        const dispNames = d.names.map((n) => (isEn.value ? translateTextToEn(n) : n))
+        const shortNames = dispNames.map((n) => String(n).replace('COMEX ', '').replace('COMEX', '').replace('布伦特', '').slice(0, boxW.value < 340 ? (isEn.value ? 6 : 4) : (isEn.value ? 8 : 6)))
         const dark = props.theme === 'dark'
         return {
           tooltip: {
             trigger: 'item',
             formatter: (p) => {
               const v = p.data
-              return `<b>${d.names[v[0]]} × ${d.names[v[1]]}</b><br/>相关系数 r = <b>${v[2]}</b>`
+              return `<b>${dispNames[v[0]]} × ${dispNames[v[1]]}</b><br/>${L('Corr r', '相关系数 r')} = <b>${v[2]}</b>`
             },
           },
           grid: { left: 6, right: 10, top: 8, bottom: 8, containLabel: true },
@@ -2485,7 +2709,7 @@ export const QuantWidget = {
             itemStyle: {
               borderColor: dark ? '#0b0f17' : '#ffffff',
               borderWidth: 1.5,
-              borderRadius: 2,
+              borderRadius: 3,
             },
           }],
         }
@@ -2499,16 +2723,16 @@ export const QuantWidget = {
           xAxis: { type: 'category', data: d.dates, axisLabel: { hideOverlap: true } },
           yAxis: { type: 'value', max: 0, axisLabel: { formatter: '{value}%' } },
           series: [{
-            name: '动态水下回撤',
+            name: L('Drawdown', '水下回撤'),
             type: 'line',
             smooth: true,
             showSymbol: false,
             data: d.drawdown_curve,
-            lineStyle: { width: 1.8, color: '#ef4444' },
-            areaStyle: { color: 'rgba(239,68,68,0.22)' },
+            lineStyle: { width: 1.8, color: dnHex },
+            areaStyle: { color: dnHex + '26' },
             markLine: {
               symbol: 'none', silent: true,
-              data: [{ yAxis: d.max_drawdown, lineStyle: { color: '#dc2626', type: 'dashed' }, label: { formatter: `最大回撤 ${d.max_drawdown}%`, position: 'insideEndBottom', fontSize: 9.5, color: '#ef4444' } }],
+              data: [{ yAxis: d.max_drawdown, lineStyle: { color: dnHex, type: 'dashed' }, label: { formatter: `${L('Max DD', '最大回撤')} ${d.max_drawdown}%`, position: 'insideEndBottom', fontSize: 9.5, color: dnHex } }],
             },
           }],
         }
@@ -2523,7 +2747,7 @@ export const QuantWidget = {
           xAxis: { type: 'category', data: bs.buckets.map((b) => b.lbl), axisLabel: { interval: 0, fontSize: 9.5 } },
           yAxis: { type: 'value', minInterval: 1, splitNumber: 3 },
           series: [{
-            name: '行业数',
+            name: L('Sectors', '行业数'),
             type: 'bar',
             barMaxWidth: 26,
             data: bs.buckets.map((b) => ({ value: b.cnt, itemStyle: { color: b.col, borderRadius: [3, 3, 0, 0] } })),
@@ -2534,41 +2758,42 @@ export const QuantWidget = {
 
       if (t === 'style_factor') {
         if (!d || !d.ok || !Array.isArray(d.items) || !d.items.length) return null
+        if (styleView.value === 'rank') return null
         const items = d.items
         if (styleView.value === 'radar') {
           const allVals = items.flatMap((x) => [x.r5, x.r20, x.r60])
           const bound = Math.max(8, Math.ceil(Math.max(...allVals.map((v) => Math.abs(v))) / 5) * 5)
           return {
-            legend: { type: 'scroll', top: 2, left: 6, right: 6, textStyle: { fontSize: 9.5 } },
+            legend: { type: 'scroll', top: 2, left: 6, right: 6, textStyle: { fontSize: 10 } },
             tooltip: { trigger: 'item' },
             radar: {
               center: ['50%', '56%'],
               radius: boxH.value < 220 ? '54%' : '64%',
-              indicator: items.map((x) => ({ name: x.style, min: -bound, max: bound })),
-              axisName: { fontSize: 9.5 },
+              indicator: items.map((x) => ({ name: isEn.value ? translateTextToEn(x.style) : x.style, min: -bound, max: bound })),
+              axisName: { fontSize: 10 },
               splitArea: { areaStyle: { color: ['transparent'] } },
             },
             series: [{
               type: 'radar',
-              symbolSize: 4,
+              symbolSize: 3.5,
               data: [
-                { name: '5日', value: items.map((x) => x.r5), lineStyle: { color: '#3b82f6', width: 2 }, itemStyle: { color: '#3b82f6' }, areaStyle: { color: 'rgba(59,130,246,0.16)' } },
-                { name: '20日', value: items.map((x) => x.r20), lineStyle: { color: '#10b981', width: 2 }, itemStyle: { color: '#10b981' }, areaStyle: { color: 'rgba(16,185,129,0.14)' } },
-                { name: '60日', value: items.map((x) => x.r60), lineStyle: { color: '#f59e0b', width: 1.6, type: 'dashed' }, itemStyle: { color: '#f59e0b' } },
+                { name: L('5D', '5日'), value: items.map((x) => x.r5), lineStyle: { color: '#2563eb', width: 1.8 }, itemStyle: { color: '#2563eb' }, areaStyle: { color: 'rgba(37,99,235,0.10)' } },
+                { name: L('20D', '20日'), value: items.map((x) => x.r20), lineStyle: { color: '#0f9d58', width: 1.8 }, itemStyle: { color: '#0f9d58' }, areaStyle: { color: 'rgba(15,157,88,0.10)' } },
+                { name: L('60D', '60日'), value: items.map((x) => x.r60), lineStyle: { color: '#94a3b8', width: 1.4, type: 'dashed' }, itemStyle: { color: '#94a3b8' } },
               ],
             }],
           }
         }
         return {
-          legend: { type: 'scroll', top: 2, left: 6, right: 6, textStyle: { fontSize: 9.5 } },
+          legend: { type: 'scroll', top: 2, left: 6, right: 6, textStyle: { fontSize: 10 } },
           tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
           grid: { left: 8, right: 12, top: 28, bottom: 20, containLabel: true },
-          xAxis: { type: 'category', data: items.map((x) => x.style), axisLabel: { interval: 0, rotate: boxW.value < 360 ? 22 : 0, fontSize: 9.5 } },
+          xAxis: { type: 'category', data: items.map((x) => (isEn.value ? translateTextToEn(x.style) : x.style)), axisLabel: { interval: 0, rotate: boxW.value < 360 ? 22 : 0, fontSize: 10 } },
           yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
           series: [
-            { name: '5日%', type: 'bar', barMaxWidth: 12, data: items.map((x) => x.r5), itemStyle: { color: '#3b82f6', borderRadius: [2, 2, 0, 0] } },
-            { name: '20日%', type: 'bar', barMaxWidth: 12, data: items.map((x) => x.r20), itemStyle: { color: '#10b981', borderRadius: [2, 2, 0, 0] } },
-            { name: '60日%', type: 'bar', barMaxWidth: 12, data: items.map((x) => x.r60), itemStyle: { color: '#f59e0b', borderRadius: [2, 2, 0, 0] } },
+            { name: L('5D', '5日'), type: 'bar', barMaxWidth: 11, data: items.map((x) => x.r5), itemStyle: { color: '#2563eb', borderRadius: [2, 2, 0, 0] } },
+            { name: L('20D', '20日'), type: 'bar', barMaxWidth: 11, data: items.map((x) => x.r20), itemStyle: { color: '#0f9d58', borderRadius: [2, 2, 0, 0] } },
+            { name: L('60D', '60日'), type: 'bar', barMaxWidth: 11, data: items.map((x) => x.r60), itemStyle: { color: '#94a3b8', borderRadius: [2, 2, 0, 0] } },
           ],
         }
       }
@@ -2576,10 +2801,50 @@ export const QuantWidget = {
       return null
     })
 
+    const styleRankBoard = computed(() => {
+      if (props.type !== 'style_factor') return { rows: [], leader: null, laggard: null, spread: null, maxAbs20: 5 }
+      const d = rawData.value
+      const items = (d && d.ok && Array.isArray(d.items)) ? d.items.slice() : []
+      if (!items.length) return { rows: [], leader: null, laggard: null, spread: null, maxAbs20: 5 }
+      items.sort((a, b) => (Number(b.r20) || 0) - (Number(a.r20) || 0))
+      const maxAbs20 = Math.max(2, ...items.map((x) => Math.abs(Number(x.r20) || 0)))
+      const rows = items.map((x, idx) => {
+        const r5 = Number(x.r5) || 0
+        const r20 = Number(x.r20) || 0
+        const r60 = Number(x.r60) || 0
+        let cue = '震荡'
+        let cueCls = 'flat'
+        if (r20 > 1.5 && r5 > 0) { cue = '领涨'; cueCls = 'up' }
+        else if (r20 < -1.5 && r5 < 0) { cue = '承压'; cueCls = 'down' }
+        else if (r20 < 0 && r5 > 0.8) { cue = '回暖'; cueCls = 'up' }
+        else if (r20 > 0 && r5 < -0.8) { cue = '回吐'; cueCls = 'down' }
+        return {
+          ...x,
+          rank: idx + 1,
+          r5, r20, r60,
+          barPct: Math.min(100, Math.round((Math.abs(r20) / maxAbs20) * 100)),
+          cue, cueCls,
+        }
+      })
+      const leader = rows[0]
+      const laggard = rows[rows.length - 1]
+      const spread = Number((leader.r20 - laggard.r20).toFixed(2))
+      return { rows, leader, laggard, spread, maxAbs20 }
+    })
+
+    const isCustomLightweight = computed(() => (
+      props.type === 'custom_echarts' && Boolean(computedOption.value && computedOption.value.__engine === 'lightweight')
+    ))
+
     function onAutoSnapshot(pngUrl) {
-      const rec = customRecord.value
-      if (rec && pngUrl && String(rec.thumbnail || '').startsWith('data:image/svg+xml')) {
-        emit('update-thumb', { id: rec.id, thumbnail: pngUrl })
+      if (!pngUrl) return
+      if (props.type === 'custom_echarts') {
+        const rec = customRecord.value
+        if (rec && (!rec.thumbnail || String(rec.thumbnail).startsWith('data:image/svg+xml'))) {
+          emit('update-thumb', { id: rec.id, thumbnail: pngUrl })
+        }
+      } else {
+        saveLiveWidgetThumb(props.type, pngUrl)
       }
     }
 
@@ -2611,63 +2876,69 @@ export const QuantWidget = {
 
     function onChartClick(p) {
       if (props.type === 'style_factor' && rawData.value && Array.isArray(rawData.value.items)) {
-        const hit = rawData.value.items.find((x) => x.style === p.name)
+        const hit = rawData.value.items.find((x) => x.style === p.name || translateTextToEn(x.style) === p.name)
         if (hit) emit('pick-symbol', hit)
       } else if (props.type === 'capital_flow' && p && p.name) {
-        emit('ask-ai', `请分析今日「${p.name}」行业板块主力资金净流向（${p.value}亿）背后的催化因素与持续性`)
+        emit('ask-ai', L(`Analyze the catalysts and sustainability behind today's net institutional flow of ${p.value}00M in the "${p.name}" sector.`, `请分析今日「${p.name}」行业板块主力资金净流向 ${p.value} 亿背后的催化因素与持续性`))
       } else if (props.type === 'rotation_quadrant' && p && p.data && p.data.name) {
-        emit('ask-ai', `请分析「${p.data.name}」板块当前涨跌幅 ${p.data.value[0]}%、主力净流 ${p.data.value[1]}亿所处的轮动象限与后续机会`)
+        emit('ask-ai', L(`Analyze "${p.data.name}" sector's rotation quadrant and outlook given ${p.data.value[0]}% return and ${p.data.value[1]}00M net flow.`, `请分析「${p.data.name}」板块当前涨跌幅 ${p.data.value[0]}%、主力净流 ${p.data.value[1]}亿所处的轮动象限与后续机会`))
       }
     }
 
-    expose({ capturePng, reload: load })
+    expose({ capturePng, reload: () => (props.type === 'custom_echarts' && customLiveCode.value ? refreshLiveCustom(true) : load(true)) })
 
     return {
       wrapRef, chartRef, boxW, boxH, loading,
       secid, secidName, interval, showBoll, redlineVal, redlineLabel,
       rebasedGroup, rebasedLimit, customCompareList, formulaPreset, formulaSecidA, formulaNameA, formulaSecidB, formulaNameB, formulaOp, factorPack,
       corrGroup, corrLimit, riskLimit, styleView, barcodeZoneFilter, divFilter, chokeMode, catalystFilter,
-      rawData, customRecord, customDescription, computedOption, watchlistSet, barcodeRows,
-      proKlineSummary, rebasedSummary, analogSummary, capitalFlowSummary, quadrantCounts, filteredDivergences,
-      breadthStats, commodityTiles, rateSpreadMetrics, catalystData,
+      rawData, customRecord, customDescription, customLiveCode, customLiveStatusText, customLastError, liveRefreshing, refreshLiveCustom,
+      computedOption, isCustomLightweight, watchlistSet, barcodeRows,
+      proKlineSummary, proKlineRedlines, klineOverlays, rebasedSummary, analogSummary, capitalFlowSummary, quadrantCounts, divRiskMeta, filteredDivergences,
+      breadthStats, commodityTiles, rateSpreadMetrics, catalystData, styleRankBoard, liveWidgetThumbStore,
       SYMBOL_PRESETS, REBASED_GROUPS, FORMULA_PRESETS, FACTOR_PACKS, CORR_GROUPS,
-      STAR_SVG, STAR_FILL_SVG,
-      onPickMainSymbol, onSetInterval, onToggleBoll, onRedlineInput,
+      STAR_SVG, STAR_FILL_SVG, REFRESH_SVG, FIT_SVG, DOWNLOAD_SVG, INSIGHT_SVG, SPARKLE_SVG,
+      onPickMainSymbol, onSetInterval, onToggleBoll, onToggleKlineOverlay, onRedlineInput,
       onSelectRebasedGroup, onSetRebasedLimit, onAddCompareSymbol, onRemoveCompareSymbol,
       onSelectFormulaPreset, onPickFormulaA, onPickFormulaB, onToggleFormulaOp, onSelectFactorPack,
       onSelectCorrGroup, onSetCorrLimit, onSetRiskLimit, onToggleCustomFitMode, onExportCustomPng,
       onAutoSnapshot, onChartClick, barZoneColor, fmtSmallPrice, fmtPctTxt, load, emitConfig,
+      L, isEn, newsTitle, translateTextToEn,
     }
   },
   template: `
     <div ref="wrapRef" class="qw-wrap">
-      <!-- 紧凑内联参数控制条（支持搜全市场股票 + 一键自选 + 参数持久化） -->
-      <div v-if="type === 'pro_kline'" class="qw-ctrl">
+      <div v-if="type === 'pro_kline'" class="qw-ctrl qw-ctrl-kline">
         <symbol-picker
           v-model="secid"
           :label="(rawData && rawData.name) || secidName"
           :watchlist="watchlist"
           compact
-          width="132px"
+          width="116px"
           @pick="onPickMainSymbol"
           @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
         />
-        <span v-if="proKlineSummary && boxW >= 340" class="ft-mono" style="font-size:11px;font-weight:700;white-space:nowrap">
-          {{ fmtSmallPrice(proKlineSummary.price) }}
-          <span :style="{ color: (proKlineSummary.pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(proKlineSummary.pct) }}</span>
+        <span v-if="proKlineSummary && boxW >= 320" class="pk-quote ft-mono">
+          <span class="pk-price">{{ fmtSmallPrice(proKlineSummary.price) }}</span>
+          <span class="pk-pct" :style="{ color: (proKlineSummary.pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(proKlineSummary.pct) }}</span>
         </span>
-        <span v-if="proKlineSummary && boxW >= 460" :class="['div-tag', proKlineSummary.stateCls]">{{ proKlineSummary.state }}</span>
-        <div class="qw-pills">
-          <button v-for="iv in ['1d','1w','1M']" :key="iv" type="button" :class="['ft-chip', interval === iv ? 'on' : '']" @click="onSetInterval(iv)">{{ iv.toUpperCase() }}</button>
-          <button type="button" :class="['ft-chip', showBoll ? 'on' : '']" @click="onToggleBoll">BOLL</button>
+        <span v-if="proKlineSummary && boxW >= 460" :class="['pk-rsi', 'ft-mono', proKlineSummary.stateCls]">{{ proKlineSummary.state }}</span>
+        <span class="o2-vsep"></span>
+        <div class="o2-text-tabs">
+          <button v-for="iv in ['1d','1w','1M']" :key="iv" type="button" :class="['o2-text-tab', interval === iv ? 'on' : '']" @click="onSetInterval(iv)">{{ iv.toUpperCase() }}</button>
         </div>
-        <input v-if="boxW >= 360" v-model="redlineVal" type="number" step="any" placeholder="预警线" aria-label="预警价格阈值" class="qw-inp" title="输入价格阈值后自动绘制水平预警线，点右上角⚙可配多条预警线与叠层" @input="onRedlineInput" />
+        <div class="o2-text-tabs" style="margin-left:auto">
+          <button type="button" :class="['o2-text-tab', klineOverlays.boll ? 'on' : '']" @click="onToggleBoll">BOLL</button>
+          <button type="button" :class="['o2-text-tab', klineOverlays.vol ? 'on' : '']" @click="onToggleKlineOverlay('vol')">VOL</button>
+          <button type="button" :class="['o2-text-tab', klineOverlays.macd ? 'on' : '']" @click="onToggleKlineOverlay('macd')">MACD</button>
+          <button type="button" :class="['o2-text-tab', klineOverlays.rsi ? 'on' : '']" @click="onToggleKlineOverlay('rsi')">RSI</button>
+        </div>
       </div>
 
       <div v-else-if="type === 'rebased_compare'" class="qw-ctrl">
         <div class="qw-pills">
           <button v-for="g in REBASED_GROUPS" :key="g.id" type="button" :class="['ft-chip', rebasedGroup === g.id ? 'on' : '']" @click="onSelectRebasedGroup(g.id)">{{ g.label }}</button>
-          <button type="button" :class="['ft-chip', rebasedGroup === 'custom' ? 'on' : '']" @click="onSelectRebasedGroup('custom')">自选</button>
+          <button type="button" :class="['ft-chip', rebasedGroup === 'custom' ? 'on' : '']" @click="onSelectRebasedGroup('custom')">自定义</button>
         </div>
         <div class="qw-pills" style="margin-left:auto">
           <button v-for="lim in [30, 60, 90, 180]" :key="lim" type="button" :class="['ft-chip', rebasedLimit === lim ? 'on' : '']" @click="onSetRebasedLimit(lim)">{{ lim }}D</button>
@@ -2678,7 +2949,7 @@ export const QuantWidget = {
           :watchlist="watchlist"
           compact
           width="116px"
-          placeholder="+ 添对比股"
+          placeholder="添加标的"
           @pick="onAddCompareSymbol"
           @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
         />
@@ -2700,22 +2971,21 @@ export const QuantWidget = {
           <button v-for="fp in FORMULA_PRESETS" :key="fp.id" type="button" :class="['ft-chip', formulaPreset === fp.id ? 'on' : '']" @click="onSelectFormulaPreset(fp.id)">{{ fp.label }}</button>
           <button type="button" :class="['ft-chip', formulaPreset === 'custom' ? 'on' : '']" @click="onSelectFormulaPreset('custom')">自定义</button>
         </div>
-        <div v-if="rawData && rawData.ok" style="margin-left:auto;display:inline-flex;align-items:center;gap:4px">
+        <div v-if="rawData && rawData.ok" style="margin-left:auto;display:inline-flex;align-items:center;gap:6px">
           <span v-if="rawData.zscore != null && boxW >= 320" class="ft-mono hint" style="font-size:10.5px">
             Z {{ rawData.zscore >= 0 ? '+' : '' }}{{ rawData.zscore }}σ
           </span>
-          <span class="ft-mono qw-pct-pill" style="margin-left:0" :style="{ color: barZoneColor(rawData.percentile) }">
+          <span class="ft-mono" style="font-size:11px;font-weight:700" :style="{ color: barZoneColor(rawData.percentile) }">
             {{ rawData.percentile }}% 分位
           </span>
         </div>
-        <div v-if="rawData && rawData.ok && rawData.desc && boxW >= 380 && formulaPreset !== 'custom'" class="qw-subbar">
-          <span class="ft-mono">现值 <b>{{ rawData.latest }}</b> / 均值 {{ rawData.mean }}</span>
-          <span class="hint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">· {{ rawData.desc }}</span>
+        <div v-if="rawData && rawData.ok && boxW >= 380 && formulaPreset !== 'custom'" class="qw-subbar">
+          <span class="ft-mono">现值 <b>{{ rawData.latest }}</b> · 均值 {{ rawData.mean }}</span>
         </div>
         <div v-if="formulaPreset === 'custom'" style="display:flex;align-items:center;gap:4px;width:100%;flex-wrap:wrap">
           <symbol-picker v-model="formulaSecidA" :label="formulaNameA" :watchlist="watchlist" compact width="122px"
                          @pick="onPickFormulaA" @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
-          <button type="button" class="ft-chip on" title="切换比值或价差" @click="onToggleFormulaOp">{{ formulaOp === 'ratio' ? '÷ 比值' : '− 价差' }}</button>
+          <button type="button" class="ft-chip on" @click="onToggleFormulaOp">{{ formulaOp === 'ratio' ? '÷ 比值' : '− 价差' }}</button>
           <symbol-picker v-model="formulaSecidB" :label="formulaNameB" :watchlist="watchlist" compact width="122px"
                          @pick="onPickFormulaB" @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
         </div>
@@ -2733,7 +3003,7 @@ export const QuantWidget = {
         />
         <span v-if="analogSummary" class="ft-mono" style="font-size:10.5px;margin-left:auto;white-space:nowrap"
               :style="{ color: analogSummary.avg >= 0 ? 'var(--up)' : 'var(--down)', fontWeight: 700 }">
-          T+20均值 {{ fmtPctTxt(analogSummary.avg) }} ({{ analogSummary.upCnt }}/{{ analogSummary.total }}涨)
+          T+20均值 {{ fmtPctTxt(analogSummary.avg) }} · {{ analogSummary.upCnt }}/{{ analogSummary.total }}
         </span>
         <div v-if="analogSummary && boxW >= 360" class="qw-subbar">
           <span class="hint">最似 {{ analogSummary.top.period }} · 相似度 {{ analogSummary.top.similarity }}%</span>
@@ -2755,9 +3025,9 @@ export const QuantWidget = {
         </div>
         <div v-if="rawData && rawData.stats" class="qw-subbar ft-mono">
           <span>样本 <b>{{ rawData.sample_count || 0 }}</b></span>
-          <span>T+5: <b :style="{ color: rawData.stats.t5.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ rawData.stats.t5.win_rate }}%</b></span>
-          <span>T+10: <b :style="{ color: rawData.stats.t10.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ rawData.stats.t10.win_rate }}% ({{ fmtPctTxt(rawData.stats.t10.avg) }})</b></span>
-          <span v-if="boxW >= 360">T+20: <b :style="{ color: rawData.stats.t20.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ rawData.stats.t20.win_rate }}%</b></span>
+          <span>T+5 <b :style="{ color: rawData.stats.t5.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ rawData.stats.t5.win_rate }}%</b></span>
+          <span>T+10 <b :style="{ color: rawData.stats.t10.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ rawData.stats.t10.win_rate }}% · {{ fmtPctTxt(rawData.stats.t10.avg) }}</b></span>
+          <span v-if="boxW >= 360">T+20 <b :style="{ color: rawData.stats.t20.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ rawData.stats.t20.win_rate }}%</b></span>
         </div>
       </div>
 
@@ -2768,13 +3038,13 @@ export const QuantWidget = {
                   @click="emitConfig({ poolMode: pm.id })">{{ pm.l }}</button>
         </div>
         <div class="qw-pills">
-          <button v-for="zf in [{id:'all',l:'全'},{id:'hot',l:'极热'},{id:'ice',l:'极冷'}]" :key="zf.id" type="button"
+          <button v-for="zf in [{id:'all',l:'全部'},{id:'hot',l:'高位'},{id:'ice',l:'低位'}]" :key="zf.id" type="button"
                   :class="['ft-chip', barcodeZoneFilter === zf.id ? 'on' : '']"
                   @click="barcodeZoneFilter = zf.id">{{ zf.l }}</button>
         </div>
         <button type="button" class="ft-chip" style="margin-left:auto"
                 @click="emitConfig({ sortOrder: (config && config.sortOrder) === 'asc' ? 'desc' : 'asc' })">
-          {{ (config && config.sortOrder) === 'asc' ? '低→高 ↑' : '高→低 ↓' }}
+          {{ (config && config.sortOrder) === 'asc' ? '升序 ↑' : '降序 ↓' }}
         </button>
       </div>
 
@@ -2791,11 +3061,10 @@ export const QuantWidget = {
       </div>
 
       <div v-else-if="type === 'rotation_quadrant'" class="qw-ctrl">
-        <span class="ft-mono" style="font-size:10px;color:#10b981;font-weight:700">主线 {{ quadrantCounts.lead }}</span>
-        <span class="ft-mono" style="font-size:10px;color:#3b82f6;font-weight:700">潜伏 {{ quadrantCounts.lurk }}</span>
-        <span class="ft-mono" style="font-size:10px;color:#f59e0b;font-weight:700">背离 {{ quadrantCounts.trap }}</span>
-        <span class="ft-mono" style="font-size:10px;color:#ef4444;font-weight:700">出清 {{ quadrantCounts.weak }}</span>
-        <span v-if="boxW >= 340" class="hint" style="margin-left:auto;font-size:10px">点气泡可AI拆解</span>
+        <span class="ft-mono" style="font-size:10.5px;color:var(--up);font-weight:600">主线 {{ quadrantCounts.lead }}</span>
+        <span class="ft-mono" style="font-size:10.5px;color:var(--fin-tint);font-weight:600">潜伏 {{ quadrantCounts.lurk }}</span>
+        <span class="ft-mono" style="font-size:10.5px;color:#d97706;font-weight:600">背离 {{ quadrantCounts.trap }}</span>
+        <span class="ft-mono" style="font-size:10.5px;color:var(--down);font-weight:600">出清 {{ quadrantCounts.weak }}</span>
       </div>
 
       <div v-else-if="type === 'chokepoint_watch'" class="qw-ctrl">
@@ -2808,12 +3077,21 @@ export const QuantWidget = {
         </span>
       </div>
 
-      <div v-else-if="type === 'divergence_radar'" class="qw-ctrl">
-        <div class="qw-pills">
-          <button v-for="df in [{id:'all',l:'全'},{id:'macro',l:'宏观'},{id:'trap',l:'背离'},{id:'lurk',l:'潜伏'}]" :key="df.id" type="button"
-                  :class="['ft-chip', divFilter === df.id ? 'on' : '']" @click="divFilter = df.id">{{ df.l }}</button>
+      <div v-else-if="type === 'divergence_radar'" class="qw-ctrl qw-ctrl-thin">
+        <div class="o2-text-tabs">
+          <button v-for="df in [{id:'all',l:'全部'},{id:'struct',l:'结构'},{id:'intraday',l:'板块'},{id:'warn',l:'高危'}]" :key="df.id" type="button"
+                  :class="['o2-text-tab', divFilter === df.id ? 'on' : '']" @click="divFilter = df.id">{{ df.l }}</button>
         </div>
-        <button type="button" class="ft-chip" style="margin-left:auto" @click="load">刷新</button>
+        <span v-if="divRiskMeta && divRiskMeta.asOf" class="hint ft-mono" style="margin-left:auto;margin-right:4px;font-size:10px"
+              :title="'数据对齐至最近开盘交易日 ' + divRiskMeta.asOf">
+          {{ divRiskMeta.asOf.slice(5) }}
+        </span>
+        <aui-tooltip title="重算跨市场风险">
+          <button type="button" class="ft-icon-btn" style="width:22px;height:22px;border-radius:5px"
+                  :disabled="loading" aria-label="刷新信号" @click="load(true)">
+            <span style="display:inline-flex;width:12px;height:12px" :style="loading ? 'animation:spin 1s linear infinite' : ''" v-html="REFRESH_SVG"></span>
+          </button>
+        </aui-tooltip>
       </div>
 
       <div v-else-if="type === 'corr_matrix'" class="qw-ctrl">
@@ -2824,8 +3102,8 @@ export const QuantWidget = {
           <button v-for="lim in [30, 60, 120]" :key="lim" type="button" :class="['ft-chip', corrLimit === lim ? 'on' : '']" @click="onSetCorrLimit(lim)">{{ lim }}D</button>
         </div>
         <div v-if="rawData && rawData.ok && boxW >= 310" class="qw-subbar ft-mono">
-          <span>分散度 |r|={{ rawData.avg_abs_corr }}</span>
-          <span v-if="rawData.best_hedge" style="color:var(--primary)">· 最佳对冲 {{ rawData.best_hedge.a }}/{{ rawData.best_hedge.b }} ({{ rawData.best_hedge.corr }})</span>
+          <span>均值 |r|={{ rawData.avg_abs_corr }}</span>
+          <span v-if="rawData.best_hedge" style="color:var(--fin-tint)">· 对冲 {{ rawData.best_hedge.a }}/{{ rawData.best_hedge.b }} {{ rawData.best_hedge.corr }}</span>
         </div>
       </div>
 
@@ -2852,7 +3130,7 @@ export const QuantWidget = {
             <b class="ft-mono" style="color:var(--down)">{{ rawData.max_drawdown }}%</b>
           </div>
           <div class="qw-kpi-mini">
-            <span class="hint">距高点</span>
+            <span class="hint">当前回撤</span>
             <b class="ft-mono" :style="{ color: rawData.current_drawdown < -5 ? 'var(--down)' : 'var(--foreground)' }">{{ rawData.current_drawdown }}%</b>
           </div>
           <div v-if="boxW >= 340" class="qw-kpi-mini">
@@ -2862,40 +3140,68 @@ export const QuantWidget = {
         </div>
       </div>
 
-      <div v-else-if="type === 'style_factor'" class="qw-ctrl">
-        <div class="qw-pills">
-          <button type="button" :class="['ft-chip', styleView === 'bar' ? 'on' : '']" @click="styleView = 'bar'; emitConfig({ styleView: 'bar' })">多周期柱图</button>
-          <button type="button" :class="['ft-chip', styleView === 'radar' ? 'on' : '']" @click="styleView = 'radar'; emitConfig({ styleView: 'radar' })">风格雷达</button>
+      <div v-else-if="type === 'style_factor'" class="qw-ctrl sf-ctrl">
+        <div class="o2-text-tabs">
+          <button type="button" :class="['o2-text-tab', styleView === 'rank' ? 'on' : '']" @click="styleView = 'rank'; emitConfig({ styleView: 'rank' })">排行</button>
+          <button type="button" :class="['o2-text-tab', styleView === 'bar' ? 'on' : '']" @click="styleView = 'bar'; emitConfig({ styleView: 'bar' })">柱图</button>
+          <button type="button" :class="['o2-text-tab', styleView === 'radar' ? 'on' : '']" @click="styleView = 'radar'; emitConfig({ styleView: 'radar' })">雷达</button>
         </div>
-        <span v-if="rawData && rawData.leader_20d" class="ft-mono" style="margin-left:auto;font-size:10.5px;color:var(--up);font-weight:700">
-          20日领跑: {{ rawData.leader_20d.style }} {{ fmtPctTxt(rawData.leader_20d.r20) }}
-        </span>
+        <div v-if="styleRankBoard.leader" class="sf-leader-wrap" title="近 20 个交易日领涨风格">
+          <span class="sf-leader-k">20D领跑</span>
+          <span class="sf-leader-name">{{ styleRankBoard.leader.style }}</span>
+          <span class="sf-leader-pct ft-mono" :style="{ color: styleRankBoard.leader.r20 >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(styleRankBoard.leader.r20) }}</span>
+        </div>
       </div>
 
       <div v-else-if="type === 'custom_echarts' && boxH >= 165" class="qw-ctrl qw-ctrl-thin">
-        <span class="hint" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0" :title="customDescription || '交互式自定义图表（拖拽缩放自动适配密度与边距）'">
-          {{ customDescription || '滚轮缩放 · 拖动卡片自动适配' }}
+        <span v-if="customLiveCode && (liveRefreshing || customLiveStatusText)"
+              class="ft-mono"
+              :title="customLastError ? ('上次刷新异常: ' + customLastError) : customLiveStatusText"
+              :style="{ fontSize: '11px', color: customLastError ? 'var(--down)' : '#16a34a', whiteSpace: 'nowrap', flex: 'none', fontWeight: 500 }">
+          {{ liveRefreshing ? '更新中…' : customLiveStatusText }}
         </span>
-        <div class="qw-pills" style="flex:none">
-          <button type="button" :class="['ft-chip', (config && config.fitMode) !== 'raw' ? 'on' : '']"
-                  title="切换看板自适应排版或原始 JSON 尺寸" @click="onToggleCustomFitMode">
-            {{ (config && config.fitMode) === 'raw' ? '原始' : '自适应' }}
-          </button>
-          <button v-if="boxW >= 300" type="button" class="ft-chip" title="导出高清 PNG" @click="onExportCustomPng">PNG</button>
-          <button v-if="boxW >= 340" type="button" class="ft-chip" @click="$emit('ask-ai', '请基于图表「' + ((customRecord && customRecord.title) || '自定义图表') + '」做深度拆解与后续策略推演')">AI解读</button>
+        <div style="margin-left:auto;display:inline-flex;align-items:center;gap:4px;flex:none">
+          <aui-tooltip v-if="customLiveCode" title="刷新数据">
+            <button type="button" class="ft-icon-btn" style="width:22px;height:22px;border-radius:5px"
+                    :disabled="liveRefreshing" aria-label="刷新数据" @click="refreshLiveCustom(true)">
+              <span style="display:inline-flex;width:12px;height:12px"
+                    :style="liveRefreshing ? 'animation:spin 1s linear infinite' : ''"
+                    v-html="REFRESH_SVG"></span>
+            </button>
+          </aui-tooltip>
+          <aui-tooltip v-if="!isCustomLightweight" :title="(config && config.fitMode) === 'raw' ? '当前：原始尺寸（点击切为自适应）' : '当前：自适应（点击切为原始尺寸）'">
+            <button type="button" :class="['ft-icon-btn', (config && config.fitMode) !== 'raw' ? 'on' : '']"
+                    style="width:22px;height:22px;border-radius:5px"
+                    aria-label="切换自适应排版" @click="onToggleCustomFitMode">
+              <span style="display:inline-flex;width:12px;height:12px" v-html="FIT_SVG"></span>
+            </button>
+          </aui-tooltip>
+          <aui-tooltip v-if="boxW >= 240" title="下载 PNG">
+            <button type="button" class="ft-icon-btn" style="width:22px;height:22px;border-radius:5px"
+                    aria-label="下载 PNG" @click="onExportCustomPng">
+              <span style="display:inline-flex;width:12px;height:12px" v-html="DOWNLOAD_SVG"></span>
+            </button>
+          </aui-tooltip>
+          <aui-tooltip v-if="boxW >= 260" :title="L('AI Insight', 'AI 解读')">
+            <button type="button" class="ft-icon-btn" style="width:22px;height:22px;border-radius:5px"
+                    :aria-label="L('AI Insight', 'AI 解读')"
+                    @click="$emit('ask-ai', L('Provide a deep breakdown and strategy takeaway for chart: ', '请基于图表「') + ((customRecord && customRecord.title) || L('Custom Chart', '自定义图表')) + L('', '」做深度拆解与后续策略推演'))">
+              <span style="display:inline-flex;width:12px;height:12px" v-html="INSIGHT_SVG"></span>
+            </button>
+          </aui-tooltip>
         </div>
       </div>
 
       <!-- 主体渲染区 -->
       <div v-if="type === 'percentile_barcode'" class="qw-scroll">
-        <div v-if="loading && !barcodeRows.length" class="hint" style="padding:18px;text-align:center">计算 200 日分位数矩阵中…</div>
+        <div v-if="loading && !barcodeRows.length" class="hint" style="padding:18px;text-align:center">计算中…</div>
         <div v-for="row in barcodeRows" :key="row.secid" class="pbc-row" :class="{ wide: boxW >= 390 }"
              @click="row.secid.includes('.') || row.secid.startsWith('CG.') ? $emit('pick-symbol', row) : null">
           <div style="min-width:0">
             <div style="font-weight:600;color:var(--foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ row.name }}</div>
             <div class="hint" style="font-size:9.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ row.category }}</div>
           </div>
-          <div class="pbc-track" title="虚线为 50% 历史中位数">
+          <div class="pbc-track">
             <div class="pbc-mid"></div>
             <div class="pbc-fill" :style="{ transform: 'translateX(' + (Math.max(3, row.percentile) - 100) + '%)', background: barZoneColor(row.percentile) }"></div>
           </div>
@@ -2913,74 +3219,121 @@ export const QuantWidget = {
         </div>
       </div>
 
-      <div v-else-if="type === 'divergence_radar'" class="qw-scroll" style="gap:6px;padding:6px">
-        <div v-if="!filteredDivergences.length" class="hint" style="padding:18px;text-align:center">{{ loading ? '扫描跨市场异动中…' : '当前筛选下暂无背离信号' }}</div>
-        <div v-for="(al, idx) in filteredDivergences" :key="idx" class="div-alert-card"
-             @click="al.secid ? $emit('pick-symbol', { secid: al.secid, name: al.title }) : null">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-            <span class="div-tag" :class="al.level || 'info'">{{ al.tag }}</span>
-            <button type="button" class="ft-chip" @click.stop="$emit('ask-ai', al.title + '：' + al.detail)">AI研判</button>
+      <div v-else-if="type === 'divergence_radar'" class="qw-scroll" style="gap:7px;padding:7px 8px">
+        <div v-if="divRiskMeta && divRiskMeta.showMeter" :class="['div-meter', 'lvl-' + divRiskMeta.regimeLevel]">
+          <div class="div-meter-top">
+            <div class="div-meter-main">
+              <span class="div-meter-score ft-mono">{{ divRiskMeta.score }}</span>
+              <span :class="['div-meter-regime', divRiskMeta.regimeLevel]">{{ divRiskMeta.regime }}</span>
+            </div>
+            <div class="div-meter-kpis ft-mono">
+              <span v-if="divRiskMeta.turbPct !== null" :title="'5D马氏湍流度 ' + divRiskMeta.turbVal + '（历史分位）'">湍流 {{ divRiskMeta.turbPct }}%</span>
+              <span v-if="divRiskMeta.turbPct !== null && divRiskMeta.arPct !== null" class="div-meter-sep">·</span>
+              <span v-if="divRiskMeta.arPct !== null" :title="'PCA前2宏观因子方差占比（跃升 ' + (divRiskMeta.arShift >= 0 ? '+' : '') + divRiskMeta.arShift.toFixed(2) + 'σ）'">耦合 {{ divRiskMeta.arPct }}%</span>
+            </div>
           </div>
-          <div style="font-weight:600;font-size:12px;color:var(--foreground);word-break:break-word">{{ al.title }}</div>
-          <div class="hint" style="font-size:11px;line-height:1.4;word-break:break-word">{{ al.detail }}</div>
+          <div class="div-meter-track">
+            <div class="div-meter-fill" :style="{ width: Math.max(4, Math.min(100, divRiskMeta.score)) + '%' }"></div>
+          </div>
+        </div>
+        <div v-if="!filteredDivergences.length" class="hint" style="padding:18px;text-align:center">{{ loading ? '正在计算多资产协方差与风险结构…' : '当前筛选下暂无预警信号' }}</div>
+        <div v-for="(al, idx) in filteredDivergences" :key="al.id || idx" :class="['div-sig-card', 'lvl-' + (al.level || 'info')]">
+          <div class="div-sig-head">
+            <div class="div-sig-tier1">{{ al.category || String(al.tag || '信号').split('·')[0] }}</div>
+            <div class="div-sig-head-r">
+              <span v-if="al.metric_badge" :class="['div-sig-metric', 'ft-mono', al.level || 'info']">{{ al.metric_badge }}</span>
+              <aui-tooltip title="AI 研判">
+                <button type="button" class="ft-icon-btn div-sig-ai" aria-label="AI 研判"
+                        @click.stop="$emit('ask-ai', (al.category || '') + '·' + (al.subtag || '') + '（' + (al.metric_badge || '') + ' ' + (al.horizon || '') + '）' + al.title + '：' + al.detail)">
+                  <span style="display:inline-flex;width:12px;height:12px" v-html="SPARKLE_SVG"></span>
+                </button>
+              </aui-tooltip>
+            </div>
+          </div>
+          <div class="div-sig-tier2-row">
+            <span v-if="al.subtag || String(al.tag || '').includes('·')" :class="['div-sig-tier2', al.level || 'info']">
+              {{ al.subtag || String(al.tag || '').split('·')[1] }}
+            </span>
+            <span v-if="al.horizon || al.duration_label" class="div-sig-meta ft-mono">
+              {{ [al.horizon, al.duration_label].filter(Boolean).join(' · ') }}
+            </span>
+          </div>
+          <div class="div-sig-tier3">{{ al.title }}</div>
+          <div class="div-sig-tier4">{{ al.detail }}</div>
         </div>
       </div>
 
-      <!-- 宏观策略师：美林时钟与流动性仪表 -->
-      <div v-else-if="type === 'macro_clock'" class="qw-scroll" style="gap:7px;padding:7px">
-        <div v-if="loading && !rawData" class="hint" style="padding:18px;text-align:center">测算全球增长/通胀/流动性动量中…</div>
+      <div v-else-if="type === 'macro_clock'" class="qw-scroll mc2-wrap">
+        <div v-if="loading && !rawData" class="hint" style="padding:18px;text-align:center">计算中…</div>
         <template v-else-if="rawData && rawData.ok">
-          <div class="mc-quads">
+          <div class="mc2-head">
+            <div class="mc2-head-l">
+              <span class="mc2-regime">{{ isEn ? ({ recovery: 'Recovery', overheat: 'Overheat', recession: 'Recession', stagflation: 'Stagflation' }[rawData.regime] || rawData.regime_label || '-') : (rawData.regime_label || ({ recovery: '复苏期', overheat: '过热期', recession: '衰退期', stagflation: '滞胀期' }[rawData.regime] || '-')) }}</span>
+              <span class="mc2-regime-sub">{{ isEn ? ({ recovery: 'Growth Up · Inflation Down', overheat: 'Growth Up · Inflation Up', recession: 'Growth Down · Inflation Down', stagflation: 'Growth Down · Inflation Up' }[rawData.regime] || '') : ({ recovery: '增长上行 · 通胀回落', overheat: '增长上行 · 通胀抬升', recession: '增长回落 · 通胀回落', stagflation: '增长回落 · 通胀抬升' }[rawData.regime] || '') }}</span>
+            </div>
+            <aui-tooltip :title="L('AI Cycle Analysis', 'AI 周期推演')">
+              <button type="button" class="ft-icon-btn mc2-ai-btn" :aria-label="L('AI Analysis', 'AI 研判')"
+                      @click="$emit('ask-ai', L('Merrill Clock is currently in ' + (rawData.regime || '-') + ' (Growth ' + rawData.growth_score + ', Inflation ' + rawData.inflation_score + ', USD Liquidity ' + rawData.liquidity_score + '). Provide cross-asset allocation and risk advice.', '当前美林时钟处于' + (rawData.regime_label || rawData.regime) + '，增长动能' + rawData.growth_score + '、通胀压力' + rawData.inflation_score + '、美元流动性' + rawData.liquidity_score + '，请给出大类资产配置与风控建议'))">
+                <span style="display:inline-flex;width:12px;height:12px" v-html="SPARKLE_SVG"></span>
+              </button>
+            </aui-tooltip>
+          </div>
+
+          <div class="mc2-quads">
             <div v-for="q in [
-              { id: 'recovery', name: '复苏期', sub: '增长↑ 通胀↓', asset: '股票 / 成长', col: '#10b981' },
-              { id: 'overheat', name: '过热期', sub: '增长↑ 通胀↑', asset: '大宗 / 周期', col: '#f59e0b' },
-              { id: 'recession', name: '衰退期', sub: '增长↓ 通胀↓', asset: '国债 / 红利', col: '#3b82f6' },
-              { id: 'stagflation', name: '滞胀期', sub: '增长↓ 通胀↑', asset: '黄金 / 现金', col: '#ef4444' },
-            ]" :key="q.id" :class="['mc-quad', rawData.regime === q.id ? 'on' : '']"
-                 :style="rawData.regime === q.id ? { borderColor: q.col, background: q.col + '18' } : undefined">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
-                <b style="font-size:11.5px" :style="{ color: rawData.regime === q.id ? q.col : 'var(--foreground)' }">{{ q.name }}</b>
-                <span v-if="rawData.regime === q.id" class="mc-live-dot" :style="{ background: q.col }"></span>
+              { id: 'recovery', name: '复苏期', sub: '增长↑ 通胀↓', asset: '股票 · 成长' },
+              { id: 'overheat', name: '过热期', sub: '增长↑ 通胀↑', asset: '大宗 · 周期' },
+              { id: 'recession', name: '衰退期', sub: '增长↓ 通胀↓', asset: '国债 · 红利' },
+              { id: 'stagflation', name: '滞胀期', sub: '增长↓ 通胀↑', asset: '黄金 · 现金' },
+            ]" :key="q.id" :class="['mc2-quad', rawData.regime === q.id ? 'on' : '']">
+              <div class="mc2-quad-top">
+                <span class="mc2-quad-name">{{ q.name }}</span>
+                <span class="mc2-quad-sub">{{ q.sub }}</span>
               </div>
-              <div class="hint" style="font-size:9.5px">{{ q.sub }}</div>
-              <div style="font-size:10px;font-weight:600;color:var(--foreground);margin-top:2px">{{ q.asset }}</div>
+              <div class="mc2-quad-asset">{{ q.asset }}</div>
             </div>
           </div>
-          <div class="mc-meters">
+
+          <div class="mc2-factors">
             <div v-for="m in [
-              { lbl: '增长动能', val: rawData.growth_score, col: rawData.growth_score >= 0 ? '#10b981' : '#ef4444' },
-              { lbl: '通胀压力', val: rawData.inflation_score, col: rawData.inflation_score >= 0 ? '#f59e0b' : '#38bdf8' },
-              { lbl: '美元流动性', val: rawData.liquidity_score, col: rawData.liquidity_score >= 0 ? '#3b82f6' : '#a855f7' },
-            ]" :key="m.lbl" class="mc-meter-row">
-              <span class="hint" style="width:58px;flex:none;font-size:10.5px">{{ m.lbl }}</span>
-              <div class="pbc-track" style="flex:1;position:relative">
-                <div class="pbc-mid"></div>
-                <div class="pbc-fill" :style="{ transform: 'translateX(' + (Math.min(100, Math.max(6, (m.val + 100) / 2)) - 100) + '%)', background: m.col }"></div>
+              { lbl: '增长动能', val: Number(rawData.growth_score) || 0 },
+              { lbl: '通胀压力', val: Number(rawData.inflation_score) || 0 },
+              { lbl: '美元流动性', val: Number(rawData.liquidity_score) || 0 },
+            ]" :key="m.lbl" class="mc2-factor-row">
+              <span class="mc2-factor-lbl">{{ m.lbl }}</span>
+              <div class="mc2-bar-track">
+                <div class="mc2-bar-zero"></div>
+                <div :class="['mc2-bar-fill', m.val >= 0 ? 'pos' : 'neg']"
+                     :style="m.val >= 0
+                       ? { left: '50%', width: Math.min(50, Math.abs(m.val) / 2) + '%' }
+                       : { right: '50%', width: Math.min(50, Math.abs(m.val) / 2) + '%' }"></div>
               </div>
-              <span class="ft-mono" style="width:42px;text-align:right;font-size:10.5px;font-weight:700" :style="{ color: m.col }">
-                {{ m.val >= 0 ? '+' : '' }}{{ m.val }}
+              <span :class="['mc2-factor-val', 'ft-mono', m.val > 0 ? 'pos' : (m.val < 0 ? 'neg' : '')]">
+                {{ m.val > 0 ? '+' : '' }}{{ m.val }}
               </span>
             </div>
           </div>
-          <div class="mc-playbook">
-            <span class="hint" style="font-size:10px">配置主线</span>
-            <b style="font-size:11px;color:var(--foreground);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ rawData.playbook }}</b>
-            <button type="button" class="ft-chip" @click="$emit('ask-ai', '当前美林时钟处于' + rawData.regime_label + '（增长' + rawData.growth_score + '、通胀' + rawData.inflation_score + '、流动性' + rawData.liquidity_score + '），请给出大类资产配置与风控建议')">AI推演</button>
+
+          <div class="mc2-alloc">
+            <span class="mc2-alloc-k">主线配置</span>
+            <span class="mc2-alloc-v">{{ rawData.playbook }}</span>
           </div>
-          <div v-if="rawData.signals && rawData.signals.length && boxH >= 245" class="mc-probes">
-            <span v-for="sg in rawData.signals" :key="sg.secid" class="mc-probe-pill" @click="$emit('pick-symbol', sg)">
-              <span>{{ sg.name.replace('COMEX', '') }}</span>
-              <b class="ft-mono" :style="{ color: sg.r20 >= 0 ? 'var(--up)' : 'var(--down)' }">{{ sg.r20 >= 0 ? '+' : '' }}{{ sg.r20 }}%</b>
-            </span>
+
+          <div v-if="rawData.signals && rawData.signals.length && boxH >= 245" class="mc2-probes">
+            <div v-for="sg in rawData.signals" :key="sg.secid" class="mc2-probe" @click="$emit('pick-symbol', sg)">
+              <span class="mc2-probe-nm">{{ sg.name.replace('COMEX', '').replace('布伦特', '布油') }}</span>
+              <span class="mc2-probe-v ft-mono" :style="{ color: sg.r20 >= 0 ? 'var(--up)' : 'var(--down)' }">
+                {{ sg.r20 >= 0 ? '+' : '' }}{{ sg.r20 }}%
+              </span>
+            </div>
           </div>
         </template>
       </div>
 
-      <!-- 盘面交易员：市场广度与赚钱效应 -->
       <div v-else-if="type === 'market_breadth'" class="qw-wrap" style="padding:6px 8px;gap:6px">
         <div class="mb-top">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-            <span class="div-tag" :style="{ background: breadthStats.tempColor + '22', color: breadthStats.tempColor }">{{ breadthStats.temp }}</span>
+            <span class="fin-stat-txt" :style="{ color: breadthStats.tempColor }">{{ breadthStats.temp }}</span>
             <span class="ft-mono" style="font-size:11px;font-weight:700">
               <span style="color:var(--up)">涨 {{ breadthStats.up }}</span>
               <span class="hint"> / </span>
@@ -2989,9 +3342,9 @@ export const QuantWidget = {
               <span :style="{ color: breadthStats.avgPct >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(breadthStats.avgPct) }}</span>
             </span>
           </div>
-          <div class="ft-breadth-bar" style="height:8px;margin-top:4px">
-            <div :style="{ width: breadthStats.upPct + '%', background: '#10b981' }"></div>
-            <div :style="{ width: (100 - breadthStats.upPct) + '%', background: '#ef4444' }"></div>
+          <div class="ft-breadth-bar" style="height:6px;margin-top:5px">
+            <div :style="{ width: breadthStats.upPct + '%', background: 'var(--up)' }"></div>
+            <div :style="{ width: (100 - breadthStats.upPct) + '%', background: 'var(--down)' }"></div>
           </div>
           <div class="qw-kpi-strip" style="margin-top:4px;padding:0;border:0">
             <div class="qw-kpi-mini"><span class="hint">上涨占比</span><b class="ft-mono">{{ breadthStats.upPct }}%</b></div>
@@ -3005,9 +3358,8 @@ export const QuantWidget = {
         </div>
       </div>
 
-      <!-- 大宗商品与供应链分析师：商品与通胀链 -->
       <div v-else-if="type === 'commodity_dashboard'" class="qw-scroll" style="gap:6px;padding:6px 8px">
-        <div v-if="!commodityTiles.length" class="hint" style="padding:18px;text-align:center">加载大宗商品行情中…</div>
+        <div v-if="!commodityTiles.length" class="hint" style="padding:18px;text-align:center">加载中…</div>
         <div v-else class="cd-grid">
           <div v-for="it in commodityTiles" :key="it.secid" class="cd-tile"
                :class="(it.pct || 0) >= 1.5 ? 'hot' : ((it.pct || 0) <= -1.5 ? 'cold' : '')"
@@ -3025,18 +3377,17 @@ export const QuantWidget = {
           </div>
         </div>
         <div v-if="chokepoints && chokepoints.length" class="mc-playbook" style="margin-top:auto">
-          <span class="hint" style="font-size:10px">咽喉通航</span>
+          <span class="hint" style="font-size:10px">航道</span>
           <span class="ft-mono" style="font-size:10.5px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-            {{ chokepoints.slice(0, 3).map(c => String(c.portname || '').replace(' Strait','').replace(' Canal','') + ':' + (c.n_total || 0)).join(' · ') }}
+            {{ chokepoints.slice(0, 3).map(c => String(c.portname || '').replace(' Strait','').replace(' Canal','') + ' ' + (c.n_total || 0)).join(' · ') }}
           </span>
         </div>
       </div>
 
-      <!-- FICC 固收与外汇分析师：利差与汇率压力计 -->
       <div v-else-if="type === 'rate_spread_watch'" class="qw-scroll" style="gap:7px;padding:7px 8px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-          <span :class="['div-tag', rateSpreadMetrics.curveCls]">{{ rateSpreadMetrics.curveState }}</span>
-          <button type="button" class="ft-chip" @click="$emit('ask-ai', '请结合当前美债10Y-2Y利差(' + (rateSpreadMetrics.s10_2 ?? '-') + 'bp)、10Y(' + (rateSpreadMetrics.r10 ?? '-') + '%)及离岸人民币与美元指数走势，分析利率与汇率对股债资产的传导影响')">FICC研判</button>
+          <span :class="['fin-stat-txt', rateSpreadMetrics.curveCls]">{{ rateSpreadMetrics.curveState }}</span>
+          <button type="button" class="ft-chip" @click="$emit('ask-ai', L('Analyze equity/bond transmission given UST 10Y-2Y spread ' + (rateSpreadMetrics.s10_2 ?? '-') + 'bp, 10Y ' + (rateSpreadMetrics.r10 ?? '-') + '%, CNH and DXY.', '请结合当前美债10Y-2Y利差 ' + (rateSpreadMetrics.s10_2 ?? '-') + 'bp、10Y ' + (rateSpreadMetrics.r10 ?? '-') + '% 及离岸人民币与美元指数走势，分析利率与汇率对股债资产的传导影响'))">{{ L('Analyze', '研判') }}</button>
         </div>
         <div class="rs-grid">
           <div class="rs-card">
@@ -3052,11 +3403,11 @@ export const QuantWidget = {
             </b>
           </div>
           <div class="rs-card">
-            <span class="hint">US 10Y 基准</span>
+            <span class="hint">US 10Y</span>
             <b class="ft-mono">{{ rateSpreadMetrics.r10 != null ? (rateSpreadMetrics.r10.toFixed(2) + '%') : '-' }}</b>
           </div>
           <div class="rs-card">
-            <span class="hint">US 2Y 政策锚</span>
+            <span class="hint">US 2Y</span>
             <b class="ft-mono">{{ rateSpreadMetrics.r2 != null ? (rateSpreadMetrics.r2.toFixed(2) + '%') : '-' }}</b>
           </div>
         </div>
@@ -3070,47 +3421,119 @@ export const QuantWidget = {
         </div>
       </div>
 
-      <!-- 事件驱动与地缘情报分析师：热点催化与多空脉搏 -->
       <div v-else-if="type === 'intel_catalyst'" class="qw-wrap">
         <div class="qw-ctrl">
           <div class="qw-pills">
-            <button v-for="cf in [{id:'all',l:'全'},{id:'high',l:'高冲击'},{id:'bullish',l:'利多'},{id:'bearish',l:'利空'}]" :key="cf.id" type="button"
+            <button v-for="cf in [{id:'all',l:'全部'},{id:'high',l:'高冲击'},{id:'bullish',l:'利多'},{id:'bearish',l:'利空'}]" :key="cf.id" type="button"
                     :class="['ft-chip', catalystFilter === cf.id ? 'on' : '']"
                     @click="catalystFilter = cf.id; emitConfig({ catalystFilter: cf.id })">{{ cf.l }}</button>
           </div>
           <span class="ft-mono" style="margin-left:auto;font-size:10.5px">
-            <b style="color:var(--up)">多{{ catalystData.bull }}</b> / <b style="color:var(--down)">空{{ catalystData.bear }}</b>
+            <b style="color:var(--up)">多 {{ catalystData.bull }}</b> · <b style="color:var(--down)">空 {{ catalystData.bear }}</b>
           </span>
           <div class="ft-breadth-bar" style="width:100%;height:4px">
-            <div :style="{ width: catalystData.bullPct + '%', background: '#10b981' }"></div>
-            <div :style="{ width: (100 - catalystData.bullPct) + '%', background: '#ef4444' }"></div>
+            <div :style="{ width: catalystData.bullPct + '%', background: 'var(--up)' }"></div>
+            <div :style="{ width: (100 - catalystData.bullPct) + '%', background: 'var(--down)' }"></div>
           </div>
         </div>
         <div class="qw-scroll" style="gap:4px;padding:5px 7px">
-          <div v-if="!catalystData.rows.length" class="hint" style="padding:18px;text-align:center">暂无催化快讯</div>
+          <div v-if="!catalystData.rows.length" class="hint" style="padding:18px;text-align:center">{{ L('No catalyst wires yet', '暂无催化快讯') }}</div>
           <div v-for="it in catalystData.rows" :key="it.id" class="ic-row">
-            <span :style="{ color: it.sentiment === 'bullish' ? 'var(--up)' : (it.sentiment === 'bearish' ? 'var(--down)' : 'var(--muted-foreground)'), fontWeight: 700 }">
-              {{ it.sentiment === 'bullish' ? '▲' : (it.sentiment === 'bearish' ? '▼' : '•') }}
-            </span>
-            <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--foreground)" :title="it.title_zh || it.title_orig">
-              {{ it.title_zh || it.title_orig }}
+            <span style="width:3px;height:14px;border-radius:1.5px;flex:none"
+                  :style="{ background: it.sentiment === 'bullish' ? 'var(--up)' : (it.sentiment === 'bearish' ? 'var(--down)' : 'var(--border)') }"></span>
+            <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--foreground)" :title="newsTitle(it)">
+              {{ newsTitle(it) }}
             </span>
             <button type="button" class="ft-chip" style="flex:none"
-                    @click.stop="$emit('ask-ai', '请作为事件驱动分析师，推演该催化事件对相关产业链与资产的影响：' + (it.title_zh || it.title_orig))">推演</button>
+                    @click.stop="$emit('ask-ai', L('As an event-driven analyst, analyze the supply-chain and asset impact of this catalyst: ', '请作为事件驱动分析师，推演该催化事件对相关产业链与资产的影响：') + newsTitle(it))">{{ L('Analyze', '推演') }}</button>
           </div>
         </div>
       </div>
 
-      <div v-else class="qw-chart-stage">
-        <o2-echarts v-if="computedOption" ref="chartRef"
+      <div v-else-if="type === 'style_factor' && styleView === 'rank'" class="sf-board">
+        <div v-if="!styleRankBoard.rows.length" class="hint" style="display:flex;align-items:center;justify-content:center;flex:1;font-size:12px">
+          {{ loading ? L('Loading…', '加载中…') : L('No style rotation data', '暂无风格轮动数据') }}
+        </div>
+        <template v-else>
+          <div class="sf-kpi-strip">
+            <div class="sf-kpi-cell">
+              <span class="sf-kpi-lbl">最强风格</span>
+              <span class="sf-kpi-val">
+                <b>{{ styleRankBoard.leader.style }}</b>
+                <span class="ft-mono" :style="{ color: styleRankBoard.leader.r20 >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(styleRankBoard.leader.r20) }}</span>
+              </span>
+            </div>
+            <div class="sf-kpi-cell">
+              <span class="sf-kpi-lbl">最弱风格</span>
+              <span class="sf-kpi-val">
+                <b>{{ styleRankBoard.laggard.style }}</b>
+                <span class="ft-mono" :style="{ color: styleRankBoard.laggard.r20 >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(styleRankBoard.laggard.r20) }}</span>
+              </span>
+            </div>
+            <div class="sf-kpi-cell right">
+              <span class="sf-kpi-lbl">20D 剪刀差</span>
+              <span class="sf-kpi-val ft-mono"><b>{{ styleRankBoard.spread != null ? (styleRankBoard.spread.toFixed(2) + '%') : '-' }}</b></span>
+            </div>
+          </div>
+          <div class="sf-table-head">
+            <span class="sf-col-name">风格</span>
+            <span v-if="boxW >= 340" class="sf-col-bar">20D 相对动量</span>
+            <span class="sf-col-num">5D</span>
+            <span class="sf-col-num">20D</span>
+            <span v-if="boxW >= 290" class="sf-col-num">60D</span>
+          </div>
+          <div class="sf-rows">
+            <div v-for="row in styleRankBoard.rows" :key="row.style" class="sf-row" @click="$emit('pick-symbol', row)">
+              <div class="sf-col-name">
+                <span class="sf-rank ft-mono">{{ row.rank }}</span>
+                <span class="sf-style-name" :title="row.name || row.style">{{ row.style }}</span>
+                <span :class="['sf-cue', row.cueCls]">{{ row.cue }}</span>
+              </div>
+              <div v-if="boxW >= 340" class="sf-col-bar">
+                <div class="sf-div-track">
+                  <span class="sf-div-zero"></span>
+                  <span v-if="row.r20 >= 0" class="sf-div-fill pos" :style="{ width: (row.barPct / 2) + '%' }"></span>
+                  <span v-else class="sf-div-fill neg" :style="{ width: (row.barPct / 2) + '%' }"></span>
+                </div>
+              </div>
+              <span class="sf-col-num ft-mono" :style="{ color: row.r5 >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(row.r5) }}</span>
+              <span class="sf-col-num ft-mono strong" :style="{ color: row.r20 >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(row.r20) }}</span>
+              <span v-if="boxW >= 290" class="sf-col-num ft-mono muted-val" :style="{ color: row.r60 >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(row.r60) }}</span>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <div v-else-if="type === 'pro_kline'" class="qw-chart-stage" style="padding:0">
+        <pro-kline-v5 ref="chartRef"
+                      :data="rawData"
+                      :theme="theme"
+                      :secid="secid"
+                      :interval="interval"
+                      :overlays="klineOverlays"
+                      :redlines="proKlineRedlines"
+                      :loading="loading"
+                      :want-snapshot="!liveWidgetThumbStore['pro_kline']"
+                      @snapshot="onAutoSnapshot"
+                      @pick-marker="(mk) => $emit('pick-marker', mk)" />
+      </div>
+
+      <div v-else class="qw-chart-stage" :style="isCustomLightweight ? { padding: 0 } : undefined">
+        <lightweight-live-chart v-if="isCustomLightweight" ref="chartRef"
+                                :spec="computedOption"
+                                :theme="theme"
+                                :widget-id="(config && config.customWidgetId) || ''"
+                                :want-snapshot="type === 'custom_echarts' && !!(customRecord && (!customRecord.thumbnail || String(customRecord.thumbnail).startsWith('data:image/svg+xml')))"
+                                @snapshot="onAutoSnapshot" />
+        <o2-echarts v-else-if="computedOption" ref="chartRef"
                     :option="computedOption" :theme="theme" height="100%"
                     :in-card="type === 'custom_echarts'"
                     :responsive="type !== 'custom_echarts' || (config && config.fitMode) !== 'raw'"
-                    :want-snapshot="type === 'custom_echarts' && !!(customRecord && String(customRecord.thumbnail || '').startsWith('data:image/svg+xml'))"
+                    :want-snapshot="type === 'custom_echarts' ? !!(customRecord && (!customRecord.thumbnail || String(customRecord.thumbnail).startsWith('data:image/svg+xml'))) : !liveWidgetThumbStore[type]"
                     @snapshot="onAutoSnapshot"
                     @chart-click="onChartClick" />
         <div v-else class="hint" style="display:flex;align-items:center;justify-content:center;flex:1;font-size:12px">
-          {{ loading ? '加载量化图表中…' : (rawData && rawData.error ? rawData.error : '暂无数据') }}
+          {{ loading ? '加载中…' : (rawData && rawData.error ? rawData.error : '暂无数据') }}
         </div>
       </div>
     </div>
@@ -3126,24 +3549,51 @@ export const WidgetConfigDrawer = {
     scope: { type: String, default: 'dashboard' },
     watchlist: { type: Array, default: () => [] },
   },
-  emits: ['update:open', 'patch-widget', 'save-as-custom', 'toggle-watchlist'],
+  emits: ['update:open', 'patch-widget', 'save-as-custom', 'toggle-watchlist', 'refresh-custom-widgets', 'ask-ai-build'],
   setup(props, { emit }) {
     const newRedPrice = ref('')
     const newRedLabel = ref('预警线')
     const newRedColor = ref('#f43f5e')
     const jsonDraft = ref('')
     const jsonErr = ref('')
+    const codeDraft = ref('')
+    const paramsDraft = ref('{}')
+    const refreshPolicyDraft = ref('daily')
+    const liveErr = ref('')
+    const liveRunning = ref(false)
+    const liveTemplates = ref([])
+    let sdkLoaded = false
 
     const w = computed(() => props.widget || null)
     const cfg = computed(() => (w.value && w.value.config) || {})
 
+    async function ensureLiveSdk() {
+      if (sdkLoaded) return
+      sdkLoaded = true
+      try {
+        const res = await fetch('/api/widgets/sdk').then((r) => r.json())
+        if (res && res.ok && Array.isArray(res.templates)) {
+          liveTemplates.value = res.templates
+        }
+      } catch (e) { /* ignore */ }
+    }
+
     watch(() => [props.open, w.value && w.value.id], () => {
       jsonErr.value = ''
+      liveErr.value = ''
       if (w.value && w.value.type === 'custom_echarts') {
+        ensureLiveSdk()
         try {
           jsonDraft.value = JSON.stringify((cfg.value && cfg.value.option) || {}, null, 2)
         } catch (e) {
           jsonDraft.value = '{}'
+        }
+        codeDraft.value = String((cfg.value && cfg.value.code) || '')
+        refreshPolicyDraft.value = String((cfg.value && cfg.value.refreshPolicy) || (codeDraft.value ? 'daily' : 'manual'))
+        try {
+          paramsDraft.value = JSON.stringify((cfg.value && cfg.value.params) || {}, null, 2)
+        } catch (e) {
+          paramsDraft.value = '{}'
         }
       }
     })
@@ -3185,8 +3635,20 @@ export const WidgetConfigDrawer = {
     }
 
     function removeRedline(idx) {
-      const next = redlines.value.filter((_, i) => i !== idx)
+      const prev = redlines.value.slice()
+      if (idx < 0 || idx >= prev.length) return
+      const removed = prev[idx]
+      const next = prev.filter((_, i) => i !== idx)
       patchCfg({ redlines: next, redline: '', redlineLabel: '' })
+      const label = clipUndoLabel((removed && (removed.label || removed.price)) || '红线')
+      pushUndoToast({
+        message: `红线「${label}」已被移除`,
+        onUndo() {
+          const cur = redlines.value.slice()
+          cur.splice(Math.min(idx, cur.length), 0, removed)
+          patchCfg({ redlines: cur, redline: '', redlineLabel: '' })
+        },
+      })
     }
 
     const customSymbols = computed(() => parseCustomSecidList(cfg.value.customSymbols || cfg.value.secids))
@@ -3205,8 +3667,20 @@ export const WidgetConfigDrawer = {
         message.info('至少保留 2 只对比标的')
         return
       }
+      const idx = customSymbols.value.findIndex((x) => x.secid === sid)
+      if (idx < 0) return
+      const removed = customSymbols.value[idx]
       const next = customSymbols.value.filter((x) => x.secid !== sid)
       patchCfg({ group: 'custom', customSymbols: next, secids: next.map((x) => x.secid).join(',') })
+      pushUndoToast({
+        message: `对比标的「${clipUndoLabel(removed.name || sid)}」已被移除`,
+        onUndo() {
+          const cur = customSymbols.value.slice()
+          if (cur.some((x) => x.secid === removed.secid)) return
+          cur.splice(Math.min(idx, cur.length), 0, removed)
+          patchCfg({ group: 'custom', customSymbols: cur, secids: cur.map((x) => x.secid).join(',') })
+        },
+      })
     }
 
     const barcodeSymbols = computed(() => parseCustomSecidList(cfg.value.barcodeSymbols))
@@ -3217,8 +3691,20 @@ export const WidgetConfigDrawer = {
       patchCfg({ poolMode: 'custom', barcodeSymbols: next })
     }
     function removeBarcodeSym(sid) {
+      const idx = barcodeSymbols.value.findIndex((x) => x.secid === sid)
+      if (idx < 0) return
+      const removed = barcodeSymbols.value[idx]
       const next = barcodeSymbols.value.filter((x) => x.secid !== sid)
       patchCfg({ poolMode: 'custom', barcodeSymbols: next })
+      pushUndoToast({
+        message: `标的「${clipUndoLabel(removed.name || sid)}」已被移除`,
+        onUndo() {
+          const cur = barcodeSymbols.value.slice()
+          if (cur.some((x) => x.secid === removed.secid)) return
+          cur.splice(Math.min(idx, cur.length), 0, removed)
+          patchCfg({ poolMode: 'custom', barcodeSymbols: cur })
+        },
+      })
     }
 
     const extraPanelSymbols = computed(() => Array.isArray(cfg.value.extraSymbols) ? cfg.value.extraSymbols : [])
@@ -3229,7 +3715,19 @@ export const WidgetConfigDrawer = {
       patchCfg({ extraSymbols: next })
     }
     function removePanelSym(sid) {
+      const idx = extraPanelSymbols.value.findIndex((x) => x.secid === sid)
+      if (idx < 0) return
+      const removed = extraPanelSymbols.value[idx]
       patchCfg({ extraSymbols: extraPanelSymbols.value.filter((x) => x.secid !== sid) })
+      pushUndoToast({
+        message: `面板标的「${clipUndoLabel(removed.name || removed.symbol || sid)}」已被移除`,
+        onUndo() {
+          const cur = extraPanelSymbols.value.slice()
+          if (cur.some((x) => x.secid === removed.secid)) return
+          cur.splice(Math.min(idx, cur.length), 0, removed)
+          patchCfg({ extraSymbols: cur })
+        },
+      })
     }
 
     function applyJsonOption() {
@@ -3244,30 +3742,127 @@ export const WidgetConfigDrawer = {
       }
     }
 
+    function pickLiveTemplate(tplId) {
+      const tpl = (liveTemplates.value || []).find((x) => x.id === tplId)
+      if (!tpl) return
+      codeDraft.value = tpl.code || ''
+      refreshPolicyDraft.value = tpl.refreshPolicy || 'daily'
+      try {
+        paramsDraft.value = JSON.stringify(tpl.params || {}, null, 2)
+      } catch (e) {
+        paramsDraft.value = '{}'
+      }
+      liveErr.value = ''
+    }
+
+    async function runAndSaveLiveCode() {
+      const code = String(codeDraft.value || '').trim()
+      if (!code) {
+        liveErr.value = '请先输入 def build(ctx, params): 计算代码，或从上方选择一个模板'
+        return
+      }
+      let parsedParams = {}
+      try {
+        parsedParams = JSON.parse(paramsDraft.value || '{}')
+        if (!parsedParams || typeof parsedParams !== 'object' || Array.isArray(parsedParams)) {
+          throw new Error('参数必须是 JSON 对象')
+        }
+      } catch (e) {
+        liveErr.value = '参数 JSON 错误：' + e.message
+        return
+      }
+      liveRunning.value = true
+      liveErr.value = ''
+      try {
+        const res = await fetch('/api/widgets/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: (cfg.value && cfg.value.customWidgetId) || '',
+            code,
+            params: parsedParams,
+            refreshPolicy: refreshPolicyDraft.value,
+            persistSpec: true,
+          }),
+        }).then((r) => r.json())
+        if (res && res.ok && res.option) {
+          patchCfg({
+            code,
+            params: parsedParams,
+            refreshPolicy: refreshPolicyDraft.value,
+            option: res.option,
+            lastRunAt: res.lastRunAt || Math.floor(Date.now() / 1000),
+            lastError: '',
+          })
+          try { jsonDraft.value = JSON.stringify(res.option, null, 2) } catch (e) { /* ignore */ }
+          emit('refresh-custom-widgets')
+          message.success(`活数据计算成功并已更新图表（${res.elapsedMs || 0}ms）`)
+        } else {
+          liveErr.value = (res && res.error) || '脚本执行失败'
+        }
+      } catch (e) {
+        liveErr.value = '请求失败：' + String(e)
+      } finally {
+        liveRunning.value = false
+      }
+    }
+
+    const showStaticJson = ref(false)
+    const lastActivePolicy = ref('15m')
+    const AUTO_POLICY_OPTS = REFRESH_POLICY_OPTS.filter((x) => x.id !== 'manual')
+
+    watch(refreshPolicyDraft, (v) => {
+      if (v && v !== 'manual') lastActivePolicy.value = v
+    }, { immediate: true })
+
+    function onToggleAutoRefresh(checked) {
+      const next = checked ? (lastActivePolicy.value || '15m') : 'manual'
+      refreshPolicyDraft.value = next
+      patchCfg({ refreshPolicy: next })
+    }
+
+    function onPolicySelectChange(ev) {
+      const val = String((ev && ev.target && ev.target.value) || 'manual')
+      refreshPolicyDraft.value = val
+      patchCfg({ refreshPolicy: val })
+    }
+
+    function askAiModifyCustom() {
+      if (!w.value) return
+      const cid = (cfg.value && cfg.value.customWidgetId) || ''
+      const title = w.value.title || L('this widget', '该图表模块')
+      const refTag = cid ? `(widget_id: ${cid})` : ''
+      emit('update:open', false)
+      emit('ask-ai-build', L(`Modify widget "${title}" in-place ${refTag}: `, `请原地改造模块「${title}」${refTag}：`))
+    }
+
     return {
       w, cfg, overlays, redlines, newRedPrice, newRedLabel, newRedColor,
       customSymbols, barcodeSymbols, extraPanelSymbols, jsonDraft, jsonErr,
+      codeDraft, paramsDraft, refreshPolicyDraft, liveErr, liveRunning, liveTemplates,
+      showStaticJson, AUTO_POLICY_OPTS,
+      REFRESH_POLICY_OPTS, L,
       REBASED_GROUPS, FORMULA_PRESETS, FACTOR_PACKS, CORR_GROUPS,
       patchTitle, patchCfg, toggleOverlay, addRedline, removeRedline,
       addCompareSym, removeCompareSym, addBarcodeSym, removeBarcodeSym,
-      addPanelSym, removePanelSym, applyJsonOption,
+      addPanelSym, removePanelSym, applyJsonOption, pickLiveTemplate, runAndSaveLiveCode,
+      onToggleAutoRefresh, onPolicySelectChange, askAiModifyCustom,
+      PLAY_SVG, SPARKLE_SVG, REFRESH_SVG,
     }
   },
   template: `
-    <aui-drawer :open="open" :width="400" placement="right"
-              :title="w ? ('模块自定义 · ' + (w.title || w.type)) : '模块自定义'"
+    <aui-drawer :open="open" :width="380" placement="right"
+              :title="w ? (w.title || w.type) : '模块设置'"
               @close="$emit('update:open', false)">
       <div v-if="w" class="wcd-body">
-        <!-- 通用：卡片名称 -->
         <div class="wcd-sec">
-          <div class="wcd-sec-title">基础信息</div>
+          <div class="wcd-sec-title">基础</div>
           <div class="wcd-row">
-            <span class="hint">卡片标题</span>
-            <a-input :value="w.title" size="small" @update:value="patchTitle" placeholder="自定义显示标题" />
+            <span class="hint">标题</span>
+            <a-input :value="w.title" size="small" @update:value="patchTitle" placeholder="模块标题" />
           </div>
         </div>
 
-        <!-- pro_kline: 全量指标与多条预警线自定义 -->
         <template v-if="w.type === 'pro_kline'">
           <div class="wcd-sec">
             <div class="wcd-sec-title">标的与周期</div>
@@ -3279,122 +3874,124 @@ export const WidgetConfigDrawer = {
             </div>
             <div class="wcd-row">
               <span class="hint">周期</span>
-              <div style="display:flex;gap:4px">
+              <div class="o2-text-tabs">
                 <button v-for="iv in ['1d','1w','1M']" :key="iv" type="button"
-                        :class="['ft-chip', (cfg.interval || '1d') === iv ? 'on' : '']"
+                        :class="['o2-text-tab', (cfg.interval || '1d') === iv ? 'on' : '']"
                         @click="patchCfg({ interval: iv })">{{ iv.toUpperCase() }}</button>
               </div>
             </div>
             <div class="wcd-row">
-              <span class="hint">K线根数</span>
-              <div style="display:flex;gap:4px">
+              <span class="hint">K线数</span>
+              <div class="o2-text-tabs">
                 <button v-for="n in [60, 120, 180, 240]" :key="n" type="button"
-                        :class="['ft-chip', (Number(cfg.limit) || 140) === n ? 'on' : '']"
-                        @click="patchCfg({ limit: n })">{{ n }}根</button>
+                        :class="['o2-text-tab', (Number(cfg.limit) || 120) === n ? 'on' : '']"
+                        @click="patchCfg({ limit: n })">{{ n }}</button>
               </div>
             </div>
           </div>
 
           <div class="wcd-sec">
-            <div class="wcd-sec-title">主图叠层（自由多选）</div>
-            <div class="wcd-checks">
-              <button v-for="it in [{k:'ma5',l:'MA5'},{k:'ma10',l:'MA10'},{k:'ma20',l:'MA20'},{k:'ma60',l:'MA60'},{k:'ema12',l:'EMA12'},{k:'ema26',l:'EMA26'},{k:'boll',l:'BOLL 布林带'}]"
-                      :key="it.k" type="button" :class="['ft-chip', overlays[it.k] ? 'on' : '']"
-                      @click="toggleOverlay(it.k)">{{ overlays[it.k] ? '✓ ' : '+ ' }}{{ it.l }}</button>
+            <div class="wcd-sec-title">主图叠加</div>
+            <div class="wcd-ind-grid">
+              <button v-for="it in [{k:'ma5',l:'MA5'},{k:'ma10',l:'MA10'},{k:'ma20',l:'MA20'},{k:'ma60',l:'MA60'},{k:'ema12',l:'EMA12'},{k:'ema26',l:'EMA26'},{k:'boll',l:'BOLL'}]"
+                      :key="it.k" type="button" :class="['wcd-ind-btn', overlays[it.k] ? 'on' : '']"
+                      @click="toggleOverlay(it.k)">{{ it.l }}</button>
             </div>
           </div>
 
           <div class="wcd-sec">
-            <div class="wcd-sec-title">副图叠层（自由多选）</div>
-            <div class="wcd-checks">
-              <button v-for="it in [{k:'vol',l:'成交量 VOL'},{k:'macd',l:'MACD'},{k:'rsi',l:'RSI14'}]"
-                      :key="it.k" type="button" :class="['ft-chip', overlays[it.k] ? 'on' : '']"
-                      @click="toggleOverlay(it.k)">{{ overlays[it.k] ? '✓ ' : '+ ' }}{{ it.l }}</button>
+            <div class="wcd-sec-title">副图窗格</div>
+            <div class="wcd-ind-grid cols-3">
+              <button v-for="it in [{k:'vol',l:'VOL'},{k:'macd',l:'MACD'},{k:'rsi',l:'RSI14'}]"
+                      :key="it.k" type="button" :class="['wcd-ind-btn', overlays[it.k] ? 'on' : '']"
+                      @click="toggleOverlay(it.k)">{{ it.l }}</button>
             </div>
           </div>
 
           <div class="wcd-sec">
-            <div class="wcd-sec-title">水平预警线（可叠加多条）</div>
-            <div style="display:flex;gap:4px;align-items:center">
-              <a-input v-model:value="newRedPrice" size="small" type="number" placeholder="价格" style="width:84px" />
-              <a-input v-model:value="newRedLabel" size="small" placeholder="标签（如支撑/目标）" style="flex:1" />
-              <input v-model="newRedColor" type="color" style="width:26px;height:24px;border:1px solid var(--border);border-radius:3px;padding:1px;background:transparent;cursor:pointer" />
-              <a-button size="small" type="primary" @click="addRedline">添加</a-button>
+            <div class="wcd-sec-title">价格参考线</div>
+            <div class="wcd-rl-form">
+              <a-input v-model:value="newRedPrice" size="small" type="number" placeholder="价位" style="width:82px" />
+              <a-input v-model:value="newRedLabel" size="small" placeholder="标签" style="flex:1" />
+              <label class="wcd-color-dot" :style="{ background: newRedColor }" title="线条颜色">
+                <input v-model="newRedColor" type="color" />
+              </label>
+              <button type="button" class="wcd-add-btn" title="添加水平线" @click="addRedline">+</button>
             </div>
-            <div v-if="redlines.length" style="display:flex;flex-direction:column;gap:4px;margin-top:4px">
+            <div v-if="redlines.length" class="wcd-rl-list">
               <div v-for="(rl, idx) in redlines" :key="idx" class="wcd-rl-item">
-                <span style="width:10px;height:10px;border-radius:2px;flex:none" :style="{ background: rl.color }"></span>
-                <span class="ft-mono" style="font-weight:700">{{ rl.price }}</span>
-                <span class="hint" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ rl.label }}</span>
+                <span class="wcd-rl-swatch" :style="{ background: rl.color }"></span>
+                <span class="ft-mono" style="font-weight:600;font-size:12px">{{ rl.price }}</span>
+                <span class="hint" style="flex:1;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ rl.label }}</span>
                 <button type="button" class="ft-ico-btn danger" @click="removeRedline(idx)">×</button>
               </div>
             </div>
           </div>
         </template>
 
-        <!-- watchlist_slot / kline_main: K线叠层与预警线 -->
         <template v-else-if="w.type === 'watchlist_slot' || w.type === 'kline_main'">
           <div class="wcd-sec">
             <div class="wcd-sec-title">标的与周期</div>
             <div class="wcd-row">
               <span class="hint">锁定标的</span>
               <symbol-picker :model-value="cfg.secid || ''" :label="cfg.secidName || ''" :watchlist="watchlist"
-                             placeholder="搜股票锁定（留空跟随点击）"
+                             placeholder="跟随当前选中标的"
                              @pick="(it) => patchCfg({ secid: it.secid, symbol: it.symbol || it.secid, secidName: it.name || it.symbol || it.secid })"
                              @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
             </div>
             <div class="wcd-row">
               <span class="hint">周期</span>
-              <div style="display:flex;gap:4px">
+              <div class="o2-text-tabs">
                 <button v-for="iv in ['1d','1w','1M']" :key="iv" type="button"
-                        :class="['ft-chip', (cfg.interval || '1d') === iv ? 'on' : '']"
+                        :class="['o2-text-tab', (cfg.interval || '1d') === iv ? 'on' : '']"
                         @click="patchCfg({ interval: iv })">{{ iv.toUpperCase() }}</button>
               </div>
             </div>
           </div>
           <div class="wcd-sec">
-            <div class="wcd-sec-title">K 线叠层（单卡独立控制）</div>
-            <div class="wcd-checks">
-              <button type="button" :class="['ft-chip', cfg.showMa !== false ? 'on' : '']" @click="patchCfg({ showMa: cfg.showMa === false })">{{ cfg.showMa !== false ? '✓ ' : '+ ' }}均线 MA5/20</button>
-              <button type="button" :class="['ft-chip', !!cfg.showBoll ? 'on' : '']" @click="patchCfg({ showBoll: !cfg.showBoll })">{{ cfg.showBoll ? '✓ ' : '+ ' }}BOLL 布林带</button>
-              <button type="button" :class="['ft-chip', cfg.showVol !== false ? 'on' : '']" @click="patchCfg({ showVol: cfg.showVol === false })">{{ cfg.showVol !== false ? '✓ ' : '+ ' }}成交量</button>
-              <button type="button" :class="['ft-chip', cfg.showMarkers !== false ? 'on' : '']" @click="patchCfg({ showMarkers: cfg.showMarkers === false })">{{ cfg.showMarkers !== false ? '✓ ' : '+ ' }}新闻事件打点</button>
+            <div class="wcd-sec-title">叠加与事件</div>
+            <div class="wcd-ind-grid">
+              <button type="button" :class="['wcd-ind-btn', cfg.showMa !== false ? 'on' : '']" @click="patchCfg({ showMa: cfg.showMa === false })">MA5/20</button>
+              <button type="button" :class="['wcd-ind-btn', !!cfg.showBoll ? 'on' : '']" @click="patchCfg({ showBoll: !cfg.showBoll })">BOLL</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.showVol !== false ? 'on' : '']" @click="patchCfg({ showVol: cfg.showVol === false })">量能</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.showMarkers !== false ? 'on' : '']" @click="patchCfg({ showMarkers: cfg.showMarkers === false })">事件</button>
             </div>
           </div>
           <div class="wcd-sec">
-            <div class="wcd-sec-title">水平预警线（可叠加多条）</div>
-            <div style="display:flex;gap:4px;align-items:center">
-              <a-input v-model:value="newRedPrice" size="small" type="number" placeholder="价格" style="width:84px" />
+            <div class="wcd-sec-title">价格参考线</div>
+            <div class="wcd-rl-form">
+              <a-input v-model:value="newRedPrice" size="small" type="number" placeholder="价位" style="width:82px" />
               <a-input v-model:value="newRedLabel" size="small" placeholder="标签" style="flex:1" />
-              <input v-model="newRedColor" type="color" style="width:26px;height:24px;border:1px solid var(--border);border-radius:3px;padding:1px;background:transparent;cursor:pointer" />
-              <a-button size="small" type="primary" @click="addRedline">添加</a-button>
+              <label class="wcd-color-dot" :style="{ background: newRedColor }" title="线条颜色">
+                <input v-model="newRedColor" type="color" />
+              </label>
+              <button type="button" class="wcd-add-btn" title="添加水平线" @click="addRedline">+</button>
             </div>
-            <div v-if="redlines.length" style="display:flex;flex-direction:column;gap:4px;margin-top:4px">
+            <div v-if="redlines.length" class="wcd-rl-list">
               <div v-for="(rl, idx) in redlines" :key="idx" class="wcd-rl-item">
-                <span style="width:10px;height:10px;border-radius:2px;flex:none" :style="{ background: rl.color }"></span>
-                <span class="ft-mono" style="font-weight:700">{{ rl.price }}</span>
-                <span class="hint" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ rl.label }}</span>
+                <span class="wcd-rl-swatch" :style="{ background: rl.color }"></span>
+                <span class="ft-mono" style="font-weight:600;font-size:12px">{{ rl.price }}</span>
+                <span class="hint" style="flex:1;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ rl.label }}</span>
                 <button type="button" class="ft-ico-btn danger" @click="removeRedline(idx)">×</button>
               </div>
             </div>
           </div>
         </template>
 
-        <!-- rebased_compare -->
         <template v-else-if="w.type === 'rebased_compare'">
           <div class="wcd-sec">
-            <div class="wcd-sec-title">对比标的与时间窗口</div>
+            <div class="wcd-sec-title">对比标的与窗口</div>
             <div class="wcd-row">
               <span class="hint">预设组</span>
-              <select :value="cfg.group || 'cn_bluechip'" class="qw-sel" style="width:100%;height:26px"
+              <select :value="cfg.group || 'cn_bluechip'" class="wcd-sel"
                       @change="(e) => patchCfg({ group: e.target.value, secids: e.target.value === 'custom' ? customSymbols.map(x => x.secid).join(',') : '' })">
                 <option v-for="g in REBASED_GROUPS" :key="g.id" :value="g.id">{{ g.label }}</option>
-                <option value="custom">自定义标的组合（2～6只）</option>
+                <option value="custom">自定义组合</option>
               </select>
             </div>
             <div class="wcd-row">
-              <span class="hint">搜股加入</span>
-              <symbol-picker mode="add" :watchlist="watchlist" placeholder="搜股票加入对比…"
+              <span class="hint">添加标的</span>
+              <symbol-picker mode="add" :watchlist="watchlist" placeholder="搜索标的…"
                              @pick="addCompareSym" @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
             </div>
             <div v-if="customSymbols.length" class="sp-tags">
@@ -3404,34 +4001,33 @@ export const WidgetConfigDrawer = {
               </span>
             </div>
             <div class="wcd-row">
-              <span class="hint">回看窗口</span>
-              <div style="display:flex;gap:4px;flex-wrap:wrap">
+              <span class="hint">窗口</span>
+              <div class="o2-text-tabs">
                 <button v-for="d in [30, 60, 90, 180, 250]" :key="d" type="button"
-                        :class="['ft-chip', (Number(cfg.rebasedLimit) || 90) === d ? 'on' : '']"
-                        @click="patchCfg({ rebasedLimit: d })">{{ d }}日</button>
+                        :class="['o2-text-tab', (Number(cfg.rebasedLimit) || 90) === d ? 'on' : '']"
+                        @click="patchCfg({ rebasedLimit: d })">{{ d }}D</button>
               </div>
             </div>
           </div>
           <div class="wcd-sec">
-            <div class="wcd-sec-title">图表叠层</div>
-            <div class="wcd-checks">
-              <button type="button" :class="['ft-chip', cfg.smooth !== false ? 'on' : '']" @click="patchCfg({ smooth: cfg.smooth === false })">{{ cfg.smooth !== false ? '✓ ' : '+ ' }}平滑曲线</button>
-              <button type="button" :class="['ft-chip', cfg.zeroLine !== false ? 'on' : '']" @click="patchCfg({ zeroLine: cfg.zeroLine === false })">{{ cfg.zeroLine !== false ? '✓ ' : '+ ' }}0% 基准线</button>
-              <button type="button" :class="['ft-chip', !!cfg.areaFill ? 'on' : '']" @click="patchCfg({ areaFill: !cfg.areaFill })">{{ cfg.areaFill ? '✓ ' : '+ ' }}面积填充</button>
+            <div class="wcd-sec-title">样式选项</div>
+            <div class="wcd-ind-grid cols-3">
+              <button type="button" :class="['wcd-ind-btn', cfg.smooth !== false ? 'on' : '']" @click="patchCfg({ smooth: cfg.smooth === false })">平滑曲线</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.zeroLine !== false ? 'on' : '']" @click="patchCfg({ zeroLine: cfg.zeroLine === false })">零轴</button>
+              <button type="button" :class="['wcd-ind-btn', !!cfg.areaFill ? 'on' : '']" @click="patchCfg({ areaFill: !cfg.areaFill })">面积填充</button>
             </div>
           </div>
         </template>
 
-        <!-- formula_spread -->
         <template v-else-if="w.type === 'formula_spread'">
           <div class="wcd-sec">
             <div class="wcd-sec-title">合成公式</div>
             <div class="wcd-row">
-              <span class="hint">公式模式</span>
-              <select :value="cfg.preset || 'gold_oil'" class="qw-sel" style="width:100%;height:26px"
+              <span class="hint">模式</span>
+              <select :value="cfg.preset || 'gold_oil'" class="wcd-sel"
                       @change="(e) => patchCfg({ preset: e.target.value })">
                 <option v-for="fp in FORMULA_PRESETS" :key="fp.id" :value="fp.id">{{ fp.label }}</option>
-                <option value="custom">自定义双标的比值 / 价差</option>
+                <option value="custom">自定义双标的</option>
               </select>
             </div>
             <template v-if="cfg.preset === 'custom'">
@@ -3443,9 +4039,9 @@ export const WidgetConfigDrawer = {
               </div>
               <div class="wcd-row">
                 <span class="hint">运算</span>
-                <div style="display:flex;gap:4px">
-                  <button type="button" :class="['ft-chip', (cfg.op || 'ratio') === 'ratio' ? 'on' : '']" @click="patchCfg({ preset: 'custom', op: 'ratio' })">比值 (A÷B)</button>
-                  <button type="button" :class="['ft-chip', cfg.op === 'spread' ? 'on' : '']" @click="patchCfg({ preset: 'custom', op: 'spread' })">价差 (A−B)</button>
+                <div class="o2-text-tabs">
+                  <button type="button" :class="['o2-text-tab', (cfg.op || 'ratio') === 'ratio' ? 'on' : '']" @click="patchCfg({ preset: 'custom', op: 'ratio' })">比值</button>
+                  <button type="button" :class="['o2-text-tab', cfg.op === 'spread' ? 'on' : '']" @click="patchCfg({ preset: 'custom', op: 'spread' })">价差</button>
                 </div>
               </div>
               <div class="wcd-row">
@@ -3457,29 +4053,28 @@ export const WidgetConfigDrawer = {
             </template>
           </div>
           <div class="wcd-sec">
-            <div class="wcd-sec-title">分位通道叠层</div>
-            <div class="wcd-checks">
-              <button type="button" :class="['ft-chip', cfg.showMean !== false ? 'on' : '']" @click="patchCfg({ showMean: cfg.showMean === false })">{{ cfg.showMean !== false ? '✓ ' : '+ ' }}均值线</button>
-              <button type="button" :class="['ft-chip', cfg.showSigma1 !== false ? 'on' : '']" @click="patchCfg({ showSigma1: cfg.showSigma1 === false })">{{ cfg.showSigma1 !== false ? '✓ ' : '+ ' }}±1σ 通道</button>
-              <button type="button" :class="['ft-chip', cfg.showSigma2 !== false ? 'on' : '']" @click="patchCfg({ showSigma2: cfg.showSigma2 === false })">{{ cfg.showSigma2 !== false ? '✓ ' : '+ ' }}±2σ 极值带</button>
-              <button type="button" :class="['ft-chip', cfg.areaFill !== false ? 'on' : '']" @click="patchCfg({ areaFill: cfg.areaFill === false })">{{ cfg.areaFill !== false ? '✓ ' : '+ ' }}面积填充</button>
+            <div class="wcd-sec-title">通道参考线</div>
+            <div class="wcd-ind-grid">
+              <button type="button" :class="['wcd-ind-btn', cfg.showMean !== false ? 'on' : '']" @click="patchCfg({ showMean: cfg.showMean === false })">均值</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.showSigma1 !== false ? 'on' : '']" @click="patchCfg({ showSigma1: cfg.showSigma1 === false })">±1σ</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.showSigma2 !== false ? 'on' : '']" @click="patchCfg({ showSigma2: cfg.showSigma2 === false })">±2σ</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.areaFill !== false ? 'on' : '']" @click="patchCfg({ areaFill: cfg.areaFill === false })">填充</button>
             </div>
           </div>
         </template>
 
-        <!-- percentile_barcode -->
         <template v-else-if="w.type === 'percentile_barcode'">
           <div class="wcd-sec">
             <div class="wcd-sec-title">标的池与排序</div>
-            <div class="wcd-checks">
-              <button v-for="pm in [{id:'default',l:'全景核心资产'},{id:'watchlist',l:'仅我的自选股'},{id:'custom',l:'自定义搜股池'}]" :key="pm.id"
-                      type="button" :class="['ft-chip', (cfg.poolMode || 'default') === pm.id ? 'on' : '']"
+            <div class="wcd-ind-grid cols-3">
+              <button v-for="pm in [{id:'default',l:'全景资产'},{id:'watchlist',l:'自选标的'},{id:'custom',l:'自定义'}]" :key="pm.id"
+                      type="button" :class="['wcd-ind-btn', (cfg.poolMode || 'default') === pm.id ? 'on' : '']"
                       @click="patchCfg({ poolMode: pm.id })">{{ pm.l }}</button>
             </div>
             <template v-if="cfg.poolMode === 'custom'">
-              <div class="wcd-row" style="margin-top:4px">
+              <div class="wcd-row">
                 <span class="hint">添加标的</span>
-                <symbol-picker mode="add" :watchlist="watchlist" placeholder="搜股票加入分位矩阵…"
+                <symbol-picker mode="add" :watchlist="watchlist" placeholder="搜索标的…"
                                @pick="addBarcodeSym" @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
               </div>
               <div v-if="barcodeSymbols.length" class="sp-tags">
@@ -3489,46 +4084,44 @@ export const WidgetConfigDrawer = {
                 </span>
               </div>
             </template>
-            <div class="wcd-row" style="margin-top:4px">
+            <div class="wcd-row">
               <span class="hint">排序</span>
-              <div style="display:flex;gap:4px">
-                <button type="button" :class="['ft-chip', (cfg.sortOrder || 'desc') === 'desc' ? 'on' : '']" @click="patchCfg({ sortOrder: 'desc' })">分位高→低</button>
-                <button type="button" :class="['ft-chip', cfg.sortOrder === 'asc' ? 'on' : '']" @click="patchCfg({ sortOrder: 'asc' })">分位低→高</button>
+              <div class="o2-text-tabs">
+                <button type="button" :class="['o2-text-tab', (cfg.sortOrder || 'desc') === 'desc' ? 'on' : '']" @click="patchCfg({ sortOrder: 'desc' })">分位降序</button>
+                <button type="button" :class="['o2-text-tab', cfg.sortOrder === 'asc' ? 'on' : '']" @click="patchCfg({ sortOrder: 'asc' })">分位升序</button>
               </div>
             </div>
           </div>
         </template>
 
-        <!-- event_study -->
         <template v-else-if="w.type === 'event_study'">
           <div class="wcd-sec">
-            <div class="wcd-sec-title">标的与事件因子</div>
+            <div class="wcd-sec-title">标的与因子</div>
             <div class="wcd-row">
               <span class="hint">标的</span>
               <symbol-picker :model-value="cfg.secid || '0.399300'" :label="cfg.secidName || ''" :watchlist="watchlist"
                              @pick="(it) => patchCfg({ secid: it.secid, secidName: it.name || it.symbol })"
                              @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
             </div>
-            <div class="wcd-checks">
+            <div class="wcd-ind-grid cols-2">
               <button v-for="pk in FACTOR_PACKS" :key="pk.id" type="button"
-                      :class="['ft-chip', (cfg.factor_pack || 'oversold_reversal') === pk.id ? 'on' : '']"
+                      :class="['wcd-ind-btn', (cfg.factor_pack || 'oversold_reversal') === pk.id ? 'on' : '']"
                       @click="patchCfg({ factor_pack: pk.id })">{{ pk.label }}</button>
             </div>
           </div>
           <div class="wcd-sec">
-            <div class="wcd-sec-title">图表叠层</div>
-            <div class="wcd-checks">
-              <button type="button" :class="['ft-chip', cfg.showBand !== false ? 'on' : '']" @click="patchCfg({ showBand: cfg.showBand === false })">{{ cfg.showBand !== false ? '✓ ' : '+ ' }}25%~75% 分位区间</button>
-              <button type="button" :class="['ft-chip', cfg.showTriggerLine !== false ? 'on' : '']" @click="patchCfg({ showTriggerLine: cfg.showTriggerLine === false })">{{ cfg.showTriggerLine !== false ? '✓ ' : '+ ' }}T0 触发线</button>
-              <button type="button" :class="['ft-chip', cfg.showZeroLine !== false ? 'on' : '']" @click="patchCfg({ showZeroLine: cfg.showZeroLine === false })">{{ cfg.showZeroLine !== false ? '✓ ' : '+ ' }}0% 基准线</button>
+            <div class="wcd-sec-title">辅助元素</div>
+            <div class="wcd-ind-grid cols-3">
+              <button type="button" :class="['wcd-ind-btn', cfg.showBand !== false ? 'on' : '']" @click="patchCfg({ showBand: cfg.showBand === false })">分位区间</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.showTriggerLine !== false ? 'on' : '']" @click="patchCfg({ showTriggerLine: cfg.showTriggerLine === false })">触发线</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.showZeroLine !== false ? 'on' : '']" @click="patchCfg({ showZeroLine: cfg.showZeroLine === false })">零轴</button>
             </div>
           </div>
         </template>
 
-        <!-- analog_finder -->
         <template v-else-if="w.type === 'analog_finder'">
           <div class="wcd-sec">
-            <div class="wcd-sec-title">标的与推演叠层</div>
+            <div class="wcd-sec-title">标的与样本</div>
             <div class="wcd-row">
               <span class="hint">标的</span>
               <symbol-picker :model-value="cfg.secid || '0.399300'" :label="cfg.secidName || ''" :watchlist="watchlist"
@@ -3536,93 +4129,114 @@ export const WidgetConfigDrawer = {
                              @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
             </div>
             <div class="wcd-row">
-              <span class="hint">相似样本</span>
-              <div style="display:flex;gap:4px">
-                <button v-for="n in [1, 2, 3]" :key="n" type="button" :class="['ft-chip', (Number(cfg.topN) || 3) === n ? 'on' : '']" @click="patchCfg({ topN: n })">Top {{ n }}</button>
+              <span class="hint">样本数</span>
+              <div class="o2-text-tabs">
+                <button v-for="n in [1, 2, 3]" :key="n" type="button" :class="['o2-text-tab', (Number(cfg.topN) || 3) === n ? 'on' : '']" @click="patchCfg({ topN: n })">Top {{ n }}</button>
               </div>
             </div>
-            <div class="wcd-checks">
-              <button type="button" :class="['ft-chip', cfg.showAvg !== false ? 'on' : '']" @click="patchCfg({ showAvg: cfg.showAvg === false })">{{ cfg.showAvg !== false ? '✓ ' : '+ ' }}均值推演线</button>
-              <button type="button" :class="['ft-chip', cfg.showSamples !== false ? 'on' : '']" @click="patchCfg({ showSamples: cfg.showSamples === false })">{{ cfg.showSamples !== false ? '✓ ' : '+ ' }}历史单条样本</button>
-              <button type="button" :class="['ft-chip', cfg.showDivider !== false ? 'on' : '']" @click="patchCfg({ showDivider: cfg.showDivider === false })">{{ cfg.showDivider !== false ? '✓ ' : '+ ' }}今日分界线</button>
+            <div class="wcd-ind-grid cols-3">
+              <button type="button" :class="['wcd-ind-btn', cfg.showAvg !== false ? 'on' : '']" @click="patchCfg({ showAvg: cfg.showAvg === false })">均值推演</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.showSamples !== false ? 'on' : '']" @click="patchCfg({ showSamples: cfg.showSamples === false })">单条样本</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.showDivider !== false ? 'on' : '']" @click="patchCfg({ showDivider: cfg.showDivider === false })">当前分界</button>
             </div>
           </div>
         </template>
 
-        <!-- capital_flow -->
         <template v-else-if="w.type === 'capital_flow'">
           <div class="wcd-sec">
             <div class="wcd-sec-title">筛选与条数</div>
             <div class="wcd-row">
-              <span class="hint">展示数量</span>
-              <div style="display:flex;gap:4px">
-                <button v-for="n in [5, 7, 10]" :key="n" type="button" :class="['ft-chip', (Number(cfg.topN) || 7) === n ? 'on' : '']" @click="patchCfg({ topN: n })">Top {{ n }}</button>
+              <span class="hint">数量</span>
+              <div class="o2-text-tabs">
+                <button v-for="n in [5, 7, 10]" :key="n" type="button" :class="['o2-text-tab', (Number(cfg.topN) || 7) === n ? 'on' : '']" @click="patchCfg({ topN: n })">Top {{ n }}</button>
               </div>
             </div>
             <div class="wcd-row">
-              <span class="hint">资金方向</span>
-              <div style="display:flex;gap:4px">
-                <button v-for="m in [{id:'both',l:'双向对比'},{id:'in',l:'仅净流入'},{id:'out',l:'仅净流出'}]" :key="m.id"
-                        type="button" :class="['ft-chip', (cfg.flowMode || 'both') === m.id ? 'on' : '']"
+              <span class="hint">方向</span>
+              <div class="o2-text-tabs">
+                <button v-for="m in [{id:'both',l:'双向'},{id:'in',l:'净流入'},{id:'out',l:'净流出'}]" :key="m.id"
+                        type="button" :class="['o2-text-tab', (cfg.flowMode || 'both') === m.id ? 'on' : '']"
                         @click="patchCfg({ flowMode: m.id })">{{ m.l }}</button>
               </div>
             </div>
           </div>
         </template>
 
-        <!-- rotation_quadrant -->
-        <template v-else-if="w.type === 'rotation_quadrant'">
+        <template v-else-if="w.type === 'divergence_radar'">
           <div class="wcd-sec">
-            <div class="wcd-sec-title">象限叠层</div>
-            <div class="wcd-checks">
-              <button type="button" :class="['ft-chip', cfg.showLabels !== false ? 'on' : '']" @click="patchCfg({ showLabels: cfg.showLabels === false })">{{ cfg.showLabels !== false ? '✓ ' : '+ ' }}板块名称标签</button>
-              <button type="button" :class="['ft-chip', cfg.hideOverlap !== false ? 'on' : '']" @click="patchCfg({ hideOverlap: cfg.hideOverlap === false })">{{ cfg.hideOverlap !== false ? '✓ ' : '+ ' }}自动防文字重叠</button>
-              <button type="button" :class="['ft-chip', cfg.showAxes !== false ? 'on' : '']" @click="patchCfg({ showAxes: cfg.showAxes === false })">{{ cfg.showAxes !== false ? '✓ ' : '+ ' }}十字象限分界</button>
+            <div class="wcd-sec-title">预警灵敏度</div>
+            <div class="wcd-ind-grid cols-3">
+              <button v-for="sn in [{id:'conservative',l:'稳健 2.0σ'},{id:'standard',l:'标准 1.65σ'},{id:'sensitive',l:'敏感 1.35σ'}]" :key="sn.id"
+                      type="button" :class="['wcd-ind-btn', (cfg.sensitivity || 'standard') === sn.id ? 'on' : '']"
+                      @click="patchCfg({ sensitivity: sn.id })">{{ sn.l }}</button>
+            </div>
+          </div>
+          <div class="wcd-sec">
+            <div class="wcd-sec-title">默认筛选与显示</div>
+            <div class="wcd-row">
+              <span class="hint">默认视角</span>
+              <div class="o2-text-tabs">
+                <button v-for="df in [{id:'all',l:'全部'},{id:'struct',l:'结构'},{id:'intraday',l:'板块'},{id:'warn',l:'高危'}]" :key="df.id"
+                        type="button" :class="['o2-text-tab', (cfg.defaultFilter || 'all') === df.id ? 'on' : '']"
+                        @click="patchCfg({ defaultFilter: df.id })">{{ df.l }}</button>
+              </div>
+            </div>
+            <div class="wcd-ind-grid cols-2">
+              <button type="button" :class="['wcd-ind-btn', cfg.showMeter !== false ? 'on' : '']" @click="patchCfg({ showMeter: cfg.showMeter === false })">顶部风险温度计</button>
             </div>
           </div>
         </template>
 
-        <!-- live_wire -->
+        <template v-else-if="w.type === 'rotation_quadrant'">
+          <div class="wcd-sec">
+            <div class="wcd-sec-title">显示项</div>
+            <div class="wcd-ind-grid cols-3">
+              <button type="button" :class="['wcd-ind-btn', cfg.showLabels !== false ? 'on' : '']" @click="patchCfg({ showLabels: cfg.showLabels === false })">板块标签</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.hideOverlap !== false ? 'on' : '']" @click="patchCfg({ hideOverlap: cfg.hideOverlap === false })">防重叠</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.showAxes !== false ? 'on' : '']" @click="patchCfg({ showAxes: cfg.showAxes === false })">象限线</button>
+            </div>
+          </div>
+        </template>
+
         <template v-else-if="w.type === 'live_wire'">
           <div class="wcd-sec">
             <div class="wcd-sec-title">快讯过滤</div>
             <div class="wcd-row">
               <span class="hint">语种</span>
-              <div style="display:flex;gap:4px">
-                <button v-for="lg in [{id:'all',l:'全'},{id:'zh',l:'中'},{id:'en',l:'英'},{id:'ru',l:'俄'},{id:'ja',l:'日'}]" :key="lg.id"
-                        type="button" :class="['ft-chip', (cfg.lang || 'all') === lg.id ? 'on' : '']"
+              <div class="o2-text-tabs">
+                <button v-for="lg in [{id:'all',l:L('All','全部')},{id:'zh',l:L('ZH','中')},{id:'en',l:L('EN','英')},{id:'ru',l:L('RU','俄')},{id:'ja',l:L('JA','日')}]" :key="lg.id"
+                        type="button" :class="['o2-text-tab', (cfg.lang || 'all') === lg.id ? 'on' : '']"
                         @click="patchCfg({ lang: lg.id })">{{ lg.l }}</button>
               </div>
             </div>
             <div class="wcd-row">
               <span class="hint">情绪</span>
-              <div style="display:flex;gap:4px">
-                <button v-for="s in [{id:'all',l:'全部'},{id:'bullish',l:'仅利多'},{id:'bearish',l:'仅利空'}]" :key="s.id"
-                        type="button" :class="['ft-chip', (cfg.sentiment || 'all') === s.id ? 'on' : '']"
+              <div class="o2-text-tabs">
+                <button v-for="s in [{id:'all',l:'全部'},{id:'bullish',l:'利多'},{id:'bearish',l:'利空'}]" :key="s.id"
+                        type="button" :class="['o2-text-tab', (cfg.sentiment || 'all') === s.id ? 'on' : '']"
                         @click="patchCfg({ sentiment: s.id })">{{ s.l }}</button>
               </div>
             </div>
             <div class="wcd-row">
-              <span class="hint">显示条数</span>
-              <div style="display:flex;gap:4px">
-                <button v-for="n in [15, 24, 40, 60]" :key="n" type="button" :class="['ft-chip', (Number(cfg.limit) || 24) === n ? 'on' : '']" @click="patchCfg({ limit: n })">{{ n }}条</button>
+              <span class="hint">条数</span>
+              <div class="o2-text-tabs">
+                <button v-for="n in [15, 24, 40, 60]" :key="n" type="button" :class="['o2-text-tab', (Number(cfg.limit) || 24) === n ? 'on' : '']" @click="patchCfg({ limit: n })">{{ n }}</button>
               </div>
             </div>
           </div>
         </template>
 
-        <!-- watchlist / panel_* / movers_* -->
         <template v-else-if="w.type === 'watchlist' || w.type.startsWith('panel_') || w.type.startsWith('movers_')">
           <div class="wcd-sec">
-            <div class="wcd-sec-title">列显隐配置</div>
-            <div class="wcd-checks">
-              <button type="button" :class="['ft-chip', cfg.hideChg !== true ? 'on' : '']" @click="patchCfg({ hideChg: !cfg.hideChg })">{{ cfg.hideChg !== true ? '✓ ' : '+ ' }}显示涨跌额/成交额</button>
-              <button v-if="!w.type.startsWith('movers_')" type="button" :class="['ft-chip', cfg.hideSpark !== true ? 'on' : '']" @click="patchCfg({ hideSpark: !cfg.hideSpark })">{{ cfg.hideSpark !== true ? '✓ ' : '+ ' }}显示5日微图</button>
+            <div class="wcd-sec-title">列表列项</div>
+            <div class="wcd-ind-grid cols-2">
+              <button type="button" :class="['wcd-ind-btn', cfg.hideChg !== true ? 'on' : '']" @click="patchCfg({ hideChg: !cfg.hideChg })">涨跌额 / 成交额</button>
+              <button v-if="!w.type.startsWith('movers_')" type="button" :class="['wcd-ind-btn', cfg.hideSpark !== true ? 'on' : '']" @click="patchCfg({ hideSpark: !cfg.hideSpark })">5日微图</button>
             </div>
           </div>
           <div v-if="w.type.startsWith('panel_')" class="wcd-sec">
-            <div class="wcd-sec-title">追加自选关注标的到此列表</div>
-            <symbol-picker mode="add" :watchlist="watchlist" placeholder="搜股票追加显示到本面板…"
+            <div class="wcd-sec-title">追加标的</div>
+            <symbol-picker mode="add" :watchlist="watchlist" placeholder="搜索标的…"
                            @pick="addPanelSym" @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
             <div v-if="extraPanelSymbols.length" class="sp-tags" style="margin-top:6px">
               <span v-for="it in extraPanelSymbols" :key="it.secid" class="sp-tag">
@@ -3633,50 +4247,97 @@ export const WidgetConfigDrawer = {
           </div>
         </template>
 
-        <!-- custom_echarts -->
         <template v-else-if="w.type === 'custom_echarts'">
           <div class="wcd-sec">
-            <div class="wcd-sec-title">看板缩放适配模式</div>
-            <div class="wcd-checks">
-              <button type="button" :class="['ft-chip', (cfg.fitMode || 'auto') !== 'raw' ? 'on' : '']" @click="patchCfg({ fitMode: 'auto' })">智能自适应（推荐）</button>
-              <button type="button" :class="['ft-chip', cfg.fitMode === 'raw' ? 'on' : '']" @click="patchCfg({ fitMode: 'raw' })">原始 JSON 布局</button>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <span class="wcd-sec-title">活数据脚本</span>
+              <div style="display:flex;align-items:center;gap:4px">
+                <aui-tooltip title="用 AI 原地改造">
+                  <button type="button" class="ft-icon-btn" style="width:24px;height:24px"
+                          aria-label="用 AI 原地改造" @click="askAiModifyCustom">
+                    <span style="display:inline-flex;width:13px;height:13px" v-html="SPARKLE_SVG"></span>
+                  </button>
+                </aui-tooltip>
+                <aui-tooltip title="运行并更新">
+                  <button type="button" class="ft-icon-btn on" style="width:24px;height:24px"
+                          :disabled="liveRunning" aria-label="运行并更新" @click="runAndSaveLiveCode">
+                    <span style="display:inline-flex;width:12px;height:12px"
+                          :style="liveRunning ? 'animation:spin 1s linear infinite' : ''"
+                          v-html="liveRunning ? REFRESH_SVG : PLAY_SVG"></span>
+                  </button>
+                </aui-tooltip>
+              </div>
             </div>
-            <div class="hint" style="font-size:11px">智能自适应会根据卡片当前宽高自动压缩边距、精简重叠标签并在条目过多时启用滚轮滑块。</div>
+            <div class="wcd-row">
+              <span class="hint">自动更新</span>
+              <div style="display:flex;align-items:center;justify-content:flex-start">
+                <a-switch size="small" :checked="refreshPolicyDraft !== 'manual'" @change="onToggleAutoRefresh" />
+              </div>
+            </div>
+            <div v-if="refreshPolicyDraft !== 'manual'" class="wcd-row">
+              <span class="hint">刷新周期</span>
+              <select class="wcd-sel" aria-label="刷新周期" :value="refreshPolicyDraft" @change="onPolicySelectChange">
+                <option v-for="rp in AUTO_POLICY_OPTS" :key="rp.id" :value="rp.id">{{ rp.label }}</option>
+              </select>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:4px">
+              <span class="hint" style="font-size:11px">计算脚本</span>
+              <a-textarea v-model:value="codeDraft" :rows="8" class="ft-mono" style="font-size:11px;line-height:1.45"
+                          placeholder="def build(ctx, params):&#10;    bars = ctx.market.kline('0.399300', limit=90)&#10;    return {'xAxis': ..., 'yAxis': ..., 'series': [...]}" />
+            </div>
+            <div style="display:flex;flex-direction:column;gap:4px">
+              <span class="hint" style="font-size:11px">参数 (JSON)</span>
+              <a-textarea v-model:value="paramsDraft" :rows="3" class="ft-mono" style="font-size:11px;line-height:1.45" />
+            </div>
+            <div v-if="liveErr" style="color:var(--down);font-size:11px;white-space:pre-wrap">{{ liveErr }}</div>
+          </div>
+
+          <div class="wcd-sec">
+            <div class="wcd-row">
+              <span class="hint">排版模式</span>
+              <div class="o2-text-tabs">
+                <button type="button" :class="['o2-text-tab', (cfg.fitMode || 'auto') !== 'raw' ? 'on' : '']" @click="patchCfg({ fitMode: 'auto' })">自适应</button>
+                <button type="button" :class="['o2-text-tab', cfg.fitMode === 'raw' ? 'on' : '']" @click="patchCfg({ fitMode: 'raw' })">原始尺寸</button>
+              </div>
+            </div>
           </div>
           <div class="wcd-sec">
-            <div class="wcd-sec-title">ECharts JSON 实时编辑</div>
-            <a-textarea v-model:value="jsonDraft" :rows="10" class="ft-mono" style="font-size:11px" />
-            <div v-if="jsonErr" style="color:var(--down);font-size:11px">{{ jsonErr }}</div>
-            <div style="display:flex;justify-content:flex-end">
-              <a-button size="small" type="primary" @click="applyJsonOption">应用配置</a-button>
+            <div style="display:flex;align-items:center;justify-content:space-between;cursor:pointer" @click="showStaticJson = !showStaticJson">
+              <span class="wcd-sec-title">静态配置 JSON</span>
+              <span class="hint" style="font-size:11px">{{ showStaticJson ? '收起' : '展开' }}</span>
             </div>
+            <template v-if="showStaticJson">
+              <a-textarea v-model:value="jsonDraft" :rows="6" class="ft-mono" style="font-size:11px" />
+              <div v-if="jsonErr" style="color:var(--down);font-size:11px">{{ jsonErr }}</div>
+              <div style="display:flex;justify-content:flex-end">
+                <button type="button" class="wcd-ind-btn on" style="padding:0 12px" @click="applyJsonOption">应用</button>
+              </div>
+            </template>
           </div>
         </template>
 
-        <!-- corr_matrix -->
         <template v-else-if="w.type === 'corr_matrix'">
           <div class="wcd-sec">
-            <div class="wcd-sec-title">相关性资产池与窗口</div>
-            <div class="wcd-checks">
+            <div class="wcd-sec-title">资产池与窗口</div>
+            <div class="wcd-ind-grid cols-2">
               <button v-for="cg in CORR_GROUPS" :key="cg.id" type="button"
-                      :class="['ft-chip', (cfg.corrGroup || 'macro_core') === cg.id ? 'on' : '']"
+                      :class="['wcd-ind-btn', (cfg.corrGroup || 'macro_core') === cg.id ? 'on' : '']"
                       @click="patchCfg({ corrGroup: cg.id })">{{ cg.label }}</button>
             </div>
             <div class="wcd-row">
-              <span class="hint">滚动窗口</span>
-              <div style="display:flex;gap:4px">
+              <span class="hint">窗口</span>
+              <div class="o2-text-tabs">
                 <button v-for="d in [30, 60, 120]" :key="d" type="button"
-                        :class="['ft-chip', (Number(cfg.corrLimit) || 60) === d ? 'on' : '']"
-                        @click="patchCfg({ corrLimit: d })">{{ d }}日</button>
+                        :class="['o2-text-tab', (Number(cfg.corrLimit) || 60) === d ? 'on' : '']"
+                        @click="patchCfg({ corrLimit: d })">{{ d }}D</button>
               </div>
             </div>
           </div>
         </template>
 
-        <!-- risk_drawdown -->
         <template v-else-if="w.type === 'risk_drawdown'">
           <div class="wcd-sec">
-            <div class="wcd-sec-title">风控监控标的与回看期</div>
+            <div class="wcd-sec-title">标的与窗口</div>
             <div class="wcd-row">
               <span class="hint">标的</span>
               <symbol-picker :model-value="cfg.secid || '0.399300'" :label="cfg.secidName || ''" :watchlist="watchlist"
@@ -3684,60 +4345,137 @@ export const WidgetConfigDrawer = {
                              @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
             </div>
             <div class="wcd-row">
-              <span class="hint">回看窗口</span>
-              <div style="display:flex;gap:4px">
+              <span class="hint">窗口</span>
+              <div class="o2-text-tabs">
                 <button v-for="d in [120, 240, 360]" :key="d" type="button"
-                        :class="['ft-chip', (Number(cfg.riskLimit) || 240) === d ? 'on' : '']"
-                        @click="patchCfg({ riskLimit: d })">{{ d }}日</button>
+                        :class="['o2-text-tab', (Number(cfg.riskLimit) || 240) === d ? 'on' : '']"
+                        @click="patchCfg({ riskLimit: d })">{{ d }}D</button>
               </div>
             </div>
           </div>
         </template>
 
-        <!-- style_factor -->
         <template v-else-if="w.type === 'style_factor'">
           <div class="wcd-sec">
-            <div class="wcd-sec-title">展示形态</div>
-            <div class="wcd-checks">
-              <button type="button" :class="['ft-chip', (cfg.styleView || 'bar') === 'bar' ? 'on' : '']" @click="patchCfg({ styleView: 'bar' })">多周期柱图</button>
-              <button type="button" :class="['ft-chip', cfg.styleView === 'radar' ? 'on' : '']" @click="patchCfg({ styleView: 'radar' })">风格雷达图</button>
+            <div class="wcd-sec-title">视图形态</div>
+            <div class="wcd-ind-grid cols-3">
+              <button type="button" :class="['wcd-ind-btn', (cfg.styleView || 'rank') === 'rank' ? 'on' : '']" @click="patchCfg({ styleView: 'rank' })">排行</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.styleView === 'bar' ? 'on' : '']" @click="patchCfg({ styleView: 'bar' })">柱图</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.styleView === 'radar' ? 'on' : '']" @click="patchCfg({ styleView: 'radar' })">雷达</button>
             </div>
           </div>
         </template>
 
-        <!-- intel_catalyst -->
+        <template v-else-if="w.type === 'chokepoint_watch'">
+          <div class="wcd-sec">
+            <div class="wcd-sec-title">展示口径</div>
+            <div class="wcd-ind-grid cols-2">
+              <button type="button" :class="['wcd-ind-btn', (cfg.chokeMode || 'split') === 'split' ? 'on' : '']" @click="patchCfg({ chokeMode: 'split' })">油轮 / 集装箱拆分</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.chokeMode === 'total' ? 'on' : '']" @click="patchCfg({ chokeMode: 'total' })">总通行船次</button>
+            </div>
+          </div>
+        </template>
+
         <template v-else-if="w.type === 'intel_catalyst'">
           <div class="wcd-sec">
-            <div class="wcd-sec-title">催化过滤与条数</div>
-            <div class="wcd-checks">
-              <button v-for="cf in [{id:'all',l:'全部'},{id:'high',l:'仅高冲击'},{id:'bullish',l:'仅利多'},{id:'bearish',l:'仅利空'}]" :key="cf.id" type="button"
-                      :class="['ft-chip', (cfg.catalystFilter || 'all') === cf.id ? 'on' : '']"
+            <div class="wcd-sec-title">筛选与条数</div>
+            <div class="wcd-ind-grid">
+              <button v-for="cf in [{id:'all',l:'全部'},{id:'high',l:'高冲击'},{id:'bullish',l:'利多'},{id:'bearish',l:'利空'}]" :key="cf.id" type="button"
+                      :class="['wcd-ind-btn', (cfg.catalystFilter || 'all') === cf.id ? 'on' : '']"
                       @click="patchCfg({ catalystFilter: cf.id })">{{ cf.l }}</button>
             </div>
             <div class="wcd-row">
               <span class="hint">条数</span>
-              <div style="display:flex;gap:4px">
+              <div class="o2-text-tabs">
                 <button v-for="n in [8, 14, 24]" :key="n" type="button"
-                        :class="['ft-chip', (Number(cfg.limit) || 14) === n ? 'on' : '']"
-                        @click="patchCfg({ limit: n })">{{ n }}条</button>
+                        :class="['o2-text-tab', (Number(cfg.limit) || 14) === n ? 'on' : '']"
+                        @click="patchCfg({ limit: n })">{{ n }}</button>
               </div>
             </div>
           </div>
         </template>
 
-        <!-- geo_odds -->
+        <template v-else-if="w.type === 'sector_heatmap'">
+          <div class="wcd-sec">
+            <div class="wcd-sec-title">面积与着色</div>
+            <div class="wcd-row">
+              <span class="hint">面积权重</span>
+              <div class="o2-text-tabs">
+                <button v-for="s in [{id:'mkt_cap',l:'市值'},{id:'amount',l:'成交额'},{id:'net_inflow',l:'净流'},{id:'equal',l:'等宽'}]"
+                        :key="s.id" type="button"
+                        :class="['o2-text-tab', (cfg.sizeBy || 'mkt_cap') === s.id ? 'on' : '']"
+                        @click="patchCfg({ sizeBy: s.id })">{{ s.l }}</button>
+              </div>
+            </div>
+            <div class="wcd-row">
+              <span class="hint">着色依据</span>
+              <div class="o2-text-tabs">
+                <button v-for="c in [{id:'pct',l:'涨跌幅'},{id:'net_inflow',l:'主力净流'}]"
+                        :key="c.id" type="button"
+                        :class="['o2-text-tab', (cfg.colorBy || 'pct') === c.id ? 'on' : '']"
+                        @click="patchCfg({ colorBy: c.id })">{{ c.l }}</button>
+              </div>
+            </div>
+          </div>
+          <div class="wcd-sec">
+            <div class="wcd-sec-title">筛选与展示</div>
+            <div class="wcd-row">
+              <span class="hint">方向</span>
+              <div class="o2-text-tabs">
+                <button v-for="f in [{id:'all',l:'全部'},{id:'up',l:'仅上涨'},{id:'down',l:'仅下跌'}]"
+                        :key="f.id" type="button"
+                        :class="['o2-text-tab', (cfg.filterMode || 'all') === f.id ? 'on' : '']"
+                        @click="patchCfg({ filterMode: f.id })">{{ f.l }}</button>
+              </div>
+            </div>
+            <div class="wcd-row">
+              <span class="hint">数量</span>
+              <div class="o2-text-tabs">
+                <button v-for="n in [{v:36,l:'全部'},{v:20,l:'Top 20'},{v:12,l:'Top 12'}]"
+                        :key="n.v" type="button"
+                        :class="['o2-text-tab', (Number(cfg.limit) || 36) === n.v ? 'on' : '']"
+                        @click="patchCfg({ limit: n.v })">{{ n.l }}</button>
+              </div>
+            </div>
+            <div class="wcd-row">
+              <span class="hint">块内标签</span>
+              <div class="o2-text-tabs">
+                <button v-for="lb in [{id:'pct',l:'涨跌幅'},{id:'inflow',l:'净流'},{id:'lead',l:'领涨股'}]"
+                        :key="lb.id" type="button"
+                        :class="['o2-text-tab', (cfg.labelMode || 'pct') === lb.id ? 'on' : '']"
+                        @click="patchCfg({ labelMode: lb.id })">{{ lb.l }}</button>
+              </div>
+            </div>
+            <div class="wcd-ind-grid cols-2">
+              <button type="button" :class="['wcd-ind-btn', cfg.showSummary !== false ? 'on' : '']"
+                      @click="patchCfg({ showSummary: cfg.showSummary === false })">顶部汇总栏</button>
+            </div>
+          </div>
+        </template>
+
         <template v-else-if="w.type === 'geo_odds'">
           <div class="wcd-sec">
-            <div class="wcd-sec-title">显示条数</div>
-            <div class="wcd-checks">
-              <button v-for="n in [6, 12, 20]" :key="n" type="button" :class="['ft-chip', (Number(cfg.limit) || 12) === n ? 'on' : '']" @click="patchCfg({ limit: n })">{{ n }}条</button>
+            <div class="wcd-sec-title">事件筛选与条数</div>
+            <div class="wcd-row">
+              <span class="hint">分类</span>
+              <div class="o2-text-tabs">
+                <button v-for="tg in [{id:'all',l:'全部'},{id:'geopolitics',l:'地缘'},{id:'economy',l:'宏观'}]" :key="tg.id"
+                        type="button" :class="['o2-text-tab', (cfg.tag || 'all') === tg.id ? 'on' : '']"
+                        @click="patchCfg({ tag: tg.id })">{{ tg.l }}</button>
+              </div>
+            </div>
+            <div class="wcd-row">
+              <span class="hint">条数</span>
+              <div class="o2-text-tabs">
+                <button v-for="n in [6, 12, 20]" :key="n" type="button" :class="['o2-text-tab', (Number(cfg.limit) || 12) === n ? 'on' : '']" @click="patchCfg({ limit: n })">{{ n }}</button>
+              </div>
             </div>
           </div>
         </template>
 
         <div class="wcd-foot">
-          <a-button size="small" @click="$emit('save-as-custom', w)">另存为我的模块</a-button>
-          <a-button size="small" type="primary" @click="$emit('update:open', false)">完成</a-button>
+          <button type="button" class="wcd-foot-btn" @click="$emit('save-as-custom', w)">另存至模块库</button>
+          <button type="button" class="wcd-foot-btn primary" @click="$emit('update:open', false)">完成</button>
         </div>
       </div>
     </aui-drawer>
@@ -3745,7 +4483,7 @@ export const WidgetConfigDrawer = {
 }
 
 export const LazyChatVisual = {
-  components: { 'o2-echarts': O2Echarts, 'quant-widget': QuantWidget },
+  components: { 'o2-echarts': O2Echarts, 'quant-widget': QuantWidget, 'lightweight-live-chart': LightweightLiveChart },
   props: {
     visual: { type: Object, required: true },
     theme: { type: String, default: 'light' },
@@ -3760,26 +4498,175 @@ export const LazyChatVisual = {
     newsStatus: { type: Object, default: () => ({}) },
     newsItems: { type: Array, default: () => [] },
   },
-  emits: ['save-library', 'pin-dashboard', 'create-topic-board', 'pick-symbol', 'toggle-watchlist'],
+  emits: ['save-library', 'unsave-library', 'pin-dashboard', 'unpin-dashboard', 'open-settings', 'create-topic-board', 'pick-symbol', 'toggle-watchlist', 'edit-with-ai', 'visual-updated'],
   setup(props, { emit }) {
     const wrapRef = ref(null)
     const innerRef = ref(null)
     const inView = ref(true)
     const snapshotUrl = ref('')
+    const copied = ref(false)
+    const saved = ref(Boolean(
+      props.visual && props.visual.savedWidgetId
+      && (!(props.customWidgets && props.customWidgets.length)
+          || props.customWidgets.some((x) => x.id === props.visual.savedWidgetId)),
+    ))
+    const pinned = ref(Boolean(props.visual && props.visual.pinned))
+    const refreshing = ref(false)
     let io = null
+    let copyTimer = 0
+    let chatAutoTimer = 0
+
+    watch(
+      () => [props.visual && props.visual.savedWidgetId, (props.customWidgets || []).length],
+      () => {
+        const sid = props.visual && props.visual.savedWidgetId
+        if (!sid) {
+          saved.value = false
+          return
+        }
+        const list = props.customWidgets || []
+        saved.value = list.length ? list.some((x) => x.id === sid) : true
+      },
+    )
+    watch(() => Boolean(props.visual && props.visual.pinned), (v) => { pinned.value = v })
+
+    const isLive = computed(() => Boolean(props.visual && props.visual.mode === 'echarts' && props.visual.code))
+    const isLightweight = computed(() => Boolean(props.visual && props.visual.mode === 'echarts' && props.visual.option && props.visual.option.__engine === 'lightweight'))
+    const curPolicy = computed(() => String((props.visual && (props.visual.refreshPolicy || props.visual.refresh_policy)) || (isLive.value ? 'daily' : 'manual')))
+    const canAutoRefresh = computed(() => isLive.value && curPolicy.value !== 'manual')
+
+    const displayTitle = computed(() => {
+      const raw = String((props.visual && props.visual.title) || '').trim()
+      if (!raw) return '图表'
+      let t = raw.replace(/\s+/g, ' ')
+      if (t.length > 14) {
+        const stripped = t.replace(/\s*[（(][^()（）]{2,}[)）]\s*$/, '').trim()
+        if (stripped.length >= 4) t = stripped
+      }
+      return t
+    })
 
     const bodyHeight = computed(() => (
-      props.visual && props.visual.mode === 'cite_widget' && ['pro_kline', 'event_study'].includes(props.visual.widget_type)
+      isLightweight.value
+      || (props.visual && props.visual.mode === 'cite_widget' && ['pro_kline', 'event_study'].includes(props.visual.widget_type))
         ? '340px'
         : '296px'
     ))
 
-    function captureCurrent() {
+    function captureCurrent(pixelRatio = 1.5) {
       if (innerRef.value && innerRef.value.capturePng) {
-        const png = innerRef.value.capturePng()
-        if (png) snapshotUrl.value = png
+        const png = innerRef.value.capturePng(pixelRatio)
+        if (png) {
+          if (pixelRatio <= 1.5 || !snapshotUrl.value) snapshotUrl.value = png
+          return png
+        }
+      }
+      if (wrapRef.value) {
+        const canvas = wrapRef.value.querySelector('.chat-vis-body canvas')
+        if (canvas && canvas.width > 0 && canvas.height > 0) {
+          try {
+            const png = canvas.toDataURL('image/png')
+            if (png && !snapshotUrl.value) snapshotUrl.value = png
+            return png
+          } catch (e) {
+            /* ignore tainted canvas */
+          }
+        }
       }
       return snapshotUrl.value
+    }
+
+    function dataUrlToBlob(dataUrl) {
+      const parts = String(dataUrl || '').split(',')
+      if (parts.length < 2) return null
+      const mimeMatch = parts[0].match(/:(.*?);/)
+      const mime = (mimeMatch && mimeMatch[1]) || 'image/png'
+      const bin = atob(parts[1])
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+      return new Blob([bytes], { type: mime })
+    }
+
+    async function refreshInChat(manual = true, overrideSpec = null) {
+      if (!props.visual || props.visual.mode !== 'echarts' || refreshing.value) return
+      const code = String((overrideSpec ? overrideSpec.code : props.visual.code) || '').trim()
+      if (!code) {
+        if (manual) message.info('当前图表未配置活数据脚本，可点击「⚙」设置或「✨」升级为实时图')
+        return
+      }
+      const params = overrideSpec ? (overrideSpec.params || {}) : (props.visual.params || {})
+      const policy = String((overrideSpec ? overrideSpec.refreshPolicy : curPolicy.value) || 'daily')
+      refreshing.value = true
+      try {
+        const res = await fetch('/api/widgets/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: props.visual.savedWidgetId || '',
+            code,
+            params,
+            refreshPolicy: policy,
+            persistSpec: Boolean(overrideSpec && props.visual.savedWidgetId),
+          }),
+        }).then((r) => r.json())
+        if (res && res.ok && res.option) {
+          props.visual.option = res.option
+          props.visual.lastRunAt = Number(res.lastRunAt) || Math.floor(Date.now() / 1000)
+          props.visual.code = code
+          props.visual.params = params
+          props.visual.refreshPolicy = policy
+          snapshotUrl.value = ''
+          emit('visual-updated', { visual: props.visual, item: res.item || null })
+          if (manual) message.success(`图表已更新（${res.elapsedMs || 0}ms）`)
+        } else {
+          const err = (res && res.error) || '数据刷新失败'
+          if (manual) message.error(err)
+        }
+      } catch (e) {
+        if (manual) message.error('数据刷新失败：' + String(e))
+      } finally {
+        refreshing.value = false
+      }
+    }
+
+    function maybeAutoRefreshInChat() {
+      if (!canAutoRefresh.value || !inView.value || !isLive.value) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      if (isLiveStale(curPolicy.value, props.visual && props.visual.lastRunAt)) {
+        refreshInChat(false)
+      }
+    }
+
+    function syncChatAutoTimer() {
+      if (chatAutoTimer) {
+        clearInterval(chatAutoTimer)
+        chatAutoTimer = 0
+      }
+      if (!canAutoRefresh.value || !inView.value) return
+      const pol = curPolicy.value
+      const tickMs = pol === '1m' ? 15000 : (pol === '5m' ? 30000 : 60000)
+      chatAutoTimer = setInterval(maybeAutoRefreshInChat, tickMs)
+    }
+
+    watch([isLive, curPolicy], () => {
+      syncChatAutoTimer()
+      if (canAutoRefresh.value && inView.value) maybeAutoRefreshInChat()
+    })
+
+    function onOpenSettings() {
+      const thumb = captureCurrent()
+      emit('open-settings', { visual: props.visual, thumbnail: thumb })
+    }
+
+    function onEditWithAi() {
+      const thumb = captureCurrent()
+      emit('edit-with-ai', { visual: props.visual, thumbnail: thumb })
+    }
+
+    function onChatVisibilityChange() {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        maybeAutoRefreshInChat()
+      }
     }
 
     onMounted(() => {
@@ -3789,76 +4676,195 @@ export const LazyChatVisual = {
           if (!vis && inView.value) {
             captureCurrent()
             inView.value = false
+            syncChatAutoTimer()
           } else if (vis && !inView.value) {
             inView.value = true
+            syncChatAutoTimer()
+            maybeAutoRefreshInChat()
           }
         }, { rootMargin: '220px 0px' })
         io.observe(wrapRef.value)
+      }
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onChatVisibilityChange)
+      }
+      if (canAutoRefresh.value) {
+        syncChatAutoTimer()
+        maybeAutoRefreshInChat()
       }
     })
 
     onBeforeUnmount(() => {
       if (io) io.disconnect()
+      if (copyTimer) clearTimeout(copyTimer)
+      if (chatAutoTimer) clearInterval(chatAutoTimer)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onChatVisibilityChange)
+      }
     })
 
     function onSaveLib() {
+      if (saved.value) {
+        const sid = (props.visual && props.visual.savedWidgetId) || ''
+        saved.value = false
+        emit('unsave-library', { visual: props.visual, id: sid })
+        return
+      }
       const thumb = captureCurrent()
+      saved.value = true
       emit('save-library', { visual: props.visual, thumbnail: thumb })
     }
 
     function onPinBoard() {
+      if (pinned.value) {
+        pinned.value = false
+        emit('unpin-dashboard', { visual: props.visual })
+        return
+      }
       const thumb = captureCurrent()
+      pinned.value = true
       emit('pin-dashboard', { visual: props.visual, thumbnail: thumb })
     }
 
+    async function onCopyPng() {
+      const url = captureCurrent(2)
+      if (!url) {
+        message.info('当前模块不支持直接复制图片')
+        return
+      }
+      try {
+        const blob = dataUrlToBlob(url)
+        if (!blob || !navigator.clipboard || typeof window.ClipboardItem === 'undefined') {
+          throw new Error('clipboard-image-unsupported')
+        }
+        await navigator.clipboard.write([new window.ClipboardItem({ [blob.type || 'image/png']: blob })])
+        copied.value = true
+        if (copyTimer) clearTimeout(copyTimer)
+        copyTimer = setTimeout(() => { copied.value = false }, 1600)
+        message.success('图表已复制到剪贴板')
+      } catch (e) {
+        message.error('复制图片失败，可尝试点击下载 PNG')
+      }
+    }
+
     function onExportPng() {
-      const url = captureCurrent()
+      const url = captureCurrent(2)
       if (!url) {
         message.info('当前模块不支持直接导出静态 PNG')
         return
       }
       const a = document.createElement('a')
       a.href = url
-      a.download = ((props.visual && props.visual.title) || 'o2-chart') + '.png'
+      a.download = (displayTitle.value || 'o2-chart') + '.png'
       a.click()
     }
 
-    return { wrapRef, innerRef, inView, snapshotUrl, bodyHeight, onSaveLib, onPinBoard, onExportPng }
+    const liveTimeText = computed(() => {
+      if (!isLive.value) return ''
+      return fmtShortRunTime(props.visual && props.visual.lastRunAt)
+    })
+
+    return {
+      wrapRef, innerRef, inView, snapshotUrl, bodyHeight, displayTitle, liveTimeText,
+      copied, saved, pinned, isLive, isLightweight, refreshing,
+      onSaveLib, onPinBoard, onCopyPng, onExportPng,
+      refreshInChat, onOpenSettings, onEditWithAi,
+      STAR_SVG, STAR_FILL_SVG, COPY_SVG, CHECK_SVG, BOARD_ADD_SVG, DOWNLOAD_SVG,
+      REFRESH_SVG, SETTINGS_SVG, SPARKLE_SVG,
+    }
   },
   template: `
     <div ref="wrapRef" class="chat-vis-card">
       <div class="chat-vis-head">
-        <div style="min-width:0">
-          <div style="display:flex;align-items:center;gap:6px">
-            <span class="ft-badge-sq">{{ visual.mode === 'topic_board' ? 'B' : (visual.mode === 'cite_widget' ? 'W' : 'E') }}</span>
-            <b style="font-size:13px;color:var(--foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ visual.title }}</b>
-          </div>
-          <div v-if="visual.description" class="hint" style="font-size:11.5px;margin-top:2px">{{ visual.description }}</div>
+        <div style="display:flex;align-items:baseline;gap:8px;min-width:0;flex:1">
+          <b class="chat-vis-title" :title="visual.title">{{ displayTitle }}</b>
+          <span v-if="liveTimeText" class="ft-mono" style="flex:none;font-size:11px;font-weight:500;color:#16a34a">{{ liveTimeText }}</span>
         </div>
-        <div v-if="visual.mode !== 'topic_board'" style="display:flex;align-items:center;gap:6px;flex:none">
-          <button v-if="visual.mode === 'echarts'" type="button" class="ft-btn" @click="onSaveLib">存至模块库</button>
-          <button type="button" class="ft-btn on" @click="onPinBoard">添加至看板</button>
-          <button v-if="visual.mode === 'echarts'" type="button" class="ft-btn" @click="onExportPng">导出图片</button>
+        <div v-if="visual.mode !== 'topic_board'" class="chat-vis-actions">
+          <aui-tooltip v-if="visual.mode === 'echarts' && isLive" title="立即刷新">
+            <button type="button"
+                    :class="['chat-vis-ico-btn', refreshing ? 'is-active' : '']"
+                    :disabled="refreshing"
+                    aria-label="立即刷新"
+                    @click="refreshInChat(true)">
+              <span class="chat-vis-btn-ico" :style="refreshing ? 'animation:spin 1s linear infinite' : ''" v-html="REFRESH_SVG" aria-hidden="true"></span>
+            </button>
+          </aui-tooltip>
+          <aui-tooltip v-if="visual.mode === 'echarts'" title="用 AI 原地改造">
+            <button type="button"
+                    class="chat-vis-ico-btn"
+                    aria-label="用 AI 改造"
+                    @click="onEditWithAi">
+              <span class="chat-vis-btn-ico" v-html="SPARKLE_SVG" aria-hidden="true"></span>
+            </button>
+          </aui-tooltip>
+          <aui-tooltip title="模块设置">
+            <button type="button"
+                    class="chat-vis-ico-btn"
+                    aria-label="模块设置"
+                    @click="onOpenSettings">
+              <span class="chat-vis-btn-ico" v-html="SETTINGS_SVG" aria-hidden="true"></span>
+            </button>
+          </aui-tooltip>
+          <aui-tooltip v-if="visual.mode === 'echarts'" :title="saved ? '取消收藏' : '收藏至模块库'">
+            <button type="button"
+                    :class="['chat-vis-ico-btn', saved ? 'is-active' : '']"
+                    :aria-label="saved ? '取消收藏' : '收藏至模块库'"
+                    :aria-pressed="saved"
+                    @click="onSaveLib">
+              <span class="chat-vis-btn-ico" v-html="saved ? STAR_FILL_SVG : STAR_SVG" aria-hidden="true"></span>
+            </button>
+          </aui-tooltip>
+          <aui-tooltip :title="pinned ? '取消添加到看板' : '添加至看板'">
+            <button type="button"
+                    :class="['chat-vis-ico-btn', pinned ? 'is-done' : '']"
+                    :aria-label="pinned ? '取消添加到看板' : '添加至看板'"
+                    :aria-pressed="pinned"
+                    @click="onPinBoard">
+              <span class="chat-vis-btn-ico" v-html="pinned ? CHECK_SVG : BOARD_ADD_SVG" aria-hidden="true"></span>
+            </button>
+          </aui-tooltip>
+          <aui-tooltip v-if="visual.mode === 'echarts'" title="下载 PNG">
+            <button type="button"
+                    class="chat-vis-ico-btn"
+                    aria-label="下载 PNG"
+                    @click="onExportPng">
+              <span class="chat-vis-btn-ico" v-html="DOWNLOAD_SVG" aria-hidden="true"></span>
+            </button>
+          </aui-tooltip>
+          <button v-if="visual.mode === 'echarts'"
+                  type="button"
+                  :class="['chat-vis-copy-pill', copied ? 'is-done' : '']"
+                  :title="copied ? '已复制到剪贴板' : '复制图表到剪贴板'"
+                  aria-label="复制图表到剪贴板"
+                  @click="onCopyPng">
+            <span class="chat-vis-btn-ico" v-html="copied ? CHECK_SVG : COPY_SVG" aria-hidden="true"></span>
+            <span>{{ copied ? 'Copied' : 'Copy' }}</span>
+          </button>
         </div>
       </div>
 
       <div v-if="visual.mode === 'topic_board'" class="chat-vis-topic">
         <div style="display:flex;flex-wrap:wrap;gap:6px">
-          <span v-for="(bw, bi) in (visual.board_widgets || [])" :key="bi" class="ft-ent-pill" style="height:22px;line-height:22px;padding:0 8px">
+          <span v-for="(bw, bi) in (visual.board_widgets || [])" :key="bi" class="fin-ent-link" style="height:22px;line-height:22px;padding:0 8px">
             {{ bw.title || bw.type }}
           </span>
         </div>
         <div style="display:flex;justify-content:flex-end;margin-top:8px">
           <button type="button" class="ft-btn on" style="height:28px;padding:0 12px;font-size:12px"
                   @click="$emit('create-topic-board', visual)">
-            创建专题看板
+            创建看板
           </button>
         </div>
       </div>
 
       <div v-else class="chat-vis-body" :style="{ minHeight: bodyHeight }">
         <template v-if="inView">
-          <o2-echarts v-if="visual.mode === 'echarts'" ref="innerRef"
+          <lightweight-live-chart v-if="isLightweight" ref="innerRef"
+                                  :spec="visual.option" :theme="theme"
+                                  :widget-id="visual.savedWidgetId || visual.id || ''"
+                                  :height="bodyHeight" />
+          <o2-echarts v-else-if="visual.mode === 'echarts'" ref="innerRef"
                       :option="visual.option" :theme="theme" :height="bodyHeight"
                       :in-card="true"
                       :want-snapshot="!snapshotUrl" @snapshot="(u) => snapshotUrl = u" />
@@ -3883,7 +4889,7 @@ export const LazyChatVisual = {
         </template>
         <div v-else class="chat-vis-hibernated" @click="inView = true">
           <img v-if="snapshotUrl" :src="snapshotUrl" alt="" :style="{ width: '100%', height: bodyHeight, objectFit: 'contain', display: 'block' }" />
-          <div v-else class="hint" :style="{ height: bodyHeight, display: 'grid', placeItems: 'center' }">图表已休眠释放显存 · 点击或滚回唤醒</div>
+          <div v-else class="hint" :style="{ height: bodyHeight, display: 'grid', placeItems: 'center' }">点击展开图表</div>
         </div>
       </div>
     </div>
@@ -4043,7 +5049,7 @@ export const WidgetGalleryModal = {
       studio.editingId = cw.id || ''
       studio.title = cw.title || '自定义模块'
       studio.description = cw.description || ''
-      if (cw.renderer === 'echarts') {
+      if (cw.renderer === 'echarts' || cw.renderer === 'lightweight') {
         studio.baseType = 'custom_echarts'
         try {
           studio.echartsJson = JSON.stringify((cw.spec && cw.spec.option) || {}, null, 2)
@@ -4098,7 +5104,19 @@ export const WidgetGalleryModal = {
         message.info('至少保留 2 只对比标的')
         return
       }
+      const idx = studio.customSymbols.findIndex((x) => x.secid === sid)
+      if (idx < 0) return
+      const removed = studio.customSymbols[idx]
       studio.customSymbols = studio.customSymbols.filter((x) => x.secid !== sid)
+      pushUndoToast({
+        message: `对比标的「${clipUndoLabel(removed.name || sid)}」已被移除`,
+        onUndo() {
+          if (studio.customSymbols.some((x) => x.secid === removed.secid)) return
+          const next = studio.customSymbols.slice()
+          next.splice(Math.min(idx, next.length), 0, removed)
+          studio.customSymbols = next
+        },
+      })
     }
 
     function onStudioPickFormulaA(item) {
@@ -4168,7 +5186,7 @@ export const WidgetGalleryModal = {
     }
 
     return {
-      activeCat, searchQ, previewRef, studio, CATEGORIES,
+      activeCat, searchQ, previewRef, studio, CATEGORIES, liveWidgetThumbStore,
       SYMBOL_PRESETS, REBASED_GROUPS, FORMULA_PRESETS, FACTOR_PACKS,
       filteredBuiltin, filteredCustom, studioConfig,
       resetStudio, onEditCustom,
@@ -4179,69 +5197,67 @@ export const WidgetGalleryModal = {
   },
   template: `
     <aui-dialog :open="open" :width="'min(960px, 94vw)'" :footer="null"
-             :title="targetScope === 'markets' ? '模块库 · 行情工作台' : '模块库 · 终端看板'"
+             :title="targetScope === 'markets' ? '添加行情模块' : '添加看板模块'"
              @cancel="$emit('update:open', false)">
       <div style="display:flex;flex-direction:column;gap:12px">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <div role="tablist" aria-label="模块分类" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+        <div class="wg-topbar">
+          <div role="tablist" aria-label="模块分类" class="o2-text-tabs" style="flex-wrap:wrap">
             <button v-for="c in CATEGORIES" :key="c.id" type="button" role="tab"
                     :aria-selected="activeCat === c.id"
-                    :class="['ft-btn', activeCat === c.id ? 'on' : '']"
-                    style="height:26px;padding:0 10px;font-size:12px"
+                    :class="['o2-text-tab', activeCat === c.id ? 'on' : '']"
                     @click="activeCat = c.id">
               <span>{{ c.label }}</span>
-              <span v-if="c.id === 'custom' && customWidgets.length" class="ft-mono" style="opacity:0.8">{{ customWidgets.length }}</span>
+              <span v-if="c.id === 'custom' && customWidgets.length" class="ft-mono" style="margin-left:3px;opacity:0.72">{{ customWidgets.length }}</span>
             </button>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <symbol-picker
               mode="add"
               :watchlist="watchlist"
-              width="176px"
-              placeholder="搜股票 / 点星标加自选…"
+              width="166px"
+              placeholder="搜索标的加入自选…"
               @pick="onQuickWatchlistPick"
               @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
             />
             <a-input v-if="activeCat !== 'studio'" v-model:value="searchQ" size="small" allow-clear
-                     placeholder="筛选模块…" style="width:156px" />
+                     placeholder="筛选模块…" style="width:146px" />
           </div>
         </div>
 
-        <!-- 新建 / 编辑自定义模块 -->
         <div v-if="activeCat === 'studio'" class="wg-studio">
           <div class="wg-studio-form">
-            <div style="padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:var(--muted);display:flex;flex-direction:column;gap:8px">
-              <div style="font-weight:600;font-size:12.5px;color:var(--foreground)">AI 智能生成</div>
+            <div class="wcd-sec" style="gap:8px">
+              <div class="wcd-sec-title">AI 图表生成</div>
               <a-textarea v-model:value="studio.aiPrompt" :rows="2"
-                          placeholder="描述你想看的数据对比或指标逻辑，AI 将自动生成图表模块…" />
+                          placeholder="输入需要对比的资产或指标逻辑…" />
               <div style="display:flex;justify-content:flex-end">
                 <a-button type="primary" size="small" @click="onAskAiBuild">生成模块</a-button>
               </div>
             </div>
 
-            <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px">
+            <div class="wcd-sec" style="gap:8px">
               <div style="display:flex;align-items:center;justify-content:space-between">
-                <span style="font-weight:600;font-size:12.5px;color:var(--foreground)">
-                  {{ studio.editingId ? '编辑已保存模块' : '参数与叠层配置（添加到看板后仍可点 ⚙ 随时修改）' }}
+                <span class="wcd-sec-title">
+                  {{ studio.editingId ? '编辑模块' : '参数配置' }}
                 </span>
-                <button v-if="studio.editingId" type="button" class="ft-chip" @click="resetStudio">切回新建</button>
+                <button v-if="studio.editingId" type="button" class="ft-chip" @click="resetStudio">新建</button>
               </div>
-              <div style="display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:6px;font-size:12px">
+              <div style="display:grid;grid-template-columns:60px minmax(0,1fr);align-items:center;gap:6px;font-size:12px">
                 <span class="hint">模板</span>
-                <select v-model="studio.baseType" aria-label="选择基底模板" class="qw-sel" style="width:100%;height:28px" :disabled="!!studio.editingId && studio.baseType === 'custom_echarts'">
-                  <option value="pro_kline">多指标共振 K 线</option>
-                  <option value="rebased_compare">多标的超额收益对比</option>
-                  <option value="formula_spread">跨资产比值与分位通道</option>
-                  <option value="risk_drawdown">波动率与最大回撤监控</option>
-                  <option value="corr_matrix">跨资产相关性矩阵</option>
-                  <option value="event_study">量化事件因子回测</option>
-                  <option value="analog_finder">历史相似走势推演</option>
-                  <option v-if="studio.baseType === 'custom_echarts'" value="custom_echarts">自定义 ECharts JSON</option>
+                <select v-model="studio.baseType" aria-label="选择基底模板" class="wcd-sel" :disabled="!!studio.editingId && studio.baseType === 'custom_echarts'">
+                  <option value="pro_kline">专业 K 线</option>
+                  <option value="rebased_compare">收益对比</option>
+                  <option value="formula_spread">价差比值</option>
+                  <option value="risk_drawdown">风险回撤</option>
+                  <option value="corr_matrix">相关性矩阵</option>
+                  <option value="event_study">事件回测</option>
+                  <option value="analog_finder">走势类比</option>
+                  <option v-if="studio.baseType === 'custom_echarts'" value="custom_echarts">自定义图表</option>
                 </select>
                 <span class="hint">标题</span>
                 <a-input v-model:value="studio.title" size="small" />
                 <span class="hint">简介</span>
-                <a-input v-model:value="studio.description" size="small" placeholder="简述模块用途" />
+                <a-input v-model:value="studio.description" size="small" placeholder="模块简介" />
 
                 <template v-if="['pro_kline','event_study','analog_finder','risk_drawdown'].includes(studio.baseType)">
                   <span class="hint">标的</span>
@@ -4249,23 +5265,23 @@ export const WidgetGalleryModal = {
                     v-model="studio.secid"
                     :label="studio.secidName"
                     :watchlist="watchlist"
-                    placeholder="搜索 A/港/美股、指数、商品…"
+                    placeholder="搜索股票、指数、商品…"
                     @pick="onStudioPickMain"
                     @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
                   />
                 </template>
 
                 <template v-if="studio.baseType === 'pro_kline'">
-                  <span class="hint">叠层</span>
+                  <span class="hint">指标</span>
                   <div class="wcd-checks">
                     <button v-for="it in [{k:'ma5',l:'MA5'},{k:'ma10',l:'MA10'},{k:'ma20',l:'MA20'},{k:'ma60',l:'MA60'},{k:'ema12',l:'EMA12'},{k:'boll',l:'BOLL'},{k:'vol',l:'VOL'},{k:'macd',l:'MACD'},{k:'rsi',l:'RSI'}]"
                             :key="it.k" type="button" :class="['ft-chip', studio.overlays[it.k] ? 'on' : '']"
                             @click="studio.overlays[it.k] = !studio.overlays[it.k]">{{ it.l }}</button>
                   </div>
-                  <span class="hint">预警线</span>
+                  <span class="hint">水平线</span>
                   <div style="display:flex;gap:4px">
-                    <a-input v-model:value="studio.redline" size="small" placeholder="价格阈值" style="width:96px" />
-                    <a-input v-model:value="studio.redlineLabel" size="small" placeholder="标签名称" />
+                    <a-input v-model:value="studio.redline" size="small" placeholder="价格" style="width:96px" />
+                    <a-input v-model:value="studio.redlineLabel" size="small" placeholder="名称" />
                   </div>
                 </template>
 
@@ -4273,19 +5289,19 @@ export const WidgetGalleryModal = {
                   <span class="hint">标的组</span>
                   <select v-model="studio.group" aria-label="选择对比组" class="qw-sel" style="width:100%;height:28px">
                     <option v-for="g in REBASED_GROUPS" :key="g.id" :value="g.id">{{ g.label }}</option>
-                    <option value="custom">自定义股票组合（最多6只）</option>
+                    <option value="custom">自定义组合</option>
                   </select>
-                  <span class="hint">周期</span>
-                  <div style="display:flex;gap:4px">
-                    <button v-for="d in [30, 60, 90, 180]" :key="d" type="button" :class="['ft-chip', studio.rebasedLimit === d ? 'on' : '']" @click="studio.rebasedLimit = d">{{ d }}日</button>
+                  <span class="hint">窗口</span>
+                  <div class="qw-pills" style="justify-self:start">
+                    <button v-for="d in [30, 60, 90, 180]" :key="d" type="button" :class="['ft-chip', studio.rebasedLimit === d ? 'on' : '']" @click="studio.rebasedLimit = d">{{ d }}D</button>
                   </div>
                   <template v-if="studio.group === 'custom'">
-                    <span class="hint">添标的</span>
+                    <span class="hint">添加</span>
                     <div style="display:flex;flex-direction:column;gap:5px;min-width:0">
                       <symbol-picker
                         mode="add"
                         :watchlist="watchlist"
-                        placeholder="搜索股票加入对比（点星加自选）…"
+                        placeholder="搜索标的加入对比…"
                         @pick="onStudioAddCompare"
                         @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
                       />
@@ -4303,16 +5319,16 @@ export const WidgetGalleryModal = {
                   <span class="hint">公式</span>
                   <select v-model="studio.preset" aria-label="选择合成公式" class="qw-sel" style="width:100%;height:28px">
                     <option v-for="fp in FORMULA_PRESETS" :key="fp.id" :value="fp.id">{{ fp.label }}</option>
-                    <option value="custom">自定义双标的比值 / 价差</option>
+                    <option value="custom">自定义双标的</option>
                   </select>
                   <template v-if="studio.preset === 'custom'">
                     <span class="hint">标的 A</span>
                     <symbol-picker v-model="studio.secid_a" :label="studio.name_a" :watchlist="watchlist"
                                    @pick="onStudioPickFormulaA" @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
                     <span class="hint">运算</span>
-                    <div style="display:flex;gap:4px">
-                      <button type="button" :class="['ft-chip', studio.op === 'ratio' ? 'on' : '']" @click="studio.op = 'ratio'">比值 (A ÷ B)</button>
-                      <button type="button" :class="['ft-chip', studio.op === 'spread' ? 'on' : '']" @click="studio.op = 'spread'">价差 (A − B)</button>
+                    <div class="qw-pills" style="justify-self:start">
+                      <button type="button" :class="['ft-chip', studio.op === 'ratio' ? 'on' : '']" @click="studio.op = 'ratio'">比值</button>
+                      <button type="button" :class="['ft-chip', studio.op === 'spread' ? 'on' : '']" @click="studio.op = 'spread'">价差</button>
                     </div>
                     <span class="hint">标的 B</span>
                     <symbol-picker v-model="studio.secid_b" :label="studio.name_b" :watchlist="watchlist"
@@ -4333,15 +5349,15 @@ export const WidgetGalleryModal = {
                 </template>
               </div>
               <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px">
-                <a-button size="small" @click="onSaveStudio(false)">{{ studio.editingId ? '更新模块' : '保存' }}</a-button>
+                <a-button size="small" @click="onSaveStudio(false)">{{ studio.editingId ? '更新' : '保存' }}</a-button>
                 <a-button type="primary" size="small" @click="onSaveStudio(true)">{{ studio.editingId ? '更新并添加' : '保存并添加' }}</a-button>
               </div>
             </div>
           </div>
 
           <div class="wg-studio-preview">
-            <div class="hint" style="font-size:11.5px;margin-bottom:6px">实时预览</div>
-            <div style="flex:1;min-height:330px;border:1px solid var(--border);border-radius:6px;overflow:hidden;display:flex;background:var(--card)">
+            <div class="hint" style="font-size:11.5px;margin-bottom:6px">预览</div>
+            <div style="flex:1;min-height:330px;border:1px solid var(--fin-border);border-radius:10px;overflow:hidden;display:flex;background:var(--fin-card)">
               <quant-widget ref="previewRef" :type="studio.baseType" :config="studioConfig" :theme="theme"
                             :sectors="sectors" :chokepoints="chokepoints" :watchlist="watchlist"
                             @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
@@ -4349,12 +5365,10 @@ export const WidgetGalleryModal = {
           </div>
         </div>
 
-        <!-- 静态缩略图卡片网格 -->
         <div v-else class="wg-grid">
           <div v-for="cw in filteredCustom" :key="cw.id" class="wg-card">
             <div class="wg-thumb">
               <img :src="cw.thumbnail" :alt="cw.title" loading="lazy" />
-              <span class="wg-cat-tag ai">自定义</span>
             </div>
             <div class="wg-info">
               <div class="wg-title">{{ cw.title }}</div>
@@ -4371,12 +5385,13 @@ export const WidgetGalleryModal = {
 
           <div v-for="m in filteredBuiltin" :key="m.type" class="wg-card">
             <div class="wg-thumb">
-              <img :src="m.thumbnail" :alt="m.title" loading="lazy" />
-              <span v-if="m.analyst" class="wg-analyst-tag">{{ m.analyst }}</span>
-              <span class="wg-cat-tag">{{ m.categoryLabel }}</span>
+              <img :src="liveWidgetThumbStore[m.type] || m.thumbnail" :alt="m.title" loading="lazy" />
             </div>
             <div class="wg-info">
-              <div class="wg-title">{{ m.title }}</div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+                <div class="wg-title">{{ m.title }}</div>
+                <span class="hint" style="font-size:10.5px;flex:none">{{ m.categoryLabel }}</span>
+              </div>
               <div class="wg-desc">{{ m.summary }}</div>
               <div class="wg-actions">
                 <button type="button" class="ft-btn on" style="height:24px;padding:0 12px" @click="$emit('add-builtin', m)">添加</button>

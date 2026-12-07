@@ -1,7 +1,7 @@
-"""High-performance native news engine:
+"""High-performance native news engine (cloud-first, zero local neural weights):
 - C/C++: xxhash (L1 SimHash), USearch (C++20 SIMD HNSW vectors), curl_cffi (libcurl HTTP/2), lxml (libxml2), trafilatura
 - Rust: Tantivy (multilingual BM25 full-text search)
-- GPU (CUDA FP16 / CPU fallback): BAAI/bge-m3 (4-language dense embedding) + BAAI/bge-reranker-v2-m3 (cross-encoder rerank)
+- Cloud APIs: Cloud Embedding (cross-lingual dedup & entity disambiguation) + Cloud LLM (translation & NER)
 """
 from __future__ import annotations
 
@@ -81,15 +81,6 @@ _TEMPLATE_TITLE_PATTERNS = (
 
 
 def capabilities() -> dict:
-    cuda_ok = False
-    gpu_name = ""
-    try:
-        import torch
-        cuda_ok = bool(torch.cuda.is_available())
-        if cuda_ok:
-            gpu_name = torch.cuda.get_device_name(0)
-    except Exception:
-        pass
     return {
         "xxhash": _xxhash is not None,
         "usearch": _USearchIndex is not None,
@@ -97,8 +88,6 @@ def capabilities() -> dict:
         "curl_cffi": _cffi_requests is not None,
         "trafilatura": _trafilatura is not None,
         "lxml": _lxml_etree is not None,
-        "cuda": cuda_ok,
-        "gpu": gpu_name,
     }
 
 
@@ -370,7 +359,22 @@ class USearchVectorIndex:
                 with open(self.path, "rb") as f:
                     buf = f.read()
                 if buf:
+                    meta = _USearchIndex.metadata(buf) if hasattr(_USearchIndex, "metadata") else None
+                    if isinstance(meta, dict) and int(meta.get("dimensions") or 0) > 0:
+                        file_dim = int(meta["dimensions"])
+                        if file_dim != self.ndim:
+                            self.ndim = file_dim
+                            idx = _USearchIndex(
+                                ndim=self.ndim,
+                                metric="cos",
+                                dtype=self.dtype,
+                                connectivity=16,
+                                expansion_add=128,
+                                expansion_search=64,
+                            )
                     idx.load(buf)
+                    if getattr(idx, "ndim", 0) > 0:
+                        self.ndim = int(idx.ndim)
             except Exception:
                 # Corrupted or incompatible dimension -> rebuild cleanly
                 idx = _USearchIndex(
@@ -382,6 +386,16 @@ class USearchVectorIndex:
                     expansion_search=64,
                 )
         self._idx = idx
+
+    def ensure_dim(self, ndim: int) -> None:
+        d = int(ndim or 0)
+        if d <= 0 or d == self.ndim:
+            return
+        with self._lock:
+            if d == self.ndim:
+                return
+            self.ndim = d
+            self.reset()
 
     @property
     def backend(self) -> str:
@@ -709,177 +723,6 @@ class TantivySearchIndex:
                 if len(out) >= limit:
                     break
             return out
-
-
-# ---------------------------------------------------------------------------
-# Local GPU Neural Engine: BAAI/bge-m3 + BAAI/bge-reranker-v2-m3
-# ---------------------------------------------------------------------------
-class LocalBGEEngine:
-    """Lazy-loaded CUDA FP16 (RTX 4070) multilingual embedder & cross-encoder reranker."""
-
-    def __init__(
-        self,
-        embed_model: str = "BAAI/bge-m3",
-        rerank_model: str = "BAAI/bge-reranker-v2-m3",
-        cache_dir: str | None = None,
-    ) -> None:
-        self.embed_model_name = embed_model
-        self.rerank_model_name = rerank_model
-        self.cache_dir = cache_dir
-        self._emb_lock = threading.Lock()
-        self._rr_lock = threading.Lock()
-        self._emb_tok = None
-        self._emb_model = None
-        self._rr_tok = None
-        self._rr_model = None
-        self._device = "cpu"
-        self._use_fp16 = False
-        self.last_error = ""
-
-    def _detect_device(self) -> tuple[str, bool]:
-        import torch
-        if torch.cuda.is_available():
-            return "cuda", True
-        return "cpu", False
-
-    def _ensure_hf_endpoint(self) -> None:
-        # Respect user's HF_ENDPOINT if set; otherwise try direct HF and fallback to hf-mirror on download failure
-        if self.cache_dir:
-            os.makedirs(self.cache_dir, exist_ok=True)
-
-    def _load_from_hf(self, loader_fn, model_name: str, **kwargs):
-        self._ensure_hf_endpoint()
-        os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-        if self.cache_dir:
-            kwargs.setdefault("cache_dir", self.cache_dir)
-        # Fast offline path when weights are already cached locally (zero network wait)
-        try:
-            return loader_fn(model_name, local_files_only=True, **kwargs)
-        except Exception:
-            pass
-        try:
-            return loader_fn(model_name, **kwargs)
-        except Exception:
-            if not os.environ.get("HF_ENDPOINT"):
-                os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
-                return loader_fn(model_name, **kwargs)
-            raise
-
-    def ensure_embedder(self) -> bool:
-        if self._emb_model is not None:
-            return True
-        with self._emb_lock:
-            if self._emb_model is not None:
-                return True
-            try:
-                import torch
-                from transformers import AutoModel, AutoTokenizer
-
-                self._device, self._use_fp16 = self._detect_device()
-                dtype = torch.float16 if self._use_fp16 else torch.float32
-                tok = self._load_from_hf(AutoTokenizer.from_pretrained, self.embed_model_name)
-                mdl = self._load_from_hf(AutoModel.from_pretrained, self.embed_model_name, dtype=dtype)
-                mdl.eval()
-                mdl.to(self._device)
-                self._emb_tok = tok
-                self._emb_model = mdl
-                self.last_error = ""
-                return True
-            except Exception as e:
-                self.last_error = f"embedder load failed: {e}"
-                return False
-
-    def ensure_reranker(self) -> bool:
-        if self._rr_model is not None:
-            return True
-        with self._rr_lock:
-            if self._rr_model is not None:
-                return True
-            try:
-                import torch
-                from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-                self._device, self._use_fp16 = self._detect_device()
-                dtype = torch.float16 if self._use_fp16 else torch.float32
-                tok = self._load_from_hf(AutoTokenizer.from_pretrained, self.rerank_model_name)
-                mdl = self._load_from_hf(
-                    AutoModelForSequenceClassification.from_pretrained,
-                    self.rerank_model_name,
-                    dtype=dtype,
-                )
-                mdl.eval()
-                mdl.to(self._device)
-                self._rr_tok = tok
-                self._rr_model = mdl
-                self.last_error = ""
-                return True
-            except Exception as e:
-                self.last_error = f"reranker load failed: {e}"
-                return False
-
-    def encode(self, texts: list[str], *, batch_size: int = 48, max_length: int = 384) -> np.ndarray:
-        if not texts:
-            return np.zeros((0, 1024), dtype=np.float32)
-        if not self.ensure_embedder():
-            raise RuntimeError(self.last_error or "本地 BGE-M3 未就绪")
-        import torch
-
-        cleaned = [(t or " ").strip()[:2400] or " " for t in texts]
-        chunks: list[np.ndarray] = []
-        with self._emb_lock:
-            for i in range(0, len(cleaned), batch_size):
-                batch = cleaned[i : i + batch_size]
-                enc = self._emb_tok(
-                    batch,
-                    padding=True,
-                    truncation=True,
-                    max_length=max_length,
-                    return_tensors="pt",
-                ).to(self._device)
-                with torch.inference_mode():
-                    out = self._emb_model(**enc)
-                    # BGE-M3 dense representation = L2-normalized CLS token
-                    vecs = out.last_hidden_state[:, 0]
-                    vecs = torch.nn.functional.normalize(vecs.float(), p=2, dim=-1)
-                chunks.append(vecs.cpu().numpy())
-        return np.vstack(chunks).astype(np.float32, copy=False)
-
-    def rerank(self, query: str, docs: list[str], *, batch_size: int = 24, max_length: int = 384) -> list[float]:
-        if not docs:
-            return []
-        if not self.ensure_reranker():
-            raise RuntimeError(self.last_error or "本地 BGE-Reranker 未就绪")
-        import torch
-
-        q = (query or "").strip()[:400]
-        scores_all: list[float] = []
-        with self._rr_lock:
-            for i in range(0, len(docs), batch_size):
-                batch_docs = [(d or " ").strip()[:1600] or " " for d in docs[i : i + batch_size]]
-                pairs = [[q, d] for d in batch_docs]
-                enc = self._rr_tok(
-                    pairs,
-                    padding=True,
-                    truncation=True,
-                    max_length=max_length,
-                    return_tensors="pt",
-                ).to(self._device)
-                with torch.inference_mode():
-                    logits = self._rr_model(**enc, return_dict=True).logits.view(-1).float()
-                    probs = torch.sigmoid(logits)
-                scores_all.extend(float(x) for x in probs.cpu().tolist())
-        return scores_all
-
-    def status(self) -> dict:
-        return {
-            "embed_model": self.embed_model_name,
-            "rerank_model": self.rerank_model_name,
-            "embed_loaded": self._emb_model is not None,
-            "rerank_loaded": self._rr_model is not None,
-            "device": self._device,
-            "fp16": self._use_fp16,
-            "last_error": self.last_error,
-        }
 
 
 # ---------------------------------------------------------------------------

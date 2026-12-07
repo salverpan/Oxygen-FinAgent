@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, session } = require('electron')
+const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, clipboard } = require('electron')
 const http = require('http')
 const fs = require('fs')
 const os = require('os')
@@ -19,6 +19,20 @@ try {
   const rawCfg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'config.json'), 'utf8'))
   if (rawCfg && rawCfg.browser_download_mode === 'system') downloadMode = 'system'
 } catch (_e) {}
+
+function isDesktopLangEn() {
+  try {
+    const rawCfg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'config.json'), 'utf8'))
+    const ul = String((rawCfg && rawCfg.ui_language) || '').trim().toLowerCase()
+    if (ul.startsWith('zh')) return false
+    if (ul.startsWith('en')) return true
+  } catch (_e) {}
+  try {
+    return !String(app.getLocale() || '').toLowerCase().startsWith('zh')
+  } catch (_e) {
+    return false
+  }
+}
 
 function getDownloadDir() {
   if (downloadMode === 'system') {
@@ -206,6 +220,11 @@ function getPublicState() {
     activeTabId,
     tabs: list,
     downloads: downloads.slice(-30).reverse(),
+    foreground: !!(viewport.visible || coPanel.open),
+    viewport: {
+      visible: !!viewport.visible,
+      inline: !!viewport.inline,
+    },
     coPanel: {
       open: !!coPanel.open,
       openSource: coPanel.openSource || '',
@@ -1013,6 +1032,48 @@ function createTab(initialUrl = DEFAULT_HOME, makeActive = true, skipAutoLoad = 
 
   wc.on('will-prevent-unload', (event) => {
     if (aiBusyCount > 0) event.preventDefault()
+  })
+
+  wc.on('context-menu', (_event, params) => {
+    if (wc.isDestroyed()) return
+    const en = isDesktopLangEn()
+    const t = (e, z) => (en ? e : z)
+    const items = []
+    if (params.linkURL && !params.linkURL.startsWith('javascript:')) {
+      items.push({ label: t('Open Link in New Tab', '在新标签页中打开链接'), click: () => createTab(params.linkURL, true) })
+      items.push({ label: t('Copy Link Address', '复制链接地址'), click: () => clipboard.writeText(params.linkURL) })
+      items.push({ type: 'separator' })
+    }
+    if (params.mediaType === 'image' && params.srcURL) {
+      items.push({ label: t('Copy Image', '复制图片'), click: () => wc.copyImageAt(params.x, params.y) })
+      items.push({ label: t('Copy Image Address', '复制图片地址'), click: () => clipboard.writeText(params.srcURL) })
+      items.push({ type: 'separator' })
+    }
+    if (params.isEditable) {
+      items.push({ label: t('Undo', '撤销'), role: 'undo', enabled: params.editFlags.canUndo })
+      items.push({ label: t('Redo', '重做'), role: 'redo', enabled: params.editFlags.canRedo })
+      items.push({ type: 'separator' })
+      items.push({ label: t('Cut', '剪切'), role: 'cut', enabled: params.editFlags.canCut })
+      items.push({ label: t('Copy', '复制'), role: 'copy', enabled: params.editFlags.canCopy })
+      items.push({ label: t('Paste', '粘贴'), role: 'paste', enabled: params.editFlags.canPaste })
+      items.push({ label: t('Select All', '全选'), role: 'selectAll', enabled: params.editFlags.canSelectAll })
+      items.push({ type: 'separator' })
+    } else if (params.selectionText && params.selectionText.trim()) {
+      items.push({ label: t('Copy', '复制'), role: 'copy' })
+      items.push({ type: 'separator' })
+    }
+    const canBack = wc.navigationHistory ? wc.navigationHistory.canGoBack() : wc.canGoBack()
+    const canFwd = wc.navigationHistory ? wc.navigationHistory.canGoForward() : wc.canGoForward()
+    items.push({ label: t('Back', '返回'), enabled: canBack, click: () => (wc.navigationHistory ? wc.navigationHistory.goBack() : wc.goBack()) })
+    items.push({ label: t('Forward', '前进'), enabled: canFwd, click: () => (wc.navigationHistory ? wc.navigationHistory.goForward() : wc.goForward()) })
+    items.push({ label: t('Reload', '重新加载'), click: () => wc.reload() })
+    if (wc.getURL()) {
+      items.push({ type: 'separator' })
+      items.push({ label: t('Copy Page URL', '复制当前网址'), click: () => clipboard.writeText(wc.getURL()) })
+    }
+    items.push({ type: 'separator' })
+    items.push({ label: t('Inspect Element', '检查元素'), click: () => wc.inspectElement(params.x, params.y) })
+    Menu.buildFromTemplate(items).popup({ window: mainWindow || undefined })
   })
 
   const syncMeta = () => {
@@ -2823,6 +2884,40 @@ async function createMainWindow() {
     },
   })
   mainWindow.setMenuBarVisibility(false)
+
+  // Enable native right-click context menu on the main O2 app window (Copy/Paste/Cut/Select All/Reload/Inspect)
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    const en = isDesktopLangEn()
+    const t = (e, z) => (en ? e : z)
+    const items = []
+    if (params.linkURL && !params.linkURL.startsWith('javascript:')) {
+      items.push({ label: t('Open in Built-in Browser', '在内置浏览器中打开'), click: () => createTab(params.linkURL, true) })
+      items.push({ label: t('Copy Link Address', '复制链接地址'), click: () => clipboard.writeText(params.linkURL) })
+      items.push({ type: 'separator' })
+    }
+    if (params.mediaType === 'image' && params.srcURL) {
+      items.push({ label: t('Copy Image', '复制图片'), click: () => mainWindow.webContents.copyImageAt(params.x, params.y) })
+      items.push({ type: 'separator' })
+    }
+    if (params.isEditable) {
+      items.push({ label: t('Undo', '撤销'), role: 'undo', enabled: params.editFlags.canUndo })
+      items.push({ label: t('Redo', '重做'), role: 'redo', enabled: params.editFlags.canRedo })
+      items.push({ type: 'separator' })
+      items.push({ label: t('Cut', '剪切'), role: 'cut', enabled: params.editFlags.canCut })
+      items.push({ label: t('Copy', '复制'), role: 'copy', enabled: params.editFlags.canCopy })
+      items.push({ label: t('Paste', '粘贴'), role: 'paste', enabled: params.editFlags.canPaste })
+      items.push({ label: t('Select All', '全选'), role: 'selectAll', enabled: params.editFlags.canSelectAll })
+      items.push({ type: 'separator' })
+    } else if (params.selectionText && params.selectionText.trim()) {
+      items.push({ label: t('Copy', '复制'), role: 'copy' })
+      items.push({ label: t('Select All', '全选'), role: 'selectAll' })
+      items.push({ type: 'separator' })
+    }
+    items.push({ label: t('Reload', '重新加载'), click: () => mainWindow.webContents.reload() })
+    items.push({ label: t('Inspect Element', '检查元素'), click: () => mainWindow.webContents.inspectElement(params.x, params.y) })
+    Menu.buildFromTemplate(items).popup({ window: mainWindow })
+  })
 
   const saved = loadSavedTabs()
   if (saved && saved.tabs && saved.tabs.length) {

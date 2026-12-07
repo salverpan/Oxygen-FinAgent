@@ -379,6 +379,7 @@ PRESET_ALIASES = {
 }
 
 EFFORT_LABELS = {
+    "auto": "自动",
     "none": "关",
     "minimal": "最低",
     "low": "低",
@@ -390,6 +391,8 @@ EFFORT_LABELS = {
 }
 
 _EFFORT_ALIAS = {
+    "auto": "auto",
+    "自动": "auto",
     "extra": "extra_high",
     "extra_high": "extra_high",
     "xhigh": "xhigh",
@@ -455,13 +458,16 @@ def normalize_effort(raw) -> str:
 def effort_api(raw, allowed: list[str] | None) -> str:
     """映射到该模型目录给出的档位；没有名单时按常见别名发送。"""
     s = normalize_effort(raw)
-    allow = [str(x) for x in (allowed or []) if x]
+    if s == "auto":
+        s = "medium"
+    allow = [str(x) for x in (allowed or []) if x and str(x) != "auto"]
     if allow:
         if s in allow:
             return s
         for cand in (s, "max" if s in ("extra_high", "xhigh") else "",
                      "extra_high" if s == "max" else "",
                      "xhigh" if s in ("max", "extra_high") else "",
+                     "medium" if s in ("low", "minimal") else "",
                      "high"):
             if cand and cand in allow:
                 return cand
@@ -480,6 +486,8 @@ def effort_options(values: list | None) -> list[dict]:
             continue
         seen.add(vid)
         out.append({"id": vid, "label": EFFORT_LABELS.get(vid, vid)})
+    if len(out) >= 2 and "auto" not in seen:
+        out.insert(0, {"id": "auto", "label": EFFORT_LABELS["auto"]})
     return out
 
 
@@ -709,6 +717,26 @@ def resolve(data: dict, provider_id: str | None = None, model: str | None = None
         "api_key": ch.get("api_key") or "",
         "model": mid,
     }
+
+
+def resolve_lightweight(
+    data: dict,
+    *,
+    fallback_provider_id: str | None = None,
+    fallback_model: str | None = None,
+) -> dict | None:
+    """Resolve dedicated lightweight background model (news/NER/title/reclassify), falling back to main chat model."""
+    d = data if isinstance(data, dict) else {}
+    pid = (d.get("bg_llm_provider_id") or d.get("news_llm_provider_id") or "").strip()
+    mid = (d.get("bg_llm_model") or d.get("news_llm_model") or "").strip()
+    if pid or mid:
+        ch = resolve(d, provider_id=pid or None, model=mid or None)
+        if ch and ch.get("api_key"):
+            return ch
+    ch = resolve(d, provider_id=fallback_provider_id, model=fallback_model)
+    if ch and ch.get("api_key"):
+        return ch
+    return None
 
 
 def resolve_openaiish(data: dict) -> dict | None:

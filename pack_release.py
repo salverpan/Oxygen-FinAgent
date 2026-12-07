@@ -175,7 +175,9 @@ def write_readme() -> None:
         "O2\n"
         "\n"
         "双击「O2-Setup.exe」安装后，从开始菜单或桌面快捷方式打开。\n"
-        "打开「设置」，填入大模型接口地址、API Key 和模型名即可使用。\n"
+        "1. 打开「设置 → 关于」，填入服务器地址（URL）与激活码并点击「验证并激活」（OCR、向量与部分云端工具将走服务器中转，本地不保存密钥）。\n"
+        "2. 打开「设置 → 提供商」，填入您自己的大模型 API Key（如 DeepSeek）即可开始使用。\n"
+        "3. 新闻流已默认内置；本安装包不内置任何文档库文件，您可自由导入自己的文档。\n"
         "关闭窗口即退出。卸载请用开始菜单里的卸载项，或系统设置 → 应用。\n"
     )
     os.makedirs(DIST, exist_ok=True)
@@ -194,11 +196,21 @@ def folder_mb(path: str) -> float:
 
 
 def main() -> None:
+    import sys
+
+    with_docs = "--with-docs" in sys.argv[1:]
     ensure_icon()
-    copy_docs()
+    if with_docs:
+        copy_docs()
+    else:
+        docs_pack_root = os.path.join(ROOT, "build", "docs_pack")
+        if os.path.isdir(docs_pack_root):
+            shutil.rmtree(docs_pack_root)
     py = os.path.join(ROOT, ".venv", "Scripts", "pyinstaller.exe")
     spec = os.path.join(ROOT, "build.spec")
-    subprocess.check_call([py, "--noconfirm", "--clean", spec], cwd=ROOT)
+    env = dict(os.environ)
+    env["O2_INCLUDE_DB"] = "1" if with_docs else "0"
+    subprocess.check_call([py, "--noconfirm", "--clean", spec], cwd=ROOT, env=env)
     app_dir = os.path.join(DIST, "O2")
     print(f"程序目录 {folder_mb(app_dir):.0f} MB  {app_dir}")
     iscc = find_iscc()

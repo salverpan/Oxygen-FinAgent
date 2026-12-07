@@ -11,41 +11,51 @@ _ctl_token = ""
 
 _DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-PROMPT = """
-11. 需要浏览网页、查询实时在线信息、操作已登录的网站或读取浏览器全部状态时，调用 browser。调用时问答界面上方会自动展开固定比例的内置浏览器窗口并展示你的虚拟鼠标轨迹，你与用户实时共享同一个持久化浏览器实例。
-12. 操作网页元素前先看快照中的 [ref=eN]（如 e12），再用 click / fill / select 传入该 ref。点击和悬停只传 ref 或 selector，不要传快照里的坐标，也不要写死 x,y；程序会在当前视口下重新测量元素中心，窗口拉大拉小都不影响落点。open / click / fill / type / select / press / scroll 成功后会自动附带最新快照，可直接用新 ref 继续，不必每次再 snapshot；只有 ref 失效、找不到目标或页面结构对不上时才再调 snapshot。大页面要找某个按钮/输入框时，优先 browser(action="find", text="登录")，只返回命中片段和 ref，避免整页快照过长。需要读长正文用 read，看验证码或纯图像用 screenshot。
-13. 遇到必须由用户本人完成的人机验证（验证码、滑块、Cloudflare 拦截）、扫码登录、账号密码/短信验证码登录、支付或敏感确认（或 snapshot 提示检测到需要人工操作）时，立即调用 browser(action="wait_for_human", reason="简明提示用户需完成的操作")。调用后浏览器会挂起等待用户操作，系统检测到用户操作完成后会自动唤醒你并返回最新页面快照继续下一步；若返回用户主动关闭了浏览器窗口，说明用户放弃该验证，请勿重复强弹，智能改用无需验证的替代方案或直接向用户说明。
-14. 某个网页的信息已经拿到、操作已经做完，或你判断它不再需要时，立刻 browser(action="close_tab", tab_id="该标签 id") 关掉这个标签，不要留在标签栏。tab_id 用 tabs 或打开结果里的 id（如 t2）。还要对照、还要沿用登录态，或用户明确要求保留的页面不要关；只关你判断没用的那一个，不要顺手关掉用户原本打开、且与当前任务无关的标签。"""
+_COMMON_BROWSER_RULES = (
+    "- 元素交互一律用快照中的 `ref`（如 `e12`）或 `selector`，勿传坐标 `x,y`；`open/click/fill/type/select/press/scroll` 会自动附带新快照，无需每次重调 `snapshot`。"
+    "大页面找按钮/输入框优先 `find(text/regex)`，读长正文用 `read`，看验证码/纯图用 `screenshot`。\n"
+    "- 遇验证码/滑块/扫码/登录/支付等需人工操作时立即调 `wait_for_human(reason=...)`；若用户主动关闭窗口则勿强弹，改走替代方案。\n"
+    "- 任务结束不再需要的标签立即 `close_tab(tab_id=...)` 关闭，不要误关用户原有无关标签。"
+)
+
+PROMPT_WITH_WEB_SEARCH = (
+    "\n12. 仅在需操作网页、使用已登录态、动态渲染、查看截图或用户围绕前台页面提问时调 `browser`；"
+    "普通联网搜索/读公开正文一律优先用联网搜索，勿用 `browser` 打开搜索引擎。\n"
+    + _COMMON_BROWSER_RULES
+)
+
+PROMPT = (
+    "\n11. 需浏览网页、操作已登录站点或读取实时页面状态时调 `browser`（与用户共享持久化内置 Chromium）。\n"
+    + _COMMON_BROWSER_RULES
+)
+
+_COMMON_BROWSER_RULES_EN = (
+    "- Always interact via snapshot `ref` (e.g. `e12`) or CSS `selector`, never raw `x,y` coordinates; `open/click/fill/type/select/press/scroll` automatically return an updated snapshot. "
+    "Use `find(text/regex)` to locate controls on large pages, `read` for long articles, and `screenshot` for visual checks.\n"
+    "- If a CAPTCHA, login, QR scan, or payment requires human action, immediately call `wait_for_human(reason=...)`; if the user dismissed the panel, do not force-reopen it.\n"
+    "- Close temporary tabs via `close_tab(tab_id=...)` once finished; never close the user's unrelated tabs."
+)
+
+PROMPT_WITH_WEB_SEARCH_EN = (
+    "\n12. Use `browser` only when you must interact with a web app, use logged-in sessions, inspect dynamic rendering/screenshots, or work on the user's foreground page; "
+    "for ordinary public web search/reading, prefer web search tools.\n"
+    + _COMMON_BROWSER_RULES_EN
+)
+
+PROMPT_EN = (
+    "\n11. Use `browser` (shared persistent Chromium) when browsing web pages, interacting with logged-in sites, or inspecting live page state.\n"
+    + _COMMON_BROWSER_RULES_EN
+)
 
 TOOL = {
     "type": "function",
     "function": {
         "name": "browser",
         "description": (
-            "控制 O2 内置的持久化 Chromium 浏览器并读取其全部信息（与用户在问答界面上方同屏共享同一实例，带 AI 模拟鼠标）。"
-            "支持动作 action："
-            "status/tabs（查看标签页与下载）、"
-            "open（打开网址或搜索词，传 url，可选 new_tab）、"
-            "switch_tab/close_tab（传 tab_id）、"
-            "back/forward/reload、"
-            "snapshot（获取页面无障碍树，可交互节点带 [ref=eN]；click/fill 等写操作也会自动附带最新快照）、"
-            "find（在当前页无障碍树中按关键字或正则搜索，只返回命中行及上下文和 ref，大页面优先于整页 snapshot；传 text 或 regex 之一，可选 max_results）、"
-            "read（提取页面全文、指定 selector 内容或 HTML）、"
-            "click（按 ref/selector/text 或坐标 x,y 点击）、"
-            "fill/type（按 ref/selector 输入文本，可选 press_enter）、"
-            "select（选择下拉项 value/label）、"
-            "press（按键如 Enter、Escape、Control+a）、"
-            "hover、scroll（up/down/top/bottom 或滚到 ref/selector）、"
-            "wait（等待 ms 或等待 selector/text 出现）、"
-            "wait_for_human（当需要用户完成人机验证、验证码、扫码或登录时挂起等待用户操作完成，传 reason）、"
-            "screenshot（截取页面画面）、"
-            "eval（执行任意 JS 表达式并返回结果）、"
-            "console（读取控制台日志与报错）、"
-            "network（读取网络请求列表，或传 request_id 获取响应体）、"
-            "cookies（get/set/clear Cookie，含 HttpOnly）、"
-            "storage（读写 localStorage/sessionStorage）、"
-            "downloads（查看下载文件及本地路径）、"
-            "cdp（执行任意原生 Chrome DevTools Protocol 命令 method+params）。"
+            "控制内置持久化 Chromium（共享登录态与虚拟鼠标）。"
+            "常用动作：open/tabs/switch_tab/close_tab、snapshot/find(大页面首选)/read/screenshot、"
+            "click/fill/type/select/press/hover/scroll/wait、wait_for_human(验证码/登录)、"
+            "eval/console/network/cookies/storage/downloads/cdp。"
         ),
         "parameters": {
             "type": "object",
@@ -59,48 +69,68 @@ TOOL = {
                         "scroll", "wait", "wait_for_human", "screenshot", "eval",
                         "console", "network", "cookies", "storage", "downloads", "cdp",
                     ],
-                    "description": "要执行的浏览器操作",
                 },
-                "reason": {"type": "string", "description": "wait_for_human 时显示给用户的操作提示，如“请完成滑块人机验证”或“请扫码登录”"},
-                "url": {"type": "string", "description": "网址或搜索关键词（open / cookies 用）"},
-                "new_tab": {"type": "boolean", "description": "open 时是否在新标签页打开"},
-                "tab_id": {"type": "string", "description": "目标标签页 ID（如 t1），不填则操作当前活动标签页"},
-                "ref": {"type": "string", "description": "snapshot 返回的元素编号，如 e1"},
+                "reason": {"type": "string", "description": "wait_for_human 人工操作提示"},
+                "url": {"type": "string", "description": "open/cookies 用网址或搜索词"},
+                "new_tab": {"type": "boolean"},
+                "tab_id": {"type": "string", "description": "标签页 ID（如 t1），默认当前页"},
+                "ref": {"type": "string", "description": "snapshot 元素编号（如 e1）"},
                 "selector": {"type": "string", "description": "CSS 选择器"},
-                "text": {"type": "string", "description": "find 时按快照文本不区分大小写搜索；click/wait 时按可见文本匹配元素"},
-                "regex": {"type": "string", "description": "find 时用正则搜索快照，与 text 二选一；可用 /error/i 这种写法"},
-                "max_results": {"type": "number", "description": "find 最多返回几条命中，不填则全部返回"},
-                "value": {"type": "string", "description": "fill / type / select / storage 写入的值"},
-                "label": {"type": "string", "description": "select 下拉选项显示文本"},
-                "clear": {"type": "boolean", "description": "fill/type/console/network 是否清空"},
-                "press_enter": {"type": "boolean", "description": "fill/type 后是否按回车提交"},
-                "key": {"type": "string", "description": "press 按键名或组合键，如 Enter、Tab、Control+a"},
-                "x": {"type": "number", "description": "视口横坐标"},
-                "y": {"type": "number", "description": "视口纵坐标"},
+                "text": {"type": "string", "description": "find/click/wait 文本匹配"},
+                "regex": {"type": "string", "description": "find 正则（如 /error/i）"},
+                "max_results": {"type": "number"},
+                "value": {"type": "string", "description": "fill/type/select/storage 值"},
+                "label": {"type": "string", "description": "select 显示文本"},
+                "clear": {"type": "boolean"},
+                "press_enter": {"type": "boolean"},
+                "key": {"type": "string", "description": "press 按键（如 Enter、Control+a）"},
+                "x": {"type": "number"},
+                "y": {"type": "number"},
                 "button": {"type": "string", "enum": ["left", "right", "middle"]},
-                "double": {"type": "boolean", "description": "是否双击"},
+                "double": {"type": "boolean"},
                 "direction": {"type": "string", "enum": ["down", "up", "top", "bottom"]},
-                "amount": {"type": "number", "description": "滚动像素数，默认 650"},
-                "format": {"type": "string", "enum": ["text", "html"], "description": "read 返回格式"},
-                "max_chars": {"type": "number", "description": "read/snapshot 最大返回字符数"},
-                "full_page": {"type": "boolean", "description": "screenshot 是否截取整页"},
-                "ms": {"type": "number", "description": "wait 等待毫秒数"},
-                "timeout_ms": {"type": "number", "description": "超时毫秒数"},
-                "expression": {"type": "string", "description": "eval 执行的 JavaScript 代码"},
-                "url_filter": {"type": "string", "description": "network 过滤 URL 子串"},
-                "request_id": {"type": "string", "description": "network 获取响应体的 requestId"},
+                "amount": {"type": "number", "description": "滚动像素，默认 650"},
+                "format": {"type": "string", "enum": ["text", "html"]},
+                "max_chars": {"type": "number"},
+                "full_page": {"type": "boolean"},
+                "ms": {"type": "number"},
+                "timeout_ms": {"type": "number"},
+                "expression": {"type": "string", "description": "eval JS 表达式"},
+                "url_filter": {"type": "string", "description": "network URL 子串过滤"},
+                "request_id": {"type": "string", "description": "network 响应体 requestId"},
                 "op": {"type": "string", "enum": ["get", "set", "remove", "clear"]},
-                "domain": {"type": "string", "description": "cookies 按域名过滤"},
-                "cookie": {"type": "object", "description": "cookies op=set 时写入的 Cookie 对象"},
-                "kind": {"type": "string", "enum": ["local", "session"], "description": "storage 类型"},
-                "key_name": {"type": "string", "description": "storage 的键名"},
-                "method": {"type": "string", "description": "cdp 命令名，如 Page.navigate、DOM.getDocument"},
-                "params": {"type": "object", "description": "cdp 命令参数对象"},
+                "domain": {"type": "string"},
+                "cookie": {"type": "object"},
+                "kind": {"type": "string", "enum": ["local", "session"]},
+                "key_name": {"type": "string"},
+                "method": {"type": "string", "description": "cdp 命令名"},
+                "params": {"type": "object", "description": "cdp 参数"},
             },
             "required": ["action"],
         },
     },
 }
+
+
+def prompt_for(web_search_on: bool = False, lang: str = "zh") -> str:
+    if str(lang or "").lower().startswith("en"):
+        return PROMPT_WITH_WEB_SEARCH_EN if web_search_on else PROMPT_EN
+    return PROMPT_WITH_WEB_SEARCH if web_search_on else PROMPT
+
+
+def tool_for(web_search_on: bool = False) -> dict:
+    if not web_search_on:
+        return TOOL
+    spec = json.loads(json.dumps(TOOL, ensure_ascii=False))
+    fn = spec["function"]
+    fn["description"] = (
+        "控制内置持久化 Chromium（仅用于网页交互、登录态、动态页或截图；普通搜索/查公开正文请走联网搜索）。"
+        "常用动作：open/tabs/switch_tab/close_tab、snapshot/find(大页面首选)/read/screenshot、"
+        "click/fill/type/select/press/hover/scroll/wait、wait_for_human(验证码/登录)、"
+        "eval/console/network/cookies/storage/downloads/cdp。"
+    )
+    fn["parameters"]["properties"]["url"]["description"] = "完整网页 URL（勿传搜索词代替联网搜索）"
+    return spec
 
 
 def enabled(cfg) -> bool:
@@ -150,13 +180,138 @@ def call_bridge(payload: dict, timeout: float = 35.0) -> dict:
         return {"ok": False, "error": f"内置浏览器连接失败: {e}"}
 
 
-def notify_session_start() -> None:
+def notify_session_start() -> dict | None:
     if not bridge_ready():
-        return
+        return None
     try:
-        call_bridge({"action": "co_panel", "sessionStart": True}, timeout=2.5)
+        res = call_bridge({"action": "co_panel", "sessionStart": True}, timeout=2.5)
+        return res if isinstance(res, dict) and res.get("ok") else None
     except Exception:
-        pass
+        return None
+
+
+def resolve_foreground_state(client_ctx: dict | None = None, bridge_state: dict | None = None) -> dict | None:
+    c = client_ctx if isinstance(client_ctx, dict) else {}
+    b = bridge_state if isinstance(bridge_state, dict) else {}
+    co = b.get("coPanel") if isinstance(b.get("coPanel"), dict) else {}
+    vp = b.get("viewport") if isinstance(b.get("viewport"), dict) else {}
+
+    if "foreground" in c:
+        foreground = bool(c.get("foreground"))
+    else:
+        foreground = bool(b.get("foreground") or co.get("open") or vp.get("visible"))
+    if not foreground:
+        return None
+
+    mode = str(c.get("mode") or "").strip()
+    if not mode:
+        if co.get("open") or vp.get("inline"):
+            mode = "co_panel"
+        elif vp.get("visible"):
+            mode = "tab"
+        else:
+            mode = "foreground"
+
+    open_source = str(c.get("open_source") or co.get("openSource") or "").strip()
+
+    raw_tabs = b.get("tabs") if isinstance(b.get("tabs"), list) and b.get("tabs") else c.get("tabs")
+    tabs: list[dict] = []
+    if isinstance(raw_tabs, list):
+        for item in raw_tabs[:12]:
+            if not isinstance(item, dict):
+                continue
+            tabs.append({
+                "id": str(item.get("id") or "").strip(),
+                "title": str(item.get("title") or "").strip(),
+                "url": str(item.get("url") or "").strip(),
+                "loading": bool(item.get("loading")),
+                "active": bool(item.get("active")),
+            })
+
+    active_id = str(b.get("activeTabId") or "").strip()
+    active_tab = None
+    if active_id:
+        for t in tabs:
+            if t["id"] == active_id:
+                active_tab = t
+                break
+    if active_tab is None:
+        for t in tabs:
+            if t.get("active"):
+                active_tab = t
+                break
+    if active_tab is None and isinstance(c.get("active_tab"), dict):
+        at = c["active_tab"]
+        active_tab = {
+            "id": str(at.get("id") or "").strip(),
+            "title": str(at.get("title") or "").strip(),
+            "url": str(at.get("url") or "").strip(),
+            "loading": bool(at.get("loading")),
+            "active": True,
+        }
+    if active_tab is None and tabs:
+        active_tab = tabs[0]
+
+    return {
+        "foreground": True,
+        "mode": mode,
+        "open_source": open_source,
+        "active_tab": active_tab,
+        "tabs": tabs,
+    }
+
+
+def foreground_context_prompt(fg: dict | None) -> str:
+    if not isinstance(fg, dict) or not fg.get("foreground"):
+        return ""
+    mode = fg.get("mode") or ""
+    open_source = fg.get("open_source") or ""
+    if mode == "tab":
+        mode_desc = "用户当前正停留在内置浏览器工作台标签页"
+    elif open_source == "user":
+        mode_desc = "用户主动在对话界面上方展开了内置协同浏览器"
+    else:
+        mode_desc = "对话界面上方的内置协同浏览器当前处于展开显示状态"
+
+    lines = [
+        "",
+        "【当前内置浏览器前台状态】",
+        f"- 前台状态：{mode_desc}，用户正在直接查看内置浏览器画面。",
+    ]
+    active = fg.get("active_tab") if isinstance(fg.get("active_tab"), dict) else None
+    if active:
+        tid = active.get("id") or "当前标签"
+        title = (active.get("title") or "未命名页面")[:120]
+        url = (active.get("url") or "")[:300]
+        loading = "（加载中）" if active.get("loading") else ""
+        if url:
+            lines.append(f"- 当前活动标签页：[{tid}] {title}{loading} — {url}")
+        else:
+            lines.append(f"- 当前活动标签页：[{tid}] {title}{loading}")
+
+    tabs = fg.get("tabs") if isinstance(fg.get("tabs"), list) else []
+    others = [
+        t for t in tabs
+        if isinstance(t, dict) and (not active or t.get("id") != active.get("id"))
+    ]
+    if others:
+        brief = []
+        for t in others[:6]:
+            tid = t.get("id") or ""
+            title = (t.get("title") or "未命名")[:40]
+            url = (t.get("url") or "")[:90]
+            tag = f"[{tid}] " if tid else ""
+            brief.append(f"{tag}{title}" + (f" ({url})" if url else ""))
+        extra = f" 等共 {len(tabs)} 个标签" if len(others) > 6 else ""
+        lines.append("- 其他已打开标签页：" + "；".join(brief) + extra)
+
+    lines.append(
+        "- 处理原则：当用户提问涉及“这个页面 / 当前网页 / 这里 / 帮我看看 / 总结 / 提取 / 点击 / 填写 / 下载”等指代眼前内容，"
+        "或问题明显与上述前台网页相关时，直接调用 browser（如 snapshot / read / find / screenshot）读取或操作当前活动标签页，"
+        "不要让用户重复提供网址，也不要绕道用普通联网搜索去猜测当前页内容；若问题与当前网页无关，则按正常策略作答，"
+        "且不要擅自覆盖或关闭用户主动留在前台的标签页（需另开网页时优先传 new_tab=true）。"
+    )
+    return "\n".join(lines)
 
 
 def notify_session_end(used_browser: bool = False) -> None:
@@ -175,8 +330,42 @@ def notify_session_end(used_browser: bool = False) -> None:
         pass
 
 
-def action_label(args: dict) -> str:
+def action_label(args: dict, lang: str = "zh") -> str:
+    is_en = str(lang or "").lower().startswith("en")
     act = str((args or {}).get("action") or "status").strip()
+    if is_en:
+        names = {
+            "status": "Browser Status",
+            "tabs": "List Tabs",
+            "open": "Open " + str(args.get("url") or ""),
+            "switch_tab": "Switch Tab " + str(args.get("tab_id") or ""),
+            "close_tab": "Close Tab " + str(args.get("tab_id") or ""),
+            "back": "Back",
+            "forward": "Forward",
+            "reload": "Reload Page",
+            "snapshot": "Page Snapshot",
+            "find": "Find " + str(args.get("text") or args.get("query") or args.get("regex") or "element"),
+            "read": "Read Page",
+            "click": "Click " + str(args.get("ref") or args.get("text") or args.get("selector") or f"({args.get('x')},{args.get('y')})"),
+            "hover": "Hover " + str(args.get("ref") or args.get("selector") or ""),
+            "fill": "Fill " + str(args.get("ref") or args.get("selector") or ""),
+            "type": "Type Text",
+            "select": "Select Option",
+            "press": "Press " + str(args.get("key") or "Enter"),
+            "scroll": "Scroll Page",
+            "wait": "Wait",
+            "wait_for_human": "Wait for Human · " + str(args.get("reason") or "CAPTCHA / Login"),
+            "screenshot": "Screenshot",
+            "eval": "Run Script",
+            "console": "Read Console",
+            "network": "Read Network",
+            "cookies": "Cookies",
+            "storage": "Storage",
+            "downloads": "Downloads",
+            "cdp": "CDP " + str(args.get("method") or ""),
+        }
+        label = names.get(act, act).strip()
+        return label[:80]
     names = {
         "status": "查看状态",
         "tabs": "标签页列表",

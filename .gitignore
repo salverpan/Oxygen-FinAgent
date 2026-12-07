@@ -12,6 +12,8 @@ node_modules/
 
 # Local config, secrets, and runtime logs
 config.json
+server_unlock/unlock_config.json
+server_unlock/bindings.json
 last_build.json
 *.log
 

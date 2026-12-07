@@ -1058,13 +1058,16 @@ def _image_file_to_temp_pdf(img_path: str) -> str:
 
 
 def run_cloud_ocr(doc: Doc, token: str, cache_dir: str, force: bool = False,
-                  on_progress=None) -> bool:
+                  on_progress=None, base_url: str = "", cancel_event=None) -> bool:
     if not token:
         return False
     ext = os.path.splitext(doc.abs_path)[1].lower()
     if ext not in (".pdf", *IMAGE_EXTS):
         return False
     import ocr_cloud
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise ocr_cloud.OCRCancelled("已停止识别")
 
     target_pdf = doc.abs_path
     temp_pdf = ""
@@ -1073,7 +1076,10 @@ def run_cloud_ocr(doc: Doc, token: str, cache_dir: str, force: bool = False,
             temp_pdf = _image_file_to_temp_pdf(doc.abs_path)
             target_pdf = temp_pdf
         ocr_cloud.ocr_cached(target_pdf, token, cache_dir, force=force,
-                             on_progress=on_progress, cache_key_path=doc.abs_path)
+                             on_progress=on_progress, cache_key_path=doc.abs_path,
+                             base_url=base_url, cancel_event=cancel_event)
+    except ocr_cloud.OCRCancelled:
+        raise
     except TypeError:
         try:
             ocr_cloud.ocr_cached(target_pdf, token, cache_dir, force=force,

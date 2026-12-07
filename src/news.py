@@ -23,6 +23,7 @@ import embed as embed_mod
 import geo_intel as geo_mod
 import news_engine as eng_mod
 import providers as prov_mod
+import unified_db as udb_mod
 
 USER_AGENT = "O2-News/1.0 (+https://localhost)"
 
@@ -257,7 +258,7 @@ DEFAULT_DASHBOARD_LAYOUT: dict = {
                 {"id": "w_sector_heatmap", "type": "sector_heatmap", "title": "板块热力图", "x": 0, "y": 12, "w": 12, "h": 10, "minW": 6, "minH": 7, "colSpan": 6, "enabled": True, "config": {}},
                 {"id": "w_macro_curve", "type": "macro_curve", "title": "宏观利率与汇率", "x": 12, "y": 12, "w": 12, "h": 10, "minW": 6, "minH": 7, "colSpan": 6, "enabled": True, "config": {}},
                 {"id": "w_live_wire", "type": "live_wire", "title": "实时快讯", "x": 0, "y": 22, "w": 16, "h": 11, "minW": 7, "minH": 6, "colSpan": 8, "enabled": True, "config": {"limit": 24}},
-                {"id": "w_desk_note", "type": "desk_note", "title": "情报简报", "x": 16, "y": 22, "w": 8, "h": 11, "minW": 5, "minH": 6, "colSpan": 4, "enabled": True, "config": {}},
+                {"id": "w_desk_note", "type": "desk_note", "title": "Golden Note", "x": 16, "y": 22, "w": 8, "h": 11, "minW": 5, "minH": 6, "colSpan": 4, "enabled": True, "config": {}},
                 {"id": "w_entity_pulse", "type": "entity_pulse", "title": "实体关系网络", "x": 0, "y": 33, "w": 8, "h": 10, "minW": 5, "minH": 7, "colSpan": 4, "enabled": True, "config": {}},
                 {"id": "w_geo_odds", "type": "geo_odds", "title": "地缘事件概率", "x": 8, "y": 33, "w": 8, "h": 10, "minW": 5, "minH": 6, "colSpan": 4, "enabled": True, "config": {}},
                 {"id": "w_connector_hub", "type": "connector_hub", "title": "数据源状态", "x": 16, "y": 33, "w": 8, "h": 10, "minW": 5, "minH": 6, "colSpan": 4, "enabled": True, "config": {}},
@@ -270,7 +271,7 @@ DEFAULT_DASHBOARD_LAYOUT: dict = {
                 {"id": "w_wire_all", "type": "live_wire", "title": "实时快讯", "x": 0, "y": 0, "w": 16, "h": 14, "minW": 7, "minH": 6, "colSpan": 8, "enabled": True, "config": {"limit": 40}},
                 {"id": "w_entity_pulse_2", "type": "entity_pulse", "title": "实体关系网络", "x": 16, "y": 0, "w": 8, "h": 14, "minW": 5, "minH": 7, "colSpan": 4, "enabled": True, "config": {}},
                 {"id": "w_sentiment_gauge_2", "type": "sentiment_gauge", "title": "情绪温度计", "x": 0, "y": 14, "w": 10, "h": 10, "minW": 5, "minH": 7, "colSpan": 6, "enabled": True, "config": {}},
-                {"id": "w_desk_note_2", "type": "desk_note", "title": "情报简报", "x": 10, "y": 14, "w": 14, "h": 10, "minW": 5, "minH": 6, "colSpan": 6, "enabled": True, "config": {}},
+                {"id": "w_desk_note_2", "type": "desk_note", "title": "Golden Note", "x": 10, "y": 14, "w": 14, "h": 10, "minW": 5, "minH": 6, "colSpan": 6, "enabled": True, "config": {}},
             ],
         },
         {
@@ -690,9 +691,19 @@ class NewsStore:
         self._ent_cache_loaded = False
         self._ent_by_id: dict[int, dict] = {}
         self._ent_alias_index: dict[str, int] = {}
+        self._status_cache: tuple[float, dict] | None = None
+        self._graph_cache: dict[tuple[int, int], tuple[float, dict]] = {}
+        self._read_cache_lock = threading.Lock()
         with self.con() as c:
             c.executescript(SCHEMA)
         self._migrate_schema()
+        try:
+            with self.con() as c:
+                cnt = c.execute("SELECT COUNT(*) FROM feeds").fetchone()[0]
+            if not cnt:
+                self.import_presets()
+        except Exception:
+            pass
         self.warm_sim_index()
 
     def _migrate_schema(self) -> None:
@@ -709,9 +720,26 @@ class NewsStore:
                 c.execute("ALTER TABLE news_items ADD COLUMN dedup_reason TEXT DEFAULT ''")
             if "conflict_level" not in item_cols:
                 c.execute("ALTER TABLE news_items ADD COLUMN conflict_level INTEGER DEFAULT -1")
+            if "title_en" not in item_cols:
+                c.execute("ALTER TABLE news_items ADD COLUMN title_en TEXT DEFAULT ''")
+            if "summary_en" not in item_cols:
+                c.execute("ALTER TABLE news_items ADD COLUMN summary_en TEXT DEFAULT ''")
+            if "content_en" not in item_cols:
+                c.execute("ALTER TABLE news_items ADD COLUMN content_en TEXT DEFAULT ''")
+            ent_cols = {r["name"] for r in c.execute("PRAGMA table_info(news_entities)").fetchall()}
+            if "canonical_name_en" not in ent_cols:
+                c.execute("ALTER TABLE news_entities ADD COLUMN canonical_name_en TEXT DEFAULT ''")
+            # Zero-token backfill for existing English items
+            c.execute(
+                "UPDATE news_items SET title_en=title_orig, summary_en=summary_orig "
+                "WHERE lang='en' AND (title_en IS NULL OR title_en='')"
+            )
             c.execute("CREATE INDEX IF NOT EXISTS idx_news_canon_pub ON news_items(is_canonical, published_at DESC)")
             c.execute("CREATE INDEX IF NOT EXISTS idx_news_canon_l1 ON news_items(is_canonical, l1_status, published_at DESC)")
             c.execute("CREATE INDEX IF NOT EXISTS idx_news_entities_lower ON news_entities(LOWER(canonical_name))")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_news_emb_model ON news_emb(model)")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_nie_entity ON news_item_entities(entity_id, item_id, sentiment)")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_news_canon_read ON news_items(is_canonical, read)")
 
             # Backfill authority tiers for feeds that still have default/NULL tier
             for fr in c.execute("SELECT id, name, url, category, tier FROM feeds").fetchall():
@@ -745,16 +773,13 @@ class NewsStore:
 
     @contextlib.contextmanager
     def con(self):
-        c = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
-        c.row_factory = sqlite3.Row
-        try:
-            c.execute("PRAGMA journal_mode=WAL")
-            c.execute("PRAGMA synchronous=NORMAL")
-            c.execute("PRAGMA busy_timeout=15000")
-            with c:
-                yield c
-        finally:
-            c.close()
+        with udb_mod.borrow(self.db_path, readonly=False) as c:
+            yield c
+
+    def _invalidate_read_caches(self) -> None:
+        with self._read_cache_lock:
+            self._status_cache = None
+            self._graph_cache.clear()
 
     def list_feeds(self) -> list[dict]:
         with self.con() as c:
@@ -1003,9 +1028,10 @@ class NewsStore:
                         guid_hash, sim_hash, cluster_id, feed_id, feed_name, category, lang,
                         title_orig, summary_orig, content_orig,
                         title_zh, summary_zh, content_zh,
+                        title_en, summary_en, content_en,
                         url, author, published_at, fetched_at, l1_status, l2_status,
                         is_canonical, quality_score, dedup_reason
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 'none', ?, ?, ?)""",
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '', ?, ?, ?, ?, ?, 'none', ?, ?, ?)""",
                     (
                         guid_hash,
                         sh,
@@ -1019,6 +1045,8 @@ class NewsStore:
                         content,
                         title if is_zh else "",
                         summary if is_zh else "",
+                        title if lang == "en" else "",
+                        summary if lang == "en" else "",
                         it["url"],
                         it["author"],
                         pub_ts,
@@ -1139,7 +1167,7 @@ class NewsStore:
             total = int(c.execute(f"SELECT COUNT(*) FROM news_items {sql_where}", params).fetchone()[0])
             rows = c.execute(
                 f"""SELECT id, guid_hash, sim_hash, cluster_id, feed_id, feed_name, category, lang,
-                           title_orig, summary_orig, title_zh, summary_zh,
+                           title_orig, summary_orig, title_zh, summary_zh, title_en, summary_en,
                            url, author, published_at, fetched_at,
                            l1_status, l2_status, sentiment, impact, entities_json, tags_json, starred, read
                     FROM news_items {sql_where}
@@ -1156,11 +1184,23 @@ class NewsStore:
                     cids,
                 ):
                     cluster_counts[cr["cluster_id"]] = int(cr["n"])
+            self._ensure_entity_cache(c)
             items = []
             for r in rows:
                 d = dict(r)
+                if d.get("lang") == "en":
+                    if not d.get("title_en"):
+                        d["title_en"] = d.get("title_orig") or ""
+                    if not d.get("summary_en"):
+                        d["summary_en"] = d.get("summary_orig") or ""
                 d["tags"] = _safe_json_list(d.pop("tags_json", "[]"))
-                d["entities"] = _safe_json_list(d.pop("entities_json", "[]"))
+                ents = _safe_json_list(d.pop("entities_json", "[]"))
+                for e in ents:
+                    if isinstance(e, dict) and not e.get("name_en"):
+                        rec = self._ent_by_id.get(int(e.get("id") or 0))
+                        if rec and rec.get("canonical_name_en"):
+                            e["name_en"] = rec["canonical_name_en"]
+                d["entities"] = ents
                 d["cluster_count"] = cluster_counts.get(d["cluster_id"], 1)
                 items.append(d)
             return {"items": items, "total": total}
@@ -1170,17 +1210,34 @@ class NewsStore:
             row = c.execute("SELECT * FROM news_items WHERE id=?", (item_id,)).fetchone()
             if not row:
                 return None
+            self._ensure_entity_cache(c)
             d = dict(row)
+            if d.get("lang") == "en":
+                if not d.get("title_en"):
+                    d["title_en"] = d.get("title_orig") or ""
+                if not d.get("summary_en"):
+                    d["summary_en"] = d.get("summary_orig") or ""
+                if not d.get("content_en"):
+                    d["content_en"] = d.get("content_orig") or ""
             d["tags"] = _safe_json_list(d.pop("tags_json", "[]"))
-            d["entities"] = _safe_json_list(d.pop("entities_json", "[]"))
+            ents = _safe_json_list(d.pop("entities_json", "[]"))
+            for e in ents:
+                if isinstance(e, dict) and not e.get("name_en"):
+                    rec = self._ent_by_id.get(int(e.get("id") or 0))
+                    if rec and rec.get("canonical_name_en"):
+                        e["name_en"] = rec["canonical_name_en"]
+            d["entities"] = ents
             siblings = []
             if d.get("cluster_id"):
                 srows = c.execute(
-                    """SELECT id, feed_name, lang, title_orig, title_zh, url, published_at, sentiment
+                    """SELECT id, feed_name, lang, title_orig, title_zh, title_en, url, published_at, sentiment
                        FROM news_items WHERE cluster_id=? AND id!=? ORDER BY published_at DESC LIMIT 12""",
                     (d["cluster_id"], item_id),
                 ).fetchall()
                 siblings = [dict(x) for x in srows]
+                for sb in siblings:
+                    if sb.get("lang") == "en" and not sb.get("title_en"):
+                        sb["title_en"] = sb.get("title_orig") or ""
             d["cluster_items"] = siblings
             return d
 
@@ -1191,15 +1248,18 @@ class NewsStore:
                 return False
             nxt = (1 if starred else 0) if starred is not None else (0 if row["starred"] else 1)
             c.execute("UPDATE news_items SET starred=? WHERE id=?", (nxt, item_id))
+            self._invalidate_read_caches()
             return bool(nxt)
 
     def mark_read(self, item_id: int) -> None:
         with self._write_lock, self.con() as c:
             c.execute("UPDATE news_items SET read=1 WHERE id=?", (item_id,))
+        self._invalidate_read_caches()
 
     def mark_all_read(self) -> int:
         with self._write_lock, self.con() as c:
             cur = c.execute("UPDATE news_items SET read=1 WHERE read=0")
+            self._invalidate_read_caches()
             return cur.rowcount
 
     def _ensure_entity_cache(self, c: sqlite3.Connection) -> None:
@@ -1208,16 +1268,23 @@ class NewsStore:
                 return
             self._ent_by_id.clear()
             self._ent_alias_index.clear()
-            for er in c.execute("SELECT id, canonical_name, entity_type, aliases_json FROM news_entities").fetchall():
+            for er in c.execute(
+                "SELECT id, canonical_name, canonical_name_en, entity_type, aliases_json, mention_count FROM news_entities"
+            ).fetchall():
                 eid = int(er["id"])
                 aliases = _safe_json_list(er["aliases_json"])
+                cname_en = str(er["canonical_name_en"] or "").strip()
                 self._ent_by_id[eid] = {
                     "id": eid,
                     "canonical_name": er["canonical_name"],
+                    "canonical_name_en": cname_en,
                     "entity_type": er["entity_type"] or "ORG",
                     "aliases": aliases,
+                    "mention_count": int(er["mention_count"] or 1),
                 }
                 self._ent_alias_index[er["canonical_name"].lower()] = eid
+                if cname_en:
+                    self._ent_alias_index[cname_en.lower()] = eid
                 for al in aliases:
                     self._ent_alias_index[str(al).lower()] = eid
             self._ent_cache_loaded = True
@@ -1229,125 +1296,268 @@ class NewsStore:
         sentiment: str = "neutral",
         glossary: list[dict] | None = None,
         entity_vec_index=None,
-        local_engine=None,
+        embed_fn=None,
     ) -> list[dict]:
-        """Normalize entities via glossary + in-memory alias cache + optional BGE-M3 vector disambiguation."""
+        """Normalize entities via glossary + alias cache + 2-hit promotion into cloud vector disambiguation."""
         gl_map: dict[str, str] = {}
+        gl_en_map: dict[str, str] = {}
+        gl_zh_set: set[str] = set()
         for g in (glossary or []) + DEFAULT_GLOSSARY:
             if not isinstance(g, dict):
                 continue
-            term = str(g.get("term") or "").strip().lower()
+            term = str(g.get("term") or "").strip()
             zh = str(g.get("zh") or "").strip()
+            note = str(g.get("note") or "").strip()
             if term and zh:
-                gl_map[term] = zh
+                gl_map[term.lower()] = zh
+                gl_zh_set.add(zh.lower())
+                en_pick = ""
+                if not _CJK_RE.search(term) and not _CYRILLIC_RE.search(term):
+                    en_pick = term
+                elif note and not _CJK_RE.search(note) and not _CYRILLIC_RE.search(note):
+                    en_pick = note
+                if en_pick:
+                    gl_en_map[zh.lower()] = en_pick
+                    gl_en_map[term.lower()] = en_pick
 
-        sent = sentiment if sentiment in ("bullish", "bearish", "neutral") else "neutral"
+        def _norm_stance(val: str, fallback: str) -> str:
+            s = (val or "").strip().lower()
+            if s in ("bullish", "b", "+"):
+                return "bullish"
+            if s in ("bearish", "s", "-"):
+                return "bearish"
+            if s in ("neutral", "n", "0"):
+                return "neutral"
+            return fallback
+
+        def _types_compatible(t1: str, t2: str) -> bool:
+            if t1 == t2:
+                return True
+            pair = {t1, t2}
+            return pair in ({"ORG", "LOC"}, {"ORG", "PER"})
+
+        sent = _norm_stance(sentiment, "neutral")
         now = int(time.time())
-        normalized: list[dict] = []
+        parsed: list[tuple[str, str, str, str, str, str, bool]] = []  # (canon, canon_en, raw_name, raw_alias, etype, ent_sent, in_glossary)
         seen_canon: set[str] = set()
-        new_entity_vecs: list[tuple[int, str]] = []
+        for raw in entities[:4]:
+            ent_sent = sent
+            raw_name_en = ""
+            if isinstance(raw, str):
+                raw_name, etype, raw_alias = raw.strip(), "ORG", ""
+            elif isinstance(raw, dict):
+                raw_name = str(raw.get("name") or raw.get("canonical_name") or raw.get("n") or "").strip()
+                raw_name_en = str(raw.get("name_en") or raw.get("canonical_name_en") or raw.get("ne") or "").strip()
+                etype = str(raw.get("type") or raw.get("entity_type") or raw.get("tp") or raw.get("t") or "ORG").strip().upper()
+                raw_alias = str(raw.get("alias") or raw.get("al") or raw.get("a") or "").strip()
+                raw_st = str(raw.get("stance") or raw.get("sentiment") or raw.get("st") or raw.get("s") or "").strip()
+                ent_sent = _norm_stance(raw_st, sent)
+            else:
+                continue
+            # 过滤一次性 EVENT 短语、空词、单字泛词或超长句子片段
+            if not raw_name or len(raw_name) < 2 or len(raw_name) > 48:
+                continue
+            if etype == "EVENT":
+                continue
+            if etype not in ("ORG", "PER", "LOC", "ASSET"):
+                etype = "ORG"
+            in_gl = (raw_name.lower() in gl_map) or (raw_alias.lower() in gl_map) or (raw_name.lower() in gl_zh_set)
+            canon = gl_map.get(raw_name.lower()) or gl_map.get(raw_alias.lower()) or raw_name
+            if len(canon) < 2 or len(canon) > 48:
+                continue
+            if not raw_name_en:
+                raw_name_en = gl_en_map.get(canon.lower()) or gl_en_map.get(raw_name.lower()) or gl_en_map.get(raw_alias.lower()) or ""
+            if not raw_name_en and not _CJK_RE.search(raw_name) and not _CYRILLIC_RE.search(raw_name):
+                raw_name_en = raw_name
+            elif not raw_name_en and raw_alias and len(raw_alias) >= 2 and not _CJK_RE.search(raw_alias) and not _CYRILLIC_RE.search(raw_alias):
+                raw_name_en = raw_alias
+            if canon.lower() in seen_canon:
+                continue
+            seen_canon.add(canon.lower())
+            parsed.append((canon, raw_name_en, raw_name, raw_alias, etype, ent_sent, in_gl))
 
+        # 2-hit 准入降温：仅对「术语表核心词」或「第 2 次出现即将转正的实体」调云端 Embedding，
+        # 避免 70%+ 一次性长尾词白白消耗向量额度并污染向量索引
+        vec_by_idx: dict[int, np.ndarray] = {}
+        if parsed and entity_vec_index is not None and embed_fn is not None:
+            with self.con() as c_chk:
+                self._ensure_entity_cache(c_chk)
+            embed_idxs: list[int] = []
+            embed_txts: list[str] = []
+            with self._ent_cache_lock:
+                for idx_i, (canon, raw_name_en, raw_name, raw_alias, _etype, _es, in_gl) in enumerate(parsed):
+                    eid_hit = self._ent_alias_index.get(canon.lower()) or self._ent_alias_index.get(raw_name.lower())
+                    if eid_hit is None and raw_name_en:
+                        eid_hit = self._ent_alias_index.get(raw_name_en.lower())
+                    if eid_hit is None and raw_alias:
+                        eid_hit = self._ent_alias_index.get(raw_alias.lower())
+                    need_embed = False
+                    if eid_hit is None:
+                        need_embed = in_gl
+                    else:
+                        rec_hit = self._ent_by_id.get(eid_hit)
+                        if rec_hit and int(rec_hit.get("mention_count") or 1) == 1:
+                            need_embed = True
+                    if need_embed:
+                        embed_idxs.append(idx_i)
+                        q_txt = f"{canon} ({raw_alias})" if raw_alias and raw_alias.lower() != canon.lower() else canon
+                        embed_txts.append(q_txt)
+            if embed_txts:
+                try:
+                    vecs = embed_fn(embed_txts)
+                    if vecs is not None and vecs.ndim == 2 and vecs.shape[0] == len(embed_idxs):
+                        entity_vec_index.ensure_dim(int(vecs.shape[1]))
+                        for idx_i, v in zip(embed_idxs, vecs):
+                            vec_by_idx[idx_i] = v
+                except Exception:
+                    vec_by_idx.clear()
+
+        normalized: list[dict] = []
+        vec_added = False
         with self._write_lock, self.con() as c:
             self._ensure_entity_cache(c)
             c.execute("DELETE FROM news_item_entities WHERE item_id=?", (item_id,))
-            for raw in entities[:6]:
-                ent_sent = sent
-                if isinstance(raw, str):
-                    raw_name, etype, raw_alias = raw.strip(), "ORG", ""
-                elif isinstance(raw, dict):
-                    raw_name = str(raw.get("name") or raw.get("canonical_name") or "").strip()
-                    etype = str(raw.get("type") or raw.get("entity_type") or "ORG").strip().upper()
-                    raw_alias = str(raw.get("alias") or "").strip()
-                    raw_st = str(raw.get("stance") or raw.get("sentiment") or "").strip().lower()
-                    if raw_st in ("bullish", "bearish", "neutral"):
-                        ent_sent = raw_st
-                else:
-                    continue
-                if not raw_name or len(raw_name) > 80:
-                    continue
-                if etype not in ("ORG", "PER", "LOC", "ASSET", "EVENT"):
-                    etype = "ORG"
-
-                canon = gl_map.get(raw_name.lower()) or gl_map.get(raw_alias.lower()) or raw_name
-                if canon in seen_canon:
-                    continue
-                seen_canon.add(canon)
-
+            for idx_i, (canon, raw_name_en, raw_name, raw_alias, etype, ent_sent, in_gl) in enumerate(parsed):
                 with self._ent_cache_lock:
                     eid = self._ent_alias_index.get(canon.lower()) or self._ent_alias_index.get(raw_name.lower())
+                    if eid is None and raw_name_en:
+                        eid = self._ent_alias_index.get(raw_name_en.lower())
                     if eid is None and raw_alias:
                         eid = self._ent_alias_index.get(raw_alias.lower())
 
-                # Cross-lingual vector disambiguation via USearch + BGE-M3 (merges Fed/ФРС/美联储)
-                cand_vec = None
-                if eid is None and entity_vec_index is not None and local_engine is not None and len(entity_vec_index) > 0:
+                cand_vec = vec_by_idx.get(idx_i)
+                if eid is None and cand_vec is not None and entity_vec_index is not None and len(entity_vec_index) > 0:
                     try:
-                        q_txt = f"{canon} ({raw_alias})" if raw_alias and raw_alias.lower() != canon.lower() else canon
-                        cand_vec = local_engine.encode([q_txt], batch_size=1, max_length=64)[0]
                         hits = entity_vec_index.search(cand_vec, k=3)
                         for h_eid, h_sim in hits:
                             if h_sim < 0.88:
                                 break
                             rec_cand = self._ent_by_id.get(h_eid)
-                            if rec_cand and (rec_cand["entity_type"] or "ORG") == etype:
+                            if not rec_cand:
+                                continue
+                            ct = rec_cand["entity_type"] or "ORG"
+                            if ct == etype or (h_sim >= 0.91 and _types_compatible(ct, etype)):
                                 eid = h_eid
                                 break
                     except Exception:
-                        cand_vec = None
+                        pass
 
                 if eid is not None:
                     rec = self._ent_by_id[eid]
+                    prev_cnt = int(rec.get("mention_count") or 1)
+                    # 第 2 次出现转正时，顺手检查向量库里是否有高度相似的老实体可合并
+                    if prev_cnt == 1 and cand_vec is not None and entity_vec_index is not None and len(entity_vec_index) > 0:
+                        try:
+                            hits = entity_vec_index.search(cand_vec, k=3)
+                            for h_eid, h_sim in hits:
+                                if h_eid == eid:
+                                    continue
+                                if h_sim < 0.88:
+                                    break
+                                rec_cand = self._ent_by_id.get(h_eid)
+                                if not rec_cand or int(rec_cand.get("mention_count") or 1) < 2:
+                                    continue
+                                ct = rec_cand["entity_type"] or "ORG"
+                                if ct == etype or (h_sim >= 0.91 and _types_compatible(ct, etype)):
+                                    # 将 1 次候选并入已有活跃主实体
+                                    old_eid = eid
+                                    old_name = rec["canonical_name"]
+                                    old_aliases = list(rec["aliases"])
+                                    c.execute(
+                                        "UPDATE OR IGNORE news_item_entities SET entity_id=? WHERE entity_id=?",
+                                        (h_eid, old_eid),
+                                    )
+                                    c.execute("DELETE FROM news_item_entities WHERE entity_id=?", (old_eid,))
+                                    c.execute("DELETE FROM news_entities WHERE id=?", (old_eid,))
+                                    eid = h_eid
+                                    rec = rec_cand
+                                    prev_cnt = int(rec.get("mention_count") or 2)
+                                    with self._ent_cache_lock:
+                                        self._ent_by_id.pop(old_eid, None)
+                                        for a_old in [old_name, *old_aliases]:
+                                            if a_old:
+                                                self._ent_alias_index[str(a_old).lower()] = h_eid
+                                    for a_old in [old_name, *old_aliases]:
+                                        if a_old and a_old != rec["canonical_name"] and a_old not in rec["aliases"]:
+                                            rec["aliases"].append(a_old)
+                                    break
+                        except Exception:
+                            pass
+
                     aliases = list(rec["aliases"])
                     changed = False
-                    for cand in (raw_name, raw_alias):
+                    for cand in (raw_name, raw_alias, raw_name_en):
                         if cand and cand != rec["canonical_name"] and cand not in aliases:
                             aliases.append(cand)
                             changed = True
+                    new_cnt = prev_cnt + 1
+                    canon_en = str(rec.get("canonical_name_en") or "").strip()
+                    if not canon_en and raw_name_en:
+                        canon_en = raw_name_en
                     c.execute(
-                        "UPDATE news_entities SET aliases_json=?, mention_count=mention_count+1, updated_at=? WHERE id=?",
-                        (json.dumps(aliases[:24], ensure_ascii=False), now, eid),
+                        "UPDATE news_entities SET canonical_name_en=?, aliases_json=?, mention_count=?, updated_at=? WHERE id=?",
+                        (canon_en, json.dumps(aliases[:24], ensure_ascii=False), new_cnt, now, eid),
                     )
-                    if changed:
-                        with self._ent_cache_lock:
+                    with self._ent_cache_lock:
+                        rec["mention_count"] = new_cnt
+                        if canon_en and not rec.get("canonical_name_en"):
+                            rec["canonical_name_en"] = canon_en
+                            self._ent_alias_index[canon_en.lower()] = eid
+                        if changed:
                             rec["aliases"] = aliases[:24]
                             for al in aliases[:24]:
                                 self._ent_alias_index[al.lower()] = eid
+                    if prev_cnt == 1 and cand_vec is not None and entity_vec_index is not None:
+                        entity_vec_index.add(eid, cand_vec)
+                        vec_added = True
                     canon = rec["canonical_name"]
                     etype = rec["entity_type"] or etype
                 else:
                     aliases = [x for x in (raw_name, raw_alias) if x and x != canon]
+                    canon_en = raw_name_en or (canon if not _CJK_RE.search(canon) and not _CYRILLIC_RE.search(canon) else "")
                     cur = c.execute(
-                        """INSERT INTO news_entities (canonical_name, entity_type, aliases_json, mention_count, updated_at)
-                           VALUES (?, ?, ?, 1, ?)""",
-                        (canon, etype, json.dumps(aliases[:24], ensure_ascii=False), now),
+                        """INSERT INTO news_entities (canonical_name, canonical_name_en, entity_type, aliases_json, mention_count, updated_at)
+                           VALUES (?, ?, ?, ?, 1, ?)""",
+                        (canon, canon_en, etype, json.dumps(aliases[:24], ensure_ascii=False), now),
                     )
                     eid = int(cur.lastrowid)
                     with self._ent_cache_lock:
-                        self._ent_by_id[eid] = {"id": eid, "canonical_name": canon, "entity_type": etype, "aliases": aliases}
+                        self._ent_by_id[eid] = {
+                            "id": eid,
+                            "canonical_name": canon,
+                            "canonical_name_en": canon_en,
+                            "entity_type": etype,
+                            "aliases": aliases,
+                            "mention_count": 1,
+                        }
                         self._ent_alias_index[canon.lower()] = eid
+                        if canon_en:
+                            self._ent_alias_index[canon_en.lower()] = eid
                         for al in aliases:
                             self._ent_alias_index[al.lower()] = eid
-                    if entity_vec_index is not None:
-                        if cand_vec is not None:
-                            entity_vec_index.add(eid, cand_vec)
-                        elif local_engine is not None:
-                            new_entity_vecs.append((eid, f"{canon} {raw_alias}".strip()))
+                    if in_gl and entity_vec_index is not None and cand_vec is not None:
+                        entity_vec_index.add(eid, cand_vec)
+                        vec_added = True
 
                 c.execute(
                     "INSERT OR REPLACE INTO news_item_entities (item_id, entity_id, sentiment) VALUES (?, ?, ?)",
                     (item_id, eid, ent_sent),
                 )
-                normalized.append({"id": eid, "name": canon, "type": etype, "stance": ent_sent})
+                normalized.append({
+                    "id": eid,
+                    "name": canon,
+                    "name_en": canon_en or (canon if not _CJK_RE.search(canon) and not _CYRILLIC_RE.search(canon) else ""),
+                    "type": etype,
+                    "stance": ent_sent,
+                })
 
             c.execute(
                 "UPDATE news_items SET entities_json=? WHERE id=?",
                 (json.dumps(normalized, ensure_ascii=False), item_id),
             )
 
-        if new_entity_vecs and entity_vec_index is not None and local_engine is not None:
+        if vec_added and entity_vec_index is not None:
             try:
-                vecs = local_engine.encode([t for _, t in new_entity_vecs], batch_size=32, max_length=64)
-                entity_vec_index.add_batch([i for i, _ in new_entity_vecs], vecs)
                 entity_vec_index.save()
             except Exception:
                 pass
@@ -1371,13 +1581,15 @@ class NewsStore:
             params.append(entity_type.upper())
         if q.strip():
             like = f"%{q.strip()}%"
-            where.append("(ne.canonical_name LIKE ? OR ne.aliases_json LIKE ?)")
-            params.extend([like, like])
+            where.append("(ne.canonical_name LIKE ? OR ne.canonical_name_en LIKE ? OR ne.aliases_json LIKE ?)")
+            params.extend([like, like, like])
+        else:
+            where.append("ne.mention_count >= 2")
         sql_w = " AND ".join(where)
         lim = max(1, min(100, int(limit or 40)))
         with self.con() as c:
             rows = c.execute(
-                f"""SELECT ne.id, ne.canonical_name, ne.entity_type, ne.aliases_json, ne.mention_count,
+                f"""SELECT ne.id, ne.canonical_name, ne.canonical_name_en, ne.entity_type, ne.aliases_json, ne.mention_count,
                            COUNT(nie.item_id) AS mentions,
                            SUM(CASE WHEN nie.sentiment='bullish' THEN 1 ELSE 0 END) AS bullish,
                            SUM(CASE WHEN nie.sentiment='bearish' THEN 1 ELSE 0 END) AS bearish,
@@ -1396,11 +1608,24 @@ class NewsStore:
             for r in rows:
                 b, br, nu = int(r["bullish"] or 0), int(r["bearish"] or 0), int(r["neutral"] or 0)
                 tot = max(1, b + br + nu)
+                aliases = _safe_json_list(r["aliases_json"])
+                cname = r["canonical_name"]
+                cname_en = str(r["canonical_name_en"] or "").strip()
+                if not cname_en:
+                    if not _CJK_RE.search(cname) and not _CYRILLIC_RE.search(cname):
+                        cname_en = cname
+                    else:
+                        for al in aliases:
+                            als = str(al or "").strip()
+                            if len(als) >= 2 and not _CJK_RE.search(als) and not _CYRILLIC_RE.search(als):
+                                cname_en = als
+                                break
                 out.append({
                     "id": int(r["id"]),
-                    "canonical_name": r["canonical_name"],
+                    "canonical_name": cname,
+                    "canonical_name_en": cname_en,
                     "entity_type": r["entity_type"] or "ORG",
-                    "aliases": _safe_json_list(r["aliases_json"]),
+                    "aliases": aliases,
                     "total_mentions": int(r["mention_count"] or 0),
                     "mentions": int(r["mentions"] or 0),
                     "bullish": b,
@@ -1421,13 +1646,13 @@ class NewsStore:
                 ent = c.execute("SELECT * FROM news_entities WHERE id=?", (int(key),)).fetchone()
             else:
                 ent = c.execute(
-                    "SELECT * FROM news_entities WHERE canonical_name=? LIMIT 1",
-                    (key,),
+                    "SELECT * FROM news_entities WHERE canonical_name=? OR LOWER(canonical_name_en)=LOWER(?) LIMIT 1",
+                    (key, key),
                 ).fetchone()
                 if not ent:
                     ent = c.execute(
-                        "SELECT * FROM news_entities WHERE canonical_name LIKE ? OR aliases_json LIKE ? LIMIT 1",
-                        (f"%{key}%", f"%{key}%"),
+                        "SELECT * FROM news_entities WHERE canonical_name LIKE ? OR canonical_name_en LIKE ? OR aliases_json LIKE ? LIMIT 1",
+                        (f"%{key}%", f"%{key}%", f"%{key}%"),
                     ).fetchone()
             if not ent:
                 return None
@@ -1443,7 +1668,7 @@ class NewsStore:
                 (eid, cutoff),
             ).fetchone()
             co_rows = c.execute(
-                """SELECT ne2.id, ne2.canonical_name, ne2.entity_type, COUNT(*) AS co_count
+                """SELECT ne2.id, ne2.canonical_name, ne2.canonical_name_en, ne2.entity_type, COUNT(*) AS co_count
                    FROM news_item_entities a
                    JOIN news_item_entities b ON a.item_id = b.item_id AND b.entity_id != a.entity_id
                    JOIN news_entities ne2 ON ne2.id = b.entity_id
@@ -1455,8 +1680,8 @@ class NewsStore:
                 (eid, cutoff),
             ).fetchall()
             news_rows = c.execute(
-                """SELECT ni.id, ni.feed_name, ni.category, ni.lang, ni.title_orig, ni.title_zh,
-                          ni.summary_zh, ni.summary_orig, ni.url, ni.published_at, ni.sentiment, ni.impact
+                """SELECT ni.id, ni.feed_name, ni.category, ni.lang, ni.title_orig, ni.title_zh, ni.title_en,
+                          ni.summary_zh, ni.summary_en, ni.summary_orig, ni.url, ni.published_at, ni.sentiment, ni.impact
                    FROM news_item_entities nie
                    JOIN news_items ni ON ni.id = nie.item_id
                    WHERE nie.entity_id=? AND ni.is_canonical=1 AND ni.published_at >= ?
@@ -1467,9 +1692,19 @@ class NewsStore:
         b = int((sent_row["bullish"] if sent_row else 0) or 0)
         br = int((sent_row["bearish"] if sent_row else 0) or 0)
         nu = int((sent_row["neutral"] if sent_row else 0) or 0)
+        ep_items = []
+        for r in news_rows:
+            d = dict(r)
+            if d.get("lang") == "en":
+                if not d.get("title_en"):
+                    d["title_en"] = d.get("title_orig") or ""
+                if not d.get("summary_en"):
+                    d["summary_en"] = d.get("summary_orig") or ""
+            ep_items.append(d)
         return {
             "id": eid,
             "canonical_name": ent["canonical_name"],
+            "canonical_name_en": str(ent["canonical_name_en"] or "").strip(),
             "entity_type": ent["entity_type"] or "ORG",
             "aliases": _safe_json_list(ent["aliases_json"]),
             "total_mentions": int(ent["mention_count"] or 0),
@@ -1479,11 +1714,17 @@ class NewsStore:
             "neutral": nu,
             "net_sentiment": round((b - br) / max(1, b + br + nu), 2),
             "co_entities": [dict(r) for r in co_rows],
-            "items": [dict(r) for r in news_rows],
+            "items": ep_items,
         }
 
     def entity_graph(self, hours: int = 168, max_nodes: int = 36) -> dict:
         lim = max(12, min(60, int(max_nodes or 36)))
+        key = (int(hours), lim)
+        now = time.monotonic()
+        with self._read_cache_lock:
+            hit = self._graph_cache.get(key)
+            if hit and (now - hit[0]) < 25.0:
+                return hit[1]
         nodes = self.list_entities(hours=hours, limit=lim)
         if not nodes:
             return {"nodes": [], "edges": [], "countries": [], "events": [], "assets": []}
@@ -1491,7 +1732,8 @@ class NewsStore:
         cutoff = int(time.time()) - hours * 3600 if hours > 0 else 0
         with self.con() as c:
             item_rows = c.execute(
-                """SELECT id, feed_name, category, title_zh, title_orig, summary_zh, summary_orig,
+                """SELECT id, feed_name, category, lang, title_zh, title_en, title_orig,
+                          summary_zh, summary_en, summary_orig,
                           sentiment, impact, conflict_level, published_at
                    FROM news_items
                    WHERE is_canonical = 1 AND published_at >= ?
@@ -1505,27 +1747,46 @@ class NewsStore:
             ph = ",".join("?" for _ in item_ids)
             link_rows = c.execute(
                 f"""SELECT nie.item_id, nie.entity_id, nie.sentiment,
-                           ne.canonical_name, ne.entity_type
+                           ne.canonical_name, ne.canonical_name_en, ne.entity_type
                     FROM news_item_entities nie
                     JOIN news_entities ne ON ne.id = nie.entity_id
                     WHERE nie.item_id IN ({ph})""",
                 item_ids,
             ).fetchall()
-        return geo_mod.aggregate_geo_intelligence(
+        res = geo_mod.aggregate_geo_intelligence(
             nodes=nodes,
             item_rows=[dict(r) for r in item_rows],
             item_entity_links=[dict(r) for r in link_rows],
             all_assets_raw=assets_raw,
         )
+        with self._read_cache_lock:
+            if len(self._graph_cache) > 16:
+                self._graph_cache.clear()
+            self._graph_cache[key] = (time.monotonic(), res)
+        return res
 
-    def get_pending_l1(self, limit: int = 24) -> list[dict]:
+    def get_pending_l1(self, limit: int = 24, target_lang: str = "zh") -> list[dict]:
         with self.con() as c:
-            rows = c.execute(
-                """SELECT id, lang, title_orig, summary_orig FROM news_items
-                   WHERE is_canonical=1 AND l1_status='pending'
-                   ORDER BY published_at DESC, id DESC LIMIT ?""",
-                (limit,),
-            ).fetchall()
+            if target_lang == "en":
+                rows = c.execute(
+                    """SELECT id, lang, title_orig, summary_orig, l1_status FROM news_items
+                       WHERE is_canonical=1 AND (
+                           l1_status='pending'
+                           OR (lang != 'en' AND (title_en IS NULL OR title_en=''))
+                       )
+                       ORDER BY published_at DESC, id DESC LIMIT ?""",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = c.execute(
+                    """SELECT id, lang, title_orig, summary_orig, l1_status FROM news_items
+                       WHERE is_canonical=1 AND (
+                           l1_status='pending'
+                           OR (lang != 'zh' AND (title_zh IS NULL OR title_zh=''))
+                       )
+                       ORDER BY published_at DESC, id DESC LIMIT ?""",
+                    (limit,),
+                ).fetchall()
             return [dict(r) for r in rows]
 
     def save_l1_batch(self, updates: list[dict]) -> int:
@@ -1535,11 +1796,17 @@ class NewsStore:
             for u in updates:
                 c.execute(
                     """UPDATE news_items
-                       SET title_zh=?, summary_zh=?, sentiment=?, impact=?, conflict_level=?, tags_json=?, l1_status=?
+                       SET title_zh=COALESCE(NULLIF(?, ''), title_zh),
+                           summary_zh=COALESCE(NULLIF(?, ''), summary_zh),
+                           title_en=COALESCE(NULLIF(?, ''), title_en),
+                           summary_en=COALESCE(NULLIF(?, ''), summary_en),
+                           sentiment=?, impact=?, conflict_level=?, tags_json=?, l1_status=?
                        WHERE id=?""",
                     (
                         u.get("title_zh") or "",
                         u.get("summary_zh") or "",
+                        u.get("title_en") or "",
+                        u.get("summary_en") or "",
                         u.get("sentiment") or "neutral",
                         int(u.get("impact") or 0),
                         int(u.get("conflict_level")) if u.get("conflict_level") is not None else -1,
@@ -1550,11 +1817,22 @@ class NewsStore:
                 )
         return len(updates)
 
-    def save_l2_item(self, item_id: int, content_orig: str, content_zh: str) -> None:
+    def save_l2_item(
+        self,
+        item_id: int,
+        content_orig: str,
+        content_zh: str = "",
+        content_en: str = "",
+    ) -> None:
         with self._write_lock, self.con() as c:
             c.execute(
-                "UPDATE news_items SET content_orig=?, content_zh=?, l2_status='done' WHERE id=?",
-                (content_orig, content_zh, item_id),
+                """UPDATE news_items
+                   SET content_orig=?,
+                       content_zh=COALESCE(NULLIF(?, ''), content_zh),
+                       content_en=COALESCE(NULLIF(?, ''), content_en),
+                       l2_status='done'
+                   WHERE id=?""",
+                (content_orig, content_zh or "", content_en or "", item_id),
             )
 
     def compute_breaking(self, c: sqlite3.Connection, *, hours: int = 24, limit: int = 5) -> list[dict]:
@@ -1566,7 +1844,7 @@ class NewsStore:
         cutoff = now - max(1, int(hours)) * 3600
         rows = c.execute(
             """SELECT ni.id, ni.lang, ni.feed_id, ni.feed_name, ni.category,
-                      ni.title_zh, ni.title_orig, ni.summary_zh, ni.summary_orig,
+                      ni.title_zh, ni.title_en, ni.title_orig, ni.summary_zh, ni.summary_orig,
                       ni.impact, ni.sentiment, ni.published_at, ni.cluster_id,
                       IFNULL(f.tier, 3) AS tier
                FROM news_items ni
@@ -1579,7 +1857,7 @@ class NewsStore:
         if not rows:
             rows = c.execute(
                 """SELECT ni.id, ni.lang, ni.feed_id, ni.feed_name, ni.category,
-                          ni.title_zh, ni.title_orig, ni.summary_zh, ni.summary_orig,
+                          ni.title_zh, ni.title_en, ni.title_orig, ni.summary_zh, ni.summary_orig,
                           ni.impact, ni.sentiment, ni.published_at, ni.cluster_id,
                           IFNULL(f.tier, 3) AS tier
                    FROM news_items ni
@@ -1631,13 +1909,18 @@ class NewsStore:
             brk_score = round(raw_score * (0.30 + 0.70 * freshness), 1)
 
             tags = list(sig_tags)
+            tags_en = list(sig_tags)
             if l_cnt >= 2:
                 tags.insert(0, f"{l_cnt}语共振")
+                tags_en.insert(0, f"{l_cnt}-Lang")
             if c_cnt >= 2:
                 tags.insert(0, f"{c_cnt}源报道")
+                tags_en.insert(0, f"{c_cnt} Sources")
             if imp >= 4:
                 tags.append(f"冲击{imp}/5")
+                tags_en.append(f"Impact {imp}/5")
 
+            title_en = str(r["title_en"] or "").strip() or (r["title_orig"] if r["lang"] == "en" else "")
             scored.append((
                 brk_score,
                 {
@@ -1645,6 +1928,7 @@ class NewsStore:
                     "lang": r["lang"],
                     "feed_name": r["feed_name"],
                     "title_zh": r["title_zh"],
+                    "title_en": title_en,
                     "title_orig": r["title_orig"],
                     "impact": imp,
                     "sentiment": r["sentiment"],
@@ -1653,6 +1937,7 @@ class NewsStore:
                     "lang_count": l_cnt,
                     "breaking_score": brk_score,
                     "breaking_tags": tags[:3],
+                    "breaking_tags_en": tags_en[:3],
                 },
             ))
 
@@ -1663,20 +1948,42 @@ class NewsStore:
         return [it for _, it in scored[:2]]
 
     def status_summary(self) -> dict:
+        now = time.monotonic()
+        with self._read_cache_lock:
+            if self._status_cache and (now - self._status_cache[0]) < 5.0:
+                return dict(self._status_cache[1])
         with self.con() as c:
-            feeds_total = int(c.execute("SELECT COUNT(*) FROM feeds").fetchone()[0])
-            feeds_enabled = int(c.execute("SELECT COUNT(*) FROM feeds WHERE enabled=1").fetchone()[0])
-            feeds_error = int(c.execute("SELECT COUNT(*) FROM feeds WHERE enabled=1 AND fail_count > 0").fetchone()[0])
-            raw_items_total = int(c.execute("SELECT COUNT(*) FROM news_items").fetchone()[0])
-            items_total = int(c.execute("SELECT COUNT(*) FROM news_items WHERE is_canonical=1").fetchone()[0])
+            frow = c.execute(
+                """SELECT COUNT(*),
+                          SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END),
+                          SUM(CASE WHEN enabled=1 AND fail_count > 0 THEN 1 ELSE 0 END)
+                   FROM feeds"""
+            ).fetchone()
+            feeds_total = int(frow[0] or 0)
+            feeds_enabled = int(frow[1] or 0)
+            feeds_error = int(frow[2] or 0)
+            irow = c.execute(
+                """SELECT COUNT(*),
+                          SUM(CASE WHEN is_canonical=1 THEN 1 ELSE 0 END),
+                          SUM(CASE WHEN is_canonical=1 AND l1_status='pending' THEN 1 ELSE 0 END),
+                          SUM(CASE WHEN starred=1 THEN 1 ELSE 0 END),
+                          SUM(CASE WHEN is_canonical=1 AND read=0 THEN 1 ELSE 0 END)
+                   FROM news_items"""
+            ).fetchone()
+            raw_items_total = int(irow[0] or 0)
+            items_total = int(irow[1] or 0)
             dedup_saved = max(0, raw_items_total - items_total)
-            pending_l1 = int(
-                c.execute("SELECT COUNT(*) FROM news_items WHERE is_canonical=1 AND l1_status='pending'").fetchone()[0]
+            pending_l1 = int(irow[2] or 0)
+            starred = int(irow[3] or 0)
+            unread = int(irow[4] or 0)
+            clusters_total = int(
+                c.execute(
+                    "SELECT COUNT(*) FROM (SELECT cluster_id FROM news_items WHERE cluster_id != '' GROUP BY cluster_id HAVING COUNT(*) >= 2)"
+                ).fetchone()[0]
             )
-            starred = int(c.execute("SELECT COUNT(*) FROM news_items WHERE starred=1").fetchone()[0])
-            unread = int(c.execute("SELECT COUNT(*) FROM news_items WHERE is_canonical=1 AND read=0").fetchone()[0])
-            clusters_total = int(c.execute("SELECT COUNT(DISTINCT cluster_id) FROM news_items").fetchone()[0])
-            entities_total = int(c.execute("SELECT COUNT(*) FROM news_entities").fetchone()[0])
+            entities_total = int(
+                c.execute("SELECT COUNT(*) FROM news_entities WHERE mention_count >= 2").fetchone()[0]
+            )
             embedded_total = int(
                 c.execute(
                     "SELECT COUNT(*) FROM news_emb ne JOIN news_items ni ON ni.id=ne.item_id WHERE ni.is_canonical=1"
@@ -1691,13 +1998,58 @@ class NewsStore:
             sent_rows = c.execute(
                 "SELECT sentiment, COUNT(*) AS n FROM news_items WHERE is_canonical=1 GROUP BY sentiment"
             ).fetchall()
+            now_ts = int(time.time())
+            sent_window = "24h"
+            sent_24h_rows = c.execute(
+                """SELECT sentiment, COALESCE(impact, 0) AS imp, COUNT(*) AS n
+                   FROM news_items
+                   WHERE is_canonical=1 AND published_at >= ?
+                   GROUP BY sentiment, COALESCE(impact, 0)""",
+                (now_ts - 86400,),
+            ).fetchall()
+            rated_24h = sum(int(r["n"]) for r in sent_24h_rows if int(r["imp"] or 0) > 0)
+            if rated_24h < 10:
+                sent_window = "72h"
+                sent_24h_rows = c.execute(
+                    """SELECT sentiment, COALESCE(impact, 0) AS imp, COUNT(*) AS n
+                       FROM news_items
+                       WHERE is_canonical=1 AND published_at >= ?
+                       GROUP BY sentiment, COALESCE(impact, 0)""",
+                    (now_ts - 86400 * 3,),
+                ).fetchall()
+                rated_24h = sum(int(r["n"]) for r in sent_24h_rows if int(r["imp"] or 0) > 0)
             brk_items = self.compute_breaking(c, hours=24, limit=5)
         by_sent = {r["sentiment"]: int(r["n"]) for r in sent_rows}
-        b_cnt = by_sent.get("bullish", 0)
-        br_cnt = by_sent.get("bearish", 0)
-        nu_cnt = by_sent.get("neutral", 0)
-        net_tone = round((b_cnt - br_cnt) / max(1, b_cnt + br_cnt + nu_cnt), 2)
-        return {
+        # Exponential importance weighting: impact 1->0.5, 2->1.0, 3->2.0, 4->4.0, 5->8.0
+        _imp_w = {0: 0.0, 1: 0.5, 2: 1.0, 3: 2.0, 4: 4.0, 5: 8.0}
+        w_bull = 0.0
+        w_bear = 0.0
+        w_neu = 0.0
+        sample_24h = 0
+        for r in sent_24h_rows:
+            imp = max(0, min(5, int(r["imp"] or 0)))
+            w = _imp_w.get(imp, 1.0)
+            if w <= 0:
+                continue
+            n = int(r["n"] or 0)
+            sample_24h += n
+            s = str(r["sentiment"] or "neutral")
+            if s == "bullish":
+                w_bull += n * w
+            elif s == "bearish":
+                w_bear += n * w
+            else:
+                w_neu += n * w
+        w_tot = w_bull + w_bear + w_neu
+        if w_tot > 0:
+            net_tone = round((w_bull - w_bear) / w_tot, 2)
+        else:
+            sent_window = "all"
+            b_cnt = by_sent.get("bullish", 0)
+            br_cnt = by_sent.get("bearish", 0)
+            nu_cnt = by_sent.get("neutral", 0)
+            net_tone = round((b_cnt - br_cnt) / max(1, b_cnt + br_cnt + nu_cnt), 2)
+        out = {
             "feeds_total": feeds_total,
             "feeds_enabled": feeds_enabled,
             "feeds_error": feeds_error,
@@ -1712,11 +2064,16 @@ class NewsStore:
             "entities_total": entities_total,
             "embedded_total": embedded_total,
             "net_tone": net_tone,
+            "net_tone_window": sent_window,
+            "net_tone_samples": sample_24h,
             "breaking": brk_items,
             "by_lang": {r["lang"]: int(r["n"]) for r in lang_rows},
             "by_category": [{"category": r["category"], "count": int(r["n"])} for r in cat_rows],
             "by_sentiment": by_sent,
         }
+        with self._read_cache_lock:
+            self._status_cache = (time.monotonic(), out)
+        return dict(out)
 
 
 def _safe_json_list(raw: str) -> list:
@@ -1728,20 +2085,20 @@ def _safe_json_list(raw: str) -> list:
 
 
 def resolve_news_llm(cfg_data: dict) -> dict | None:
-    """Resolve dedicated news translation/extraction channel, falling back to main chat channel."""
-    pid = (cfg_data.get("news_llm_provider_id") or "").strip()
-    mid = (cfg_data.get("news_llm_model") or "").strip()
-    if pid:
-        ch = prov_mod.resolve(cfg_data, provider_id=pid, model=mid or None)
-        if ch and ch.get("api_key"):
-            return ch
-    ch = prov_mod.resolve(cfg_data)
-    if ch and ch.get("api_key"):
-        return ch
-    return None
+    """Resolve dedicated lightweight background channel for news translation/NER, falling back to main chat channel."""
+    return prov_mod.resolve_lightweight(cfg_data)
 
 
-def _call_llm(ch: dict, system_prompt: str, user_prompt: str, timeout: float = 45.0) -> str:
+def _call_llm(
+    ch: dict,
+    system_prompt: str,
+    user_prompt: str,
+    timeout: float = 45.0,
+    *,
+    usage_db: str = "",
+    usage_source: str = "news",
+) -> str:
+    t0 = time.monotonic()
     proto = prov_mod.protocol_of(ch.get("protocol"))
     base_url = ch.get("base_url") or ""
     api_key = ch.get("api_key") or ""
@@ -1806,6 +2163,17 @@ def _call_llm(ch: dict, system_prompt: str, user_prompt: str, timeout: float = 4
         raise RuntimeError(prov_mod.http_error_text(e)) from None
 
     obj = json.loads(raw)
+    if usage_db and isinstance(obj, dict):
+        udb_mod.record_llm_usage(
+            usage_db,
+            source=usage_source or "news",
+            provider=str(ch.get("name") or ch.get("id") or ""),
+            protocol=proto,
+            model=model,
+            usage=udb_mod.extract_llm_usage(obj, proto),
+            elapsed_ms=int((time.monotonic() - t0) * 1000),
+            rounds=1,
+        )
     if proto == "anthropic":
         parts = [b.get("text") or "" for b in (obj.get("content") or []) if b.get("type") == "text"]
         return "".join(parts).strip()
@@ -1862,12 +2230,12 @@ def _unpack_vec_any(blob: bytes, dim: int = 1024) -> np.ndarray:
 
 
 class NewsManager:
-    """Coordinates C/Rust/GPU news pipeline:
+    """Coordinates lightweight cloud-first news pipeline (zero local neural weights):
     - L0: curl_cffi (C libcurl) + lxml (C libxml2) + trafilatura
     - L1: xxhash banded SimHash (72h sliding window + template-title protection + representative competition)
-    - L2: Local GPU BAAI/bge-m3 + USearch (C++20 SIMD HNSW) pre-LLM cross-lingual dedup & indexing + Tantivy (Rust BM25)
-    - L3: Canonical-only LLM translation/NER + USearch entity vector disambiguation
-    - Search: USearch + Tantivy RRF fusion -> Local GPU BAAI/bge-reranker-v2-m3 cross-encoder rerank
+    - L2: Cloud Embedding API + USearch (C++20 SIMD HNSW) pre-LLM cross-lingual dedup & indexing + Tantivy (Rust BM25)
+    - L3: Canonical-only Cloud LLM translation/NER (compact schema + dynamic glossary) + USearch entity disambiguation
+    - Search: USearch + Tantivy RRF fusion with title/entity/recency boosting
     """
 
     def __init__(self, db_path: str, config) -> None:
@@ -1887,15 +2255,7 @@ class NewsManager:
         self.last_error = ""
         self._brief_cache: dict[int, tuple[float, dict]] = {}
 
-        # Native C++/Rust/GPU engines
-        embed_name = str(config.data.get("news_embed_model") or "BAAI/bge-m3")
-        rerank_name = str(config.data.get("news_rerank_model") or "BAAI/bge-reranker-v2-m3")
-        model_cache = os.path.join(self.data_dir, "models")
-        self.local_engine = eng_mod.LocalBGEEngine(
-            embed_model=embed_name,
-            rerank_model=rerank_name,
-            cache_dir=model_cache,
-        )
+        # Native C++/Rust index engines (zero neural weights)
         self.vec_index = eng_mod.USearchVectorIndex(
             os.path.join(self.data_dir, "news_vec.usearch"), ndim=1024, dtype="f16"
         )
@@ -1903,6 +2263,71 @@ class NewsManager:
             os.path.join(self.data_dir, "entity_vec.usearch"), ndim=1024, dtype="f16"
         )
         self.fts_index = eng_mod.TantivySearchIndex(os.path.join(self.data_dir, "news_tantivy"))
+        self._last_synced_model = ""
+        try:
+            self._sync_vec_index_model()
+        except Exception:
+            pass
+
+    def _sync_vec_index_model(self) -> None:
+        """Ensure news_emb, news_vec.usearch, and entity_vec.usearch strictly match the active Cloud Embedding model."""
+        target_model = (embed_mod.resolve(self.config.data) or {}).get("model") or ""
+        if not target_model or self._last_synced_model == target_model:
+            return
+        ent_model_file = os.path.join(self.data_dir, "entity_vec.model")
+        saved_ent_model = ""
+        if os.path.exists(ent_model_file):
+            try:
+                with open(ent_model_file, encoding="utf-8") as f:
+                    saved_ent_model = f.read().strip()
+            except OSError:
+                pass
+        if saved_ent_model != target_model:
+            if len(self.entity_vec_index) > 0:
+                self.entity_vec_index.reset()
+            try:
+                with open(ent_model_file, "w", encoding="utf-8") as f:
+                    f.write(target_model)
+            except OSError:
+                pass
+
+        with self.store._write_lock, self.store.con() as c:
+            stale_cnt = int(
+                c.execute("SELECT COUNT(*) FROM news_emb WHERE IFNULL(model, '') != ?", (target_model,)).fetchone()[0]
+                or 0
+            )
+            valid_cnt = int(
+                c.execute("SELECT COUNT(*) FROM news_emb WHERE model = ?", (target_model,)).fetchone()[0]
+                or 0
+            )
+            if stale_cnt > 0:
+                c.execute("DELETE FROM news_emb WHERE IFNULL(model, '') != ?", (target_model,))
+            need_reload = stale_cnt > 0 or (self._last_synced_model != target_model and len(self.vec_index) != valid_cnt)
+            if need_reload:
+                rows = c.execute(
+                    """SELECT ne.item_id, ne.dim, ne.vec
+                       FROM news_emb ne
+                       JOIN news_items ni ON ni.id = ne.item_id
+                       WHERE ne.model = ? AND ni.is_canonical = 1""",
+                    (target_model,),
+                ).fetchall()
+                if rows:
+                    first_dim = int(rows[0]["dim"] or 1024)
+                    self.vec_index.ensure_dim(first_dim)
+                    self.vec_index.reset()
+                    ids = []
+                    vecs = []
+                    for r in rows:
+                        v = _unpack_vec_any(r["vec"], int(r["dim"] or first_dim))
+                        if v.shape[0] == first_dim:
+                            ids.append(int(r["item_id"]))
+                            vecs.append(v)
+                    if ids:
+                        self.vec_index.add_batch(ids, np.stack(vecs))
+                        self.vec_index.save(force=True)
+                else:
+                    self.vec_index.reset()
+        self._last_synced_model = target_model
 
     def start_background(self) -> None:
         if self._started:
@@ -1912,12 +2337,6 @@ class NewsManager:
 
     def wake(self) -> None:
         self._wake.set()
-
-    def _use_local_embed(self) -> bool:
-        return bool(self.config.data.get("news_local_embed", True))
-
-    def _use_local_rerank(self) -> bool:
-        return bool(self.config.data.get("news_local_rerank", True))
 
     def _dedup_window_sec(self) -> int:
         return max(1, int(self.config.data.get("news_dedup_window_hours") or 72)) * 3600
@@ -2104,23 +2523,35 @@ class NewsManager:
         return "\n".join(p for p in parts if p) or " "
 
     def _encode_vectors(self, texts: list[str], *, query: bool = False) -> tuple[np.ndarray, str, str]:
-        """Encode via local RTX 4070 BGE-M3 by default, falling back to cloud Embedding API if disabled/unavailable."""
-        if self._use_local_embed():
-            if self.local_engine.ensure_embedder():
-                vecs = self.local_engine.encode(texts, batch_size=48, max_length=384)
-                dev = self.local_engine._device
-                return vecs, self.local_engine.embed_model_name, f"local-{dev}"
+        """Encode via configured Cloud Embedding API (L2-normalized float32, parallel batches)."""
         ch = embed_mod.resolve(self.config.data)
         if not ch or not ch.get("api_key"):
-            raise RuntimeError(self.local_engine.last_error or "本地 BGE-M3 与云端 Embedding 均不可用")
+            raise RuntimeError("未配置可用的云端 Embedding API Key")
+        batch_sz = max(1, int(getattr(embed_mod, "BATCH", 16) or 16))
+        batches = [texts[i : i + batch_sz] for i in range(0, len(texts), batch_sz)]
         vecs_list: list[list[float]] = []
-        for i in range(0, len(texts), 16):
-            vecs_list.extend(embed_mod.embed_texts(ch, texts[i : i + 16], query=query))
+        if len(batches) <= 1:
+            for b in batches:
+                vecs_list.extend(embed_mod.embed_texts(ch, b, query=query))
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
+                futs = [pool.submit(embed_mod.embed_texts, ch, b, query=query) for b in batches]
+                for fut in futs:
+                    vecs_list.extend(fut.result())
         arr = np.asarray(vecs_list, dtype=np.float32)
         if arr.ndim == 2 and arr.shape[0] > 0:
             norms = np.linalg.norm(arr, axis=1, keepdims=True)
             arr = arr / np.where(norms > 1e-12, norms, 1.0)
         return arr, ch.get("model") or "", ch.get("id") or ""
+
+    def _encode_entity_texts(self, texts: list[str]) -> np.ndarray | None:
+        if not texts:
+            return None
+        try:
+            vecs, _m, _p = self._encode_vectors(texts, query=False)
+            return vecs
+        except Exception:
+            return None
 
     def _fts_doc_dict(self, r: dict) -> dict:
         return {
@@ -2150,7 +2581,9 @@ class NewsManager:
             sem_deduped = 0
             promoted = 0
             try:
-                target_model = self.local_engine.embed_model_name if self._use_local_embed() else ((embed_mod.resolve(self.config.data) or {}).get("model") or "")
+                self._sync_vec_index_model()
+                target_model = (embed_mod.resolve(self.config.data) or {}).get("model") or ""
+                active_cutoff = int(time.time()) - max(self._dedup_window_sec(), 7 * 86400)
                 with self.store.con() as c:
                     if item_ids is not None:
                         ids_clean = [int(x) for x in item_ids if int(x) > 0]
@@ -2174,10 +2607,11 @@ class NewsManager:
                                FROM news_items ni
                                LEFT JOIN news_emb ne ON ne.item_id = ni.id
                                WHERE ni.is_canonical = 1
+                                 AND ni.published_at >= ?
                                  AND (ne.item_id IS NULL OR ne.model != ?)
                                ORDER BY ni.published_at DESC, ni.id DESC
                                LIMIT ?""",
-                            (target_model, max(1, min(2000, int(limit or 500)))),
+                            (active_cutoff, target_model, max(1, min(2000, int(limit or 500)))),
                         ).fetchall()
 
                 if not rows:
@@ -2189,10 +2623,10 @@ class NewsManager:
                 if vecs.shape[0] != len(dicts):
                     return {"ok": False, "error": "向量返回条数不匹配", "embedded": 0}
 
-                # Ensure USearch dimension matches model
+                # Ensure USearch dimension matches cloud embedding model
                 dim = int(vecs.shape[1])
                 if dim != self.vec_index.ndim:
-                    self.vec_index = eng_mod.USearchVectorIndex(self.vec_index.path, ndim=dim, dtype="f16")
+                    self.vec_index.ensure_dim(dim)
 
                 window_sec = self._dedup_window_sec()
                 same_thresh, xlang_thresh = self._sem_thresholds()
@@ -2431,15 +2865,50 @@ class NewsManager:
                                 "row": dict(r),
                             }
 
-                # Step 2: L2 GPU BGE-M3 encoding + chronological cross-lingual dedup + USearch + Tantivy
+                # Step 2: L2 Cloud Embedding encoding (reusing cached target_model vectors + active window encoding)
                 canon_list = list(canon_meta.values())
-                texts = [self._build_embed_text(x["row"]) for x in canon_list]
-                vecs, model_name, prov_id = self._encode_vectors(texts, query=False)
-                dim = int(vecs.shape[1]) if vecs.ndim == 2 and vecs.shape[0] > 0 else 1024
-                if dim != self.vec_index.ndim:
-                    self.vec_index = eng_mod.USearchVectorIndex(self.vec_index.path, ndim=dim, dtype="f16")
-
+                emb_ch = embed_mod.resolve(self.config.data) or {}
+                model_name = emb_ch.get("model") or ""
+                prov_id = emb_ch.get("id") or ""
                 window_sec = self._dedup_window_sec()
+                active_cutoff = int(time.time()) - max(window_sec, 7 * 86400)
+
+                cached_vecs: dict[int, np.ndarray] = {}
+                dim = 1024
+                if model_name:
+                    with self.store.con() as c_emb:
+                        for er in c_emb.execute(
+                            "SELECT item_id, dim, vec FROM news_emb WHERE model = ?",
+                            (model_name,),
+                        ).fetchall():
+                            d_val = int(er["dim"] or 1024)
+                            v_arr = _unpack_vec_any(er["vec"], d_val)
+                            if v_arr.shape[0] == d_val:
+                                dim = d_val
+                                cached_vecs[int(er["item_id"])] = v_arr
+
+                need_embed_metas = [
+                    m for m in canon_list
+                    if m["id"] not in cached_vecs and m["published_at"] >= active_cutoff
+                ]
+                if len(need_embed_metas) > 640:
+                    need_embed_metas = sorted(need_embed_metas, key=lambda x: x["published_at"], reverse=True)[:640]
+                if need_embed_metas and model_name and emb_ch.get("api_key"):
+                    try:
+                        new_vecs, model_name, prov_id = self._encode_vectors(
+                            [self._build_embed_text(x["row"]) for x in need_embed_metas],
+                            query=False,
+                        )
+                        if new_vecs.ndim == 2 and new_vecs.shape[0] == len(need_embed_metas):
+                            dim = int(new_vecs.shape[1])
+                            for m, v_arr in zip(need_embed_metas, new_vecs):
+                                cached_vecs[m["id"]] = v_arr
+                    except Exception as e:
+                        self.last_error = str(e)
+
+                self.vec_index.ensure_dim(dim)
+                self.vec_index.reset()
+
                 same_thresh, xlang_thresh = self._sem_thresholds()
                 l2_deduped = 0
                 l2_xlang = 0
@@ -2448,17 +2917,19 @@ class NewsManager:
                 surviving_fts: dict[int, dict] = {}
 
                 with self.store._write_lock, self.store.con() as c:
-                    for meta, vec in zip(canon_list, vecs):
+                    c.execute("DELETE FROM news_emb")
+                    for meta in canon_list:
                         iid = meta["id"]
                         pub_ts = meta["published_at"]
                         lang = meta["lang"]
                         q_score = meta["quality_score"]
                         title = meta["title_orig"]
                         is_tpl = eng_mod.is_template_title(title)
+                        vec = cached_vecs.get(iid)
 
                         matched_cand = None
                         matched_xlang = False
-                        if len(self.vec_index) > 0:
+                        if vec is not None and len(self.vec_index) > 0:
                             hits = self.vec_index.search(vec, k=10)
                             for hk, hs in hits:
                                 if hs < min(same_thresh, xlang_thresh):
@@ -2525,15 +2996,17 @@ class NewsManager:
                                     l2_xlang += 1
                                 continue
 
-                        c.execute(
-                            "INSERT OR REPLACE INTO news_emb (item_id, dim, vec, model, provider_id) VALUES (?, ?, ?, ?, ?)",
-                            (iid, dim, _pack_f16(vec), model_name, prov_id),
-                        )
-                        self.vec_index.add(iid, vec)
+                        if vec is not None and model_name:
+                            c.execute(
+                                "INSERT OR REPLACE INTO news_emb (item_id, dim, vec, model, provider_id) VALUES (?, ?, ?, ?, ?)",
+                                (iid, dim, _pack_f16(vec), model_name, prov_id),
+                            )
+                            self.vec_index.add(iid, vec)
                         active_canon[iid] = meta
                         surviving_fts[iid] = self._fts_doc_dict(meta["row"])
 
                 self.vec_index.save(force=True)
+                self._last_synced_model = model_name
                 self.fts_index.upsert_batch(list(surviving_fts.values()))
                 self.store.warm_sim_index(window_hours=int(window_sec // 3600))
 
@@ -2560,14 +3033,20 @@ class NewsManager:
             finally:
                 self.embedding = False
 
-    def _rebuild_entity_vec_index(self) -> int:
-        if not self._use_local_embed() or not self.local_engine.ensure_embedder():
+    def _rebuild_entity_vec_index(self, max_entities: int = 400) -> int:
+        emb_ch = embed_mod.resolve(self.config.data)
+        if not emb_ch or not emb_ch.get("api_key"):
             return 0
         with self.store.con() as c:
-            erows = c.execute("SELECT id, canonical_name, aliases_json FROM news_entities").fetchall()
+            erows = c.execute(
+                """SELECT id, canonical_name, aliases_json
+                   FROM news_entities
+                   ORDER BY mention_count DESC, updated_at DESC
+                   LIMIT ?""",
+                (max(32, int(max_entities or 400)),),
+            ).fetchall()
         if not erows:
             return 0
-        self.entity_vec_index.reset()
         ids = []
         texts = []
         for er in erows:
@@ -2577,14 +3056,34 @@ class NewsManager:
                 lbl = f"{lbl} ({', '.join(str(a) for a in aliases[:4])})"
             ids.append(int(er["id"]))
             texts.append(lbl)
-        vecs = self.local_engine.encode(texts, batch_size=64, max_length=64)
+        try:
+            vecs, model_name, _p = self._encode_vectors(texts, query=False)
+        except Exception:
+            return 0
+        if vecs.ndim != 2 or vecs.shape[0] != len(ids):
+            return 0
+        self.entity_vec_index.ensure_dim(int(vecs.shape[1]))
+        self.entity_vec_index.reset()
         self.entity_vec_index.add_batch(ids, vecs)
         self.entity_vec_index.save(force=True)
+        try:
+            with open(os.path.join(self.data_dir, "entity_vec.model"), "w", encoding="utf-8") as f:
+                f.write(model_name)
+        except OSError:
+            pass
         return len(ids)
 
-    def prune_old_data(self, dup_content_days: int = 14) -> dict:
-        """Keep SQLite lean over 100+ days: strip bulky content_orig from old folded duplicates."""
-        cutoff = int(time.time()) - max(1, int(dup_content_days)) * 86400
+    def prune_old_data(self, dup_content_days: int = 14, entity_ttl_days: int = 7) -> dict:
+        """Keep SQLite and RAM lean: strip old folded dup bodies and prune stale 1-hit / low-freq EVENT noise entities."""
+        now = int(time.time())
+        cutoff = now - max(1, int(dup_content_days)) * 86400
+        ent_cutoff = now - max(1, int(entity_ttl_days)) * 86400
+        protected = {
+            str(g.get("zh") or "").strip().lower()
+            for g in (self._glossary_list() + DEFAULT_GLOSSARY)
+            if isinstance(g, dict) and g.get("zh")
+        }
+        pruned_entities = 0
         with self.store._write_lock, self.store.con() as c:
             cur = c.execute(
                 """UPDATE news_items
@@ -2592,7 +3091,42 @@ class NewsManager:
                    WHERE is_canonical = 0 AND starred = 0 AND published_at < ? AND LENGTH(content_orig) > 0""",
                 (cutoff,),
             )
-            return {"pruned_dup_bodies": int(cur.rowcount or 0)}
+            pruned_bodies = int(cur.rowcount or 0)
+
+            cand_rows = c.execute(
+                """SELECT ne.id, ne.canonical_name
+                   FROM news_entities ne
+                   WHERE (
+                       (ne.mention_count <= 1 AND ne.updated_at < ?)
+                       OR (ne.entity_type = 'EVENT' AND ne.mention_count < 5 AND ne.updated_at < ?)
+                   )
+                   AND NOT EXISTS (
+                       SELECT 1 FROM news_item_entities nie
+                       JOIN news_items ni ON ni.id = nie.item_id
+                       WHERE nie.entity_id = ne.id AND ni.starred = 1
+                   )""",
+                (ent_cutoff, ent_cutoff),
+            ).fetchall()
+            del_ids = [
+                int(r["id"])
+                for r in cand_rows
+                if str(r["canonical_name"] or "").strip().lower() not in protected
+            ]
+            for i in range(0, len(del_ids), 500):
+                chunk = del_ids[i : i + 500]
+                ph = ",".join("?" * len(chunk))
+                c.execute(f"DELETE FROM news_item_entities WHERE entity_id IN ({ph})", chunk)
+                c.execute(f"DELETE FROM news_entities WHERE id IN ({ph})", chunk)
+            pruned_entities = len(del_ids)
+            if pruned_entities > 0:
+                c.execute("DELETE FROM news_item_entities WHERE entity_id NOT IN (SELECT id FROM news_entities)")
+
+        if pruned_entities > 0:
+            with self.store._ent_cache_lock:
+                self.store._ent_cache_loaded = False
+                self.store._ent_by_id.clear()
+                self.store._ent_alias_index.clear()
+        return {"pruned_dup_bodies": pruned_bodies, "pruned_entities": pruned_entities}
 
     def _glossary_prompt(self) -> str:
         items = self.config.data.get("news_glossary")
@@ -2612,6 +3146,43 @@ class NewsManager:
         items = self.config.data.get("news_glossary")
         return items if isinstance(items, list) and items else DEFAULT_GLOSSARY
 
+    def _glossary_prompt_for_texts(self, texts: list[str]) -> str:
+        """Only inject glossary terms that actually appear in the current batch (cuts ~50-65% prompt tokens)."""
+        hay = "\n".join(texts).lower()
+        if not hay.strip():
+            return ""
+        lines: list[str] = []
+        for g in self._glossary_list():
+            if not isinstance(g, dict):
+                continue
+            t = str(g.get("term") or "").strip()
+            z = str(g.get("zh") or "").strip()
+            if not (t and z):
+                continue
+            if t.lower() in hay or z.lower() in hay:
+                lines.append(f"{t}={z}")
+                if len(lines) >= 24:
+                    break
+        return ("\n术语规范：" + "；".join(lines)) if lines else ""
+
+    def _refresh_fts_for_ids(self, item_ids: list[int]) -> None:
+        """Refresh Rust Tantivy BM25 locally after L1 translation/NER (zero cloud Embedding cost)."""
+        ids_clean = [int(x) for x in item_ids if int(x) > 0]
+        if not ids_clean or not self.fts_index.available:
+            return
+        ph = ",".join("?" for _ in ids_clean)
+        with self.store.con() as c:
+            rows = c.execute(
+                f"""SELECT id, feed_name, category, lang, title_orig, summary_orig,
+                           title_zh, summary_zh, entities_json, published_at
+                    FROM news_items
+                    WHERE is_canonical = 1 AND id IN ({ph})""",
+                ids_clean,
+            ).fetchall()
+        docs = [self._fts_doc_dict(dict(r)) for r in rows]
+        if docs:
+            self.fts_index.upsert_batch(docs)
+
     def _match_zh_glossary_entities(self, title: str, summary: str) -> list[dict]:
         hay = f"{title} {summary}".lower()
         found: list[dict] = []
@@ -2628,132 +3199,512 @@ class NewsManager:
                 found.append({"name": zh, "type": "ORG", "alias": term})
         return found[:4]
 
-    def translate_pending(self, limit: int = 24) -> dict:
+    @staticmethod
+    def _compact_summary(title: str, summary: str, max_len: int = 280) -> str:
+        t = (title or "").strip()
+        s = (summary or "").strip()
+        if not s:
+            return ""
+        if s.lower() == t.lower():
+            return ""
+        if t and s.lower().startswith(t.lower()):
+            s = s[len(t):].lstrip(" -:：—|·,，.。")
+        return s[:max_len].strip()
+
+    @staticmethod
+    def _parse_sent(raw_val) -> str:
+        s = str(raw_val or "neutral").strip().lower()
+        if s in ("bullish", "b", "+"):
+            return "bullish"
+        if s in ("bearish", "s", "-"):
+            return "bearish"
+        return "neutral"
+
+    def _ui_lang(self) -> str:
+        raw = str((self.config.data or {}).get("ui_language") or "").strip().lower()
+        return "en" if raw.startswith("en") else "zh"
+
+    def translate_missing_entities_en(self, limit: int = 60) -> int:
+        """Backfill English canonical_name_en for existing CJK entities (glossary first, then compact LLM batch)."""
+        with self.store.con() as c:
+            rows = c.execute(
+                """SELECT id, canonical_name, entity_type, aliases_json
+                   FROM news_entities
+                   WHERE (canonical_name_en IS NULL OR canonical_name_en='')
+                     AND canonical_name != ''
+                   ORDER BY mention_count DESC, id DESC
+                   LIMIT ?""",
+                (max(1, min(120, int(limit or 60))),),
+            ).fetchall()
+        if not rows:
+            return 0
+
+        gl_en_map: dict[str, str] = {}
+        for g in (self._glossary_list() + DEFAULT_GLOSSARY):
+            if not isinstance(g, dict):
+                continue
+            term = str(g.get("term") or "").strip()
+            zh = str(g.get("zh") or "").strip()
+            note = str(g.get("note") or "").strip()
+            if term and zh:
+                en_pick = term if (not _CJK_RE.search(term) and not _CYRILLIC_RE.search(term)) else (
+                    note if (note and not _CJK_RE.search(note) and not _CYRILLIC_RE.search(note)) else ""
+                )
+                if en_pick:
+                    gl_en_map[zh.lower()] = en_pick
+                    gl_en_map[term.lower()] = en_pick
+
+        direct_updates: list[tuple[str, int]] = []
+        need_llm: dict[str, str] = {}
+        for r in rows:
+            eid = int(r["id"])
+            cname = str(r["canonical_name"] or "").strip()
+            if not cname:
+                continue
+            if not _CJK_RE.search(cname) and not _CYRILLIC_RE.search(cname):
+                direct_updates.append((cname, eid))
+                continue
+            hit = gl_en_map.get(cname.lower())
+            if not hit:
+                for al in _safe_json_list(r["aliases_json"]):
+                    als = str(al or "").strip()
+                    if len(als) >= 2 and not _CJK_RE.search(als) and not _CYRILLIC_RE.search(als):
+                        hit = als
+                        break
+            if hit:
+                direct_updates.append((hit, eid))
+            else:
+                need_llm[str(eid)] = f"{cname} ({r['entity_type'] or 'ORG'})"
+
+        if need_llm:
+            ch = resolve_news_llm(self.config.data)
+            if ch:
+                try:
+                    sys_p = (
+                        "Translate each financial/geopolitical entity name to its standard concise English name "
+                        "(e.g. 美联储->Federal Reserve, 英伟达->NVIDIA, 俄罗斯->Russia, 黄金->Gold). "
+                        "Return ONLY a strict JSON object mapping the exact string IDs to English names."
+                    )
+                    raw = _call_llm(
+                        ch, sys_p, json.dumps(need_llm, ensure_ascii=False),
+                        timeout=30.0, usage_db=self.store.db_path, usage_source="entity_en",
+                    )
+                    parsed = _extract_json_payload(raw)
+                    if isinstance(parsed, dict):
+                        for k, v in parsed.items():
+                            en_v = str(v or "").strip()
+                            if en_v and str(k).isdigit():
+                                direct_updates.append((en_v, int(k)))
+                except Exception:
+                    pass
+
+        if not direct_updates:
+            return 0
+        with self.store._write_lock, self.store.con() as c:
+            for en_name, eid in direct_updates:
+                c.execute("UPDATE news_entities SET canonical_name_en=? WHERE id=?", (en_name, eid))
+                with self.store._ent_cache_lock:
+                    rec = self.store._ent_by_id.get(eid)
+                    if rec:
+                        rec["canonical_name_en"] = en_name
+                        self.store._ent_alias_index[en_name.lower()] = eid
+        self.store._invalidate_read_caches()
+        return len(direct_updates)
+
+    def translate_pending(self, limit: int = 32) -> dict:
         ch = resolve_news_llm(self.config.data)
         if not ch:
-            return {"ok": False, "error": "未配置可用的大模型 API，请先在设置中填写 API Key"}
-        pending = self.store.get_pending_l1(limit=limit)
+            return {"ok": False, "error": "未配置可用的大模型 API，请先在设置中填写 API Key" if self._ui_lang() == "zh" else "No LLM API configured. Please add an API key in Settings."}
+
+        # Pre-LLM L2 semantic dedup: fold cross-lingual duplicates BEFORE spending LLM tokens
+        if embed_mod.resolve(self.config.data):
+            try:
+                self.embed_pending(limit=max(64, int(limit or 32) * 2))
+            except Exception:
+                pass
+
+        ui_lang = self._ui_lang()
+        pending = self.store.get_pending_l1(limit=limit, target_lang=ui_lang)
         if not pending:
+            if ui_lang == "en":
+                try:
+                    self.translate_missing_entities_en(limit=60)
+                except Exception:
+                    pass
             return {"ok": True, "translated": 0}
 
         self.translating = True
         translated = 0
         updated_ids: list[int] = []
         glossary = self._glossary_list()
-        local_eng = self.local_engine if (self._use_local_embed() and self.local_engine._emb_model is not None) else None
+        embed_fn = self._encode_entity_texts if embed_mod.resolve(self.config.data) else None
         try:
-            zh_updates = []
-            todo = []
+            if ui_lang == "en":
+                en_todo = [it for it in pending if it["lang"] == "en"]
+                other_todo = [it for it in pending if it["lang"] != "en"]
+
+                # 1) English news in EN mode: NEVER translate! Lightweight English NER/sentiment/impact/conflict only.
+                if en_todo:
+                    en_base_prompt = (
+                        "Financial & geopolitical news wire analyzer. Return ONLY a strict JSON array, no explanation.\n"
+                        "Format per item: {\"id\":number,\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"tag\"],"
+                        "\"en\":[{\"n\":\"Canonical English Entity\",\"t\":\"ORG|PER|LOC|ASSET\",\"s\":\"b|s|n\"}]}\n"
+                        "Rules: st/s: b=bullish, s=bearish, n=neutral; cl: 0=normal 3=tariffs/sanctions 5=major conflict (omit 0); "
+                        "tg: 1-3 tags; en: up to 3 trackable proper nouns (country/institution/company/key person/asset/commodity), "
+                        "NO generic nouns or temporary event phrases, normalize variants to main entity, return [] if none."
+                    )
+                    for i in range(0, len(en_todo), 20):
+                        batch = en_todo[i : i + 20]
+                        payload = []
+                        for x in batch:
+                            t_txt = (x["title_orig"] or "").strip()
+                            s_txt = self._compact_summary(t_txt, x["summary_orig"] or "", max_len=240)
+                            row_in = {"id": x["id"], "t": t_txt}
+                            if s_txt:
+                                row_in["s"] = s_txt
+                            payload.append(row_in)
+                        by_id: dict[int, dict] = {}
+                        try:
+                            raw = _call_llm(
+                                ch, en_base_prompt, json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                                timeout=50.0, usage_db=self.store.db_path, usage_source="news_en",
+                            )
+                            arr = _extract_json_payload(raw)
+                            if isinstance(arr, list):
+                                by_id = {int(x["id"]): x for x in arr if isinstance(x, dict) and x.get("id") is not None}
+                        except Exception as e:
+                            self.last_error = str(e)
+
+                        en_updates = []
+                        ent_jobs: list[tuple[int, list, str]] = []
+                        for src in batch:
+                            res = by_id.get(int(src["id"]))
+                            if res:
+                                sent = self._parse_sent(res.get("st") or res.get("sentiment"))
+                                try:
+                                    imp = max(1, min(5, int(res.get("im") or res.get("impact") or 2)))
+                                except (TypeError, ValueError):
+                                    imp = 2
+                                cl_raw = res.get("cl") if res.get("cl") is not None else res.get("conflict_level")
+                                try:
+                                    cl_val = max(0, min(5, int(cl_raw))) if cl_raw is not None else 0
+                                except (TypeError, ValueError):
+                                    cl_val = 0
+                                tg_raw = res.get("tg") if res.get("tg") is not None else res.get("tags")
+                                tags = [str(t).strip() for t in (tg_raw or []) if str(t).strip()][:4]
+                                ents = res.get("en") if isinstance(res.get("en"), list) else (
+                                    res.get("entities") if isinstance(res.get("entities"), list) else []
+                                )
+                                for ee in ents:
+                                    if isinstance(ee, dict) and ee.get("n") and not ee.get("ne"):
+                                        ee["ne"] = ee["n"]
+                            else:
+                                sent, imp, cl_val, tags, ents = "neutral", 2, -1, [], []
+                            en_updates.append({
+                                "id": src["id"],
+                                "title_en": src["title_orig"],
+                                "summary_en": src["summary_orig"],
+                                "sentiment": sent,
+                                "impact": imp,
+                                "conflict_level": cl_val,
+                                "tags": tags,
+                                "l1_status": "done",
+                            })
+                            if ents and imp >= 2:
+                                ent_jobs.append((int(src["id"]), ents, sent))
+                        translated += self.store.save_l1_batch(en_updates)
+                        updated_ids.extend(int(u["id"]) for u in en_updates)
+                        for iid, ents, sent in ent_jobs:
+                            self.store.upsert_item_entities(
+                                iid, ents, sent, glossary,
+                                entity_vec_index=self.entity_vec_index, embed_fn=embed_fn,
+                            )
+
+                # 2) Non-English news in EN mode: translate to concise English + extract English entities
+                if other_todo:
+                    to_en_prompt = (
+                        "Multilingual financial & geopolitical intelligence translator. Translate each item accurately into concise English, "
+                        "and extract core entities & sentiment. Return ONLY a strict JSON array, no explanation.\n"
+                        "Format per item: {\"id\":number,\"te\":\"English Headline\",\"se\":\"1-sentence English summary\","
+                        "\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"tag\"],"
+                        "\"en\":[{\"n\":\"Canonical English Entity\",\"t\":\"ORG|PER|LOC|ASSET\",\"a\":\"Original Name\",\"s\":\"b|s|n\"}]}\n"
+                        "Rules: st/s: b=bullish, s=bearish, n=neutral; cl: 0=normal 1=watch 2=disruption 3=tariffs/sanctions 4=escalation 5=major conflict (omit 0); "
+                        "tg: 1-3 tags; en: up to 3 trackable proper nouns, NO generic nouns or temporary event phrases, omit `a` if same as `n`."
+                    )
+                    for i in range(0, len(other_todo), 16):
+                        batch = other_todo[i : i + 16]
+                        payload = []
+                        for x in batch:
+                            t_txt = (x["title_orig"] or "").strip()
+                            s_txt = self._compact_summary(t_txt, x["summary_orig"] or "", max_len=280)
+                            row_in = {"id": x["id"], "l": x["lang"], "t": t_txt}
+                            if s_txt:
+                                row_in["s"] = s_txt
+                            payload.append(row_in)
+                        try:
+                            raw = _call_llm(
+                                ch, to_en_prompt, json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                                timeout=65.0, usage_db=self.store.db_path, usage_source="news_to_en",
+                            )
+                            arr = _extract_json_payload(raw)
+                            if not isinstance(arr, list):
+                                continue
+                            by_id = {int(x["id"]): x for x in arr if isinstance(x, dict) and x.get("id") is not None}
+                            updates = []
+                            ent_jobs = []
+                            for src in batch:
+                                res = by_id.get(int(src["id"]))
+                                if not res:
+                                    continue
+                                sent = self._parse_sent(res.get("st") or res.get("sentiment"))
+                                try:
+                                    imp = max(1, min(5, int(res.get("im") or res.get("impact") or 2)))
+                                except (TypeError, ValueError):
+                                    imp = 2
+                                cl_raw = res.get("cl") if res.get("cl") is not None else res.get("conflict_level")
+                                try:
+                                    cl_val = max(0, min(5, int(cl_raw))) if cl_raw is not None else 0
+                                except (TypeError, ValueError):
+                                    cl_val = 0
+                                tg_raw = res.get("tg") if res.get("tg") is not None else res.get("tags")
+                                tags = [str(t).strip() for t in (tg_raw or []) if str(t).strip()][:5]
+                                te = str(res.get("te") or res.get("title_en") or src["title_orig"]).strip()
+                                se = str(res.get("se") or res.get("summary_en") or src["summary_orig"]).strip()
+                                upd = {
+                                    "id": src["id"],
+                                    "title_en": te,
+                                    "summary_en": se,
+                                    "sentiment": sent,
+                                    "impact": imp,
+                                    "conflict_level": cl_val,
+                                    "tags": tags,
+                                    "l1_status": "done",
+                                }
+                                if src["lang"] == "zh":
+                                    upd["title_zh"] = src["title_orig"]
+                                    upd["summary_zh"] = src["summary_orig"]
+                                updates.append(upd)
+                                ents = res.get("en") if isinstance(res.get("en"), list) else (
+                                    res.get("entities") if isinstance(res.get("entities"), list) else []
+                                )
+                                for ee in ents:
+                                    if isinstance(ee, dict) and ee.get("n") and not ee.get("ne"):
+                                        ee["ne"] = ee["n"]
+                                if ents and imp >= 2:
+                                    ent_jobs.append((int(src["id"]), ents, sent))
+                            translated += self.store.save_l1_batch(updates)
+                            updated_ids.extend(int(u["id"]) for u in updates)
+                            for iid, ents, sent in ent_jobs:
+                                self.store.upsert_item_entities(
+                                    iid, ents, sent, glossary,
+                                    entity_vec_index=self.entity_vec_index, embed_fn=embed_fn,
+                                )
+                        except Exception as e:
+                            self.last_error = str(e)
+
+                try:
+                    self.translate_missing_entities_en(limit=40)
+                except Exception:
+                    pass
+
+                if updated_ids:
+                    try:
+                        self._refresh_fts_for_ids(updated_ids)
+                    except Exception:
+                        pass
+                return {"ok": True, "translated": translated}
+
+            zh_todo = []
+            foreign_todo = []
             for it in pending:
                 if it["lang"] == "zh":
-                    zh_updates.append({
-                        "id": it["id"],
-                        "title_zh": it["title_orig"],
-                        "summary_zh": it["summary_orig"],
-                        "sentiment": "neutral",
-                        "impact": 2,
-                        "tags": [],
-                        "l1_status": "done",
-                    })
+                    zh_todo.append(it)
                 else:
-                    todo.append(it)
-            if zh_updates:
-                translated += self.store.save_l1_batch(zh_updates)
-                for zu in zh_updates:
-                    updated_ids.append(int(zu["id"]))
-                    ents = self._match_zh_glossary_entities(zu["title_zh"], zu["summary_zh"])
-                    if ents:
-                        self.store.upsert_item_entities(
-                            zu["id"], ents, "neutral", glossary,
-                            entity_vec_index=self.entity_vec_index, local_engine=local_eng,
-                        )
+                    foreign_todo.append(it)
 
-            sys_prompt = (
-                "你是资深中/英/俄/日多语种金融与地缘情报翻译官。"
-                "请将输入的每条新闻翻译为准确、专业、简洁的简体中文，并同步抽取实体、情绪、冲突烈度与各实体独立利多/利空方向。"
-                "严格只返回 JSON 数组，不要输出任何额外解释。"
-                "\n每项格式：{\"id\": 数字, \"title_zh\": \"中文标题\", \"summary_zh\": \"1-2句中文核心导语\", "
-                "\"sentiment\": \"bullish|bearish|neutral\", \"impact\": 1到5整数, \"conflict_level\": 0到5整数, "
-                "\"tags\": [\"标签1\", \"标签2\"], "
-                "\"entities\": [{\"name\": \"规范中文实体名\", \"type\": \"ORG|PER|LOC|ASSET|EVENT\", \"alias\": \"原文实体名\", \"stance\": \"bullish|bearish|neutral\"}]}"
-                "\n注意：conflict_level 0=常态财经, 1=轻度关注, 2=风险扰动, 3=关税/制裁摩擦, 4=烈度升级/袭击, 5=重大军事冲突/封锁；"
-                "entities 每条最多抽取 4 个最核心实体，并为每个实体(尤其是金融资产/大宗商品)标注独立的 stance(利多bullish/利空bearish/中性neutral)。"
-                + self._glossary_prompt()
-            )
-            for i in range(0, len(todo), 8):
-                batch = todo[i : i + 8]
-                payload = [
-                    {
-                        "id": x["id"],
-                        "lang": x["lang"],
-                        "title": x["title_orig"],
-                        "summary": (x["summary_orig"] or "")[:450],
-                    }
-                    for x in batch
-                ]
-                try:
-                    raw = _call_llm(ch, sys_prompt, json.dumps(payload, ensure_ascii=False), timeout=55.0)
-                    arr = _extract_json_payload(raw)
-                    if not isinstance(arr, list):
-                        continue
-                    by_id = {int(x["id"]): x for x in arr if isinstance(x, dict) and x.get("id") is not None}
-                    updates = []
+            # 1) Chinese news: ultra-lightweight NER/sentiment/impact/conflict batch (NO translation tokens!)
+            if zh_todo:
+                zh_base_prompt = (
+                    "金融与地缘快讯分析器。仅返回严格 JSON 数组，禁止解释。\n"
+                    "每项格式：{\"id\":数字,\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"标签\"],"
+                    "\"en\":[{\"n\":\"规范中文实体名\",\"t\":\"ORG|PER|LOC|ASSET\",\"s\":\"b|s|n\"}]}\n"
+                    "规则：st/s 中 b=利多 s=利空 n=中性；cl 0=常态 3=关税制裁 5=重大冲突(0可省)；"
+                    "tg 1-3个(临时事件放tg)；en 最多3个长期可追踪的专有名词(国家/核心机构/公司/重要人物/金融资产商品)，"
+                    "严禁抽泛指普通名词(如事故/火灾/设备/数据库)或自造事件短语，衍生词归到主主体(如特朗普政府->特朗普)，无核心主体返回[]。"
+                )
+                for i in range(0, len(zh_todo), 20):
+                    batch = zh_todo[i : i + 20]
+                    payload = []
+                    batch_texts = []
+                    for x in batch:
+                        t_txt = (x["title_orig"] or "").strip()
+                        s_txt = self._compact_summary(t_txt, x["summary_orig"] or "", max_len=240)
+                        row_in = {"id": x["id"], "t": t_txt}
+                        if s_txt:
+                            row_in["s"] = s_txt
+                        payload.append(row_in)
+                        batch_texts.append(f"{t_txt} {s_txt}")
+                    by_id: dict[int, dict] = {}
+                    try:
+                        gloss = self._glossary_prompt_for_texts(batch_texts).strip()
+                        user_body = (gloss + "\n" if gloss else "") + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                        raw = _call_llm(
+                            ch,
+                            zh_base_prompt,
+                            user_body,
+                            timeout=50.0,
+                            usage_db=self.store.db_path,
+                            usage_source="news_zh",
+                        )
+                        arr = _extract_json_payload(raw)
+                        if isinstance(arr, list):
+                            by_id = {int(x["id"]): x for x in arr if isinstance(x, dict) and x.get("id") is not None}
+                    except Exception as e:
+                        self.last_error = str(e)
+
+                    zh_updates = []
                     ent_jobs: list[tuple[int, list, str]] = []
                     for src in batch:
                         res = by_id.get(int(src["id"]))
-                        if not res:
-                            continue
-                        sent = str(res.get("sentiment") or "neutral").lower()
-                        if sent not in ("bullish", "bearish", "neutral"):
-                            sent = "neutral"
-                        try:
-                            imp = max(1, min(5, int(res.get("impact") or 2)))
-                        except (TypeError, ValueError):
-                            imp = 2
-                        cl_val = -1
-                        if res.get("conflict_level") is not None:
+                        if res:
+                            sent = self._parse_sent(res.get("st") or res.get("sentiment"))
                             try:
-                                cl_val = max(0, min(5, int(res.get("conflict_level"))))
+                                imp = max(1, min(5, int(res.get("im") or res.get("impact") or 2)))
                             except (TypeError, ValueError):
-                                cl_val = -1
-                        tags = [str(t).strip() for t in (res.get("tags") or []) if str(t).strip()][:5]
-                        updates.append({
+                                imp = 2
+                            cl_raw = res.get("cl") if res.get("cl") is not None else res.get("conflict_level")
+                            try:
+                                cl_val = max(0, min(5, int(cl_raw))) if cl_raw is not None else 0
+                            except (TypeError, ValueError):
+                                cl_val = 0
+                            tg_raw = res.get("tg") if res.get("tg") is not None else res.get("tags")
+                            tags = [str(t).strip() for t in (tg_raw or []) if str(t).strip()][:4]
+                            ents = res.get("en") if isinstance(res.get("en"), list) else (
+                                res.get("entities") if isinstance(res.get("entities"), list) else []
+                            )
+                        else:
+                            sent, imp, cl_val, tags = "neutral", 2, -1, []
+                            ents = self._match_zh_glossary_entities(src["title_orig"], src["summary_orig"])
+                        zh_updates.append({
                             "id": src["id"],
-                            "title_zh": str(res.get("title_zh") or src["title_orig"]).strip(),
-                            "summary_zh": str(res.get("summary_zh") or src["summary_orig"]).strip(),
+                            "title_zh": src["title_orig"],
+                            "summary_zh": src["summary_orig"],
                             "sentiment": sent,
                             "impact": imp,
                             "conflict_level": cl_val,
                             "tags": tags,
                             "l1_status": "done",
                         })
-                        ents = res.get("entities") if isinstance(res.get("entities"), list) else []
-                        if ents:
+                        if ents and imp >= 2:
+                            ent_jobs.append((int(src["id"]), ents, sent))
+                    translated += self.store.save_l1_batch(zh_updates)
+                    updated_ids.extend(int(u["id"]) for u in zh_updates)
+                    for iid, ents, sent in ent_jobs:
+                        self.store.upsert_item_entities(
+                            iid, ents, sent, glossary,
+                            entity_vec_index=self.entity_vec_index, embed_fn=embed_fn,
+                        )
+
+            # 2) Foreign news: batch-16 compact translation + NER + scoring + dynamic glossary
+            base_sys_prompt = (
+                "中/英/俄/日金融与地缘情报翻译官。将每条新闻精准译为简洁简体中文，并抽取核心实体与情绪。仅返回严格 JSON 数组，禁止解释。\n"
+                "每项格式：{\"id\":数字,\"tz\":\"中文标题\",\"sz\":\"1句中文核心导语\",\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,"
+                "\"tg\":[\"标签\"],\"en\":[{\"n\":\"规范中文实体名\",\"t\":\"ORG|PER|LOC|ASSET\",\"a\":\"原文名\",\"s\":\"b|s|n\"}]}\n"
+                "规则：st/s 中 b=利多 s=利空 n=中性；cl 0=常态 1=关注 2=扰动 3=关税制裁 4=升级袭击 5=重大冲突(0可省)；"
+                "tg 1-3个(事件名称放tg)；en 最多3个长期可追踪的专有名词(国家/核心机构/公司/重要人物/金融资产商品)，"
+                "严禁抽泛指普通名词(如锅炉房/数据库/事故/装备)或临时事件短语，衍生词归到主主体，地方杂闻或无核心主体时返回[]，a与n相同时可省。"
+            )
+            for i in range(0, len(foreign_todo), 16):
+                batch = foreign_todo[i : i + 16]
+                payload = []
+                batch_texts = []
+                for x in batch:
+                    t_txt = (x["title_orig"] or "").strip()
+                    s_txt = self._compact_summary(t_txt, x["summary_orig"] or "", max_len=280)
+                    row_in = {"id": x["id"], "l": x["lang"], "t": t_txt}
+                    if s_txt:
+                        row_in["s"] = s_txt
+                    payload.append(row_in)
+                    batch_texts.append(f"{t_txt} {s_txt}")
+                try:
+                    gloss = self._glossary_prompt_for_texts(batch_texts).strip()
+                    user_body = (gloss + "\n" if gloss else "") + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                    raw = _call_llm(
+                        ch,
+                        base_sys_prompt,
+                        user_body,
+                        timeout=65.0,
+                        usage_db=self.store.db_path,
+                        usage_source="news_foreign",
+                    )
+                    arr = _extract_json_payload(raw)
+                    if not isinstance(arr, list):
+                        continue
+                    by_id = {int(x["id"]): x for x in arr if isinstance(x, dict) and x.get("id") is not None}
+                    updates = []
+                    ent_jobs = []
+                    for src in batch:
+                        res = by_id.get(int(src["id"]))
+                        if not res:
+                            continue
+                        sent = self._parse_sent(res.get("st") or res.get("sentiment"))
+                        try:
+                            imp = max(1, min(5, int(res.get("im") or res.get("impact") or 2)))
+                        except (TypeError, ValueError):
+                            imp = 2
+                        cl_raw = res.get("cl") if res.get("cl") is not None else res.get("conflict_level")
+                        try:
+                            cl_val = max(0, min(5, int(cl_raw))) if cl_raw is not None else 0
+                        except (TypeError, ValueError):
+                            cl_val = 0
+                        tg_raw = res.get("tg") if res.get("tg") is not None else res.get("tags")
+                        tags = [str(t).strip() for t in (tg_raw or []) if str(t).strip()][:5]
+                        tz = str(res.get("tz") or res.get("title_zh") or src["title_orig"]).strip()
+                        sz = str(res.get("sz") or res.get("summary_zh") or src["summary_orig"]).strip()
+                        upd_zh = {
+                            "id": src["id"],
+                            "title_zh": tz,
+                            "summary_zh": sz,
+                            "sentiment": sent,
+                            "impact": imp,
+                            "conflict_level": cl_val,
+                            "tags": tags,
+                            "l1_status": "done",
+                        }
+                        if src["lang"] == "en":
+                            upd_zh["title_en"] = src["title_orig"]
+                            upd_zh["summary_en"] = src["summary_orig"]
+                        updates.append(upd_zh)
+                        ents = res.get("en") if isinstance(res.get("en"), list) else (
+                            res.get("entities") if isinstance(res.get("entities"), list) else []
+                        )
+                        if ents and imp >= 2:
                             ent_jobs.append((int(src["id"]), ents, sent))
                     translated += self.store.save_l1_batch(updates)
                     updated_ids.extend(int(u["id"]) for u in updates)
                     for iid, ents, sent in ent_jobs:
                         self.store.upsert_item_entities(
                             iid, ents, sent, glossary,
-                            entity_vec_index=self.entity_vec_index, local_engine=local_eng,
+                            entity_vec_index=self.entity_vec_index, embed_fn=embed_fn,
                         )
                 except Exception as e:
                     self.last_error = str(e)
 
-            # Refresh Tantivy + USearch vectors for newly translated canonical items (adds ZH & entity signals)
+            # Refresh Rust Tantivy FTS locally with new ZH titles/summaries/entities (0 cloud Embedding tokens!)
             if updated_ids:
                 try:
-                    self.index_and_dedup_semantic(item_ids=updated_ids, skip_dedup=True)
+                    self._refresh_fts_for_ids(updated_ids)
                 except Exception:
                     pass
             return {"ok": True, "translated": translated}
         finally:
             self.translating = False
 
-    def translate_item_full(self, item_id: int, fetch_full: bool = False) -> dict:
+    def translate_item_full(self, item_id: int, fetch_full: bool = False, target_lang: str = "") -> dict:
+        t_lang = "en" if str(target_lang or self._ui_lang()).lower().startswith("en") else "zh"
         item = self.store.get_item(item_id)
         if not item:
-            return {"ok": False, "error": "新闻条目不存在"}
+            return {"ok": False, "error": "News item not found" if t_lang == "en" else "新闻条目不存在"}
         content_orig = (item.get("content_orig") or "").strip()
         if (fetch_full or len(content_orig) < 200) and item.get("url"):
             try:
@@ -2770,8 +3721,47 @@ class NewsManager:
                 pass
         if not content_orig:
             content_orig = item.get("summary_orig") or item.get("title_orig") or ""
+
+        if t_lang == "en":
+            if item.get("lang") == "en":
+                self.store.save_l2_item(item_id, content_orig, content_en=content_orig)
+                return {"ok": True, "item": self.store.get_item(item_id)}
+            ch = resolve_news_llm(self.config.data)
+            if not ch:
+                return {"ok": False, "error": "No LLM API configured"}
+            sys_prompt = (
+                "You are a professional financial & geopolitical news translator. "
+                "Translate the following article faithfully and fluently into well-paragraphed English, "
+                "preserving all numbers, dates, percentages, and institution names. Output ONLY the English translation."
+            )
+            user_prompt = f"Title: {item.get('title_orig')}\n\nArticle:\n{content_orig[:12000]}"
+            content_en = _call_llm(
+                ch, sys_prompt, user_prompt, timeout=60.0,
+                usage_db=self.store.db_path, usage_source="news_l2_en",
+            )
+            self.store.save_l2_item(item_id, content_orig, content_en=content_en)
+            if not item.get("title_en") or item.get("l1_status") != "done":
+                t_en = item.get("title_en") or _call_llm(
+                    ch,
+                    "Translate this news headline literally into concise English. Output ONLY the translation:",
+                    item.get("title_orig") or "",
+                    timeout=20.0,
+                    usage_db=self.store.db_path,
+                    usage_source="news_l2_title_en",
+                )
+                self.store.save_l1_batch([{
+                    "id": item_id,
+                    "title_en": t_en,
+                    "summary_en": item.get("summary_en") or content_en[:240],
+                    "sentiment": item.get("sentiment") or "neutral",
+                    "impact": item.get("impact") or 2,
+                    "tags": item.get("tags") or [],
+                    "l1_status": "done",
+                }])
+            return {"ok": True, "item": self.store.get_item(item_id)}
+
         if item.get("lang") == "zh":
-            self.store.save_l2_item(item_id, content_orig, content_orig)
+            self.store.save_l2_item(item_id, content_orig, content_zh=content_orig)
             return {"ok": True, "item": self.store.get_item(item_id)}
 
         ch = resolve_news_llm(self.config.data)
@@ -2783,14 +3773,19 @@ class NewsManager:
             + self._glossary_prompt()
         )
         user_prompt = f"标题：{item.get('title_orig')}\n\n正文：\n{content_orig[:12000]}"
-        content_zh = _call_llm(ch, sys_prompt, user_prompt, timeout=60.0)
-        self.store.save_l2_item(item_id, content_orig, content_zh)
+        content_zh = _call_llm(
+            ch, sys_prompt, user_prompt, timeout=60.0,
+            usage_db=self.store.db_path, usage_source="news_l2",
+        )
+        self.store.save_l2_item(item_id, content_orig, content_zh=content_zh)
         if item.get("l1_status") != "done":
             t_zh = item.get("title_zh") or _call_llm(
                 ch,
                 "请将以下新闻标题直译为简洁简体中文，只输出译文：" + self._glossary_prompt(),
                 item.get("title_orig") or "",
                 timeout=20.0,
+                usage_db=self.store.db_path,
+                usage_source="news_l2_title",
             )
             self.store.save_l1_batch([{
                 "id": item_id,
@@ -2832,10 +3827,10 @@ class NewsManager:
         category: str = "",
         hours: int = 0,
     ) -> dict:
-        """3-Stage Institutional Hybrid Search (canonical-only):
-        1. C++ USearch HNSW dense recall (BGE-M3, full corpus < 1ms)
+        """Hybrid Cloud+Native Search (canonical-only, zero local neural weights):
+        1. C++ USearch HNSW dense recall (Cloud Embedding, full corpus < 1ms)
         2. Rust Tantivy BM25 multilingual recall (full corpus < 2ms)
-        3. RRF Fusion -> Local RTX 4070 BGE-Reranker-v2-m3 cross-encoder rerank (~20ms)
+        3. RRF Fusion + exact title/entity lexical boost + recency tie-breaker
         """
         q = (query or "").strip()
         if not q:
@@ -2930,97 +3925,277 @@ class NewsManager:
         if not cands:
             return {"ok": True, "mode": "hybrid" if used_vec else "keyword", "items": []}
 
-        # Path 3: Local RTX 4070 Cross-Encoder Rerank (BGE-Reranker-v2-m3)
-        used_rerank = False
+        # Path 3: Cloud Cross-Encoder Rerank (SiliconFlow Free BGE-Reranker / DashScope gte-rerank-v2) + Hybrid Lexical Fusion
         rerank_pool = cands[:28]
-        if self._use_local_rerank() and len(rerank_pool) > 1:
-            try:
-                if self.local_engine.ensure_reranker():
-                    doc_texts = [
-                        f"{d.get('title_zh') or d.get('title_orig') or ''}\n{(d.get('summary_zh') or d.get('summary_orig') or '')[:350]}"
-                        for d in rerank_pool
-                    ]
-                    rr_scores = self.local_engine.rerank(q, doc_texts, batch_size=28, max_length=384)
-                    for d, rs in zip(rerank_pool, rr_scores):
-                        # Blend cross-encoder relevance with mild RRF anchor
-                        d["score"] = round(0.85 * rs + 0.15 * min(1.0, d.get("_vec_sim") or rs), 4)
-                    rerank_pool.sort(key=lambda x: (x["score"], x.get("published_at") or 0), reverse=True)
-                    used_rerank = True
-            except Exception:
-                used_rerank = False
+        max_rrf = max((d.get("_rrf") or 1e-6) for d in rerank_pool)
+        q_low = q.lower()
+        q_toks = [t for t in eng_mod.tokenize_multilingual(q_low, for_bm25=False) if len(t) >= 2]
+        now_ts = int(time.time())
+        for d in rerank_pool:
+            norm_rrf = (d.get("_rrf") or 0.0) / max(1e-6, max_rrf)
+            vsim = d.get("_vec_sim") or 0.0
+            base = (0.52 * vsim + 0.48 * norm_rrf) if used_vec else norm_rrf
+            title_hay = f"{d.get('title_zh') or ''} {d.get('title_orig') or ''}".lower()
+            ent_hay = " ".join(str(e.get("name") or "") for e in (d.get("entities") or []) if isinstance(e, dict)).lower()
+            lex_boost = 0.0
+            if q_low in title_hay or (ent_hay and q_low in ent_hay):
+                lex_boost = 0.14
+            elif q_toks:
+                hit_cnt = sum(1 for tk in q_toks if tk in title_hay or tk in ent_hay)
+                lex_boost = 0.10 * (hit_cnt / len(q_toks))
+            age_h = max(0.0, (now_ts - int(d.get("published_at") or 0)) / 3600.0)
+            recency_boost = 0.04 * (1.0 / (1.0 + age_h / 48.0))
+            d["_hyb_score"] = min(1.0, base + lex_boost + recency_boost)
+
+        used_rerank = False
+        if len(rerank_pool) > 1:
+            doc_texts = [
+                f"{d.get('title_zh') or d.get('title_orig') or ''}\n{(d.get('summary_zh') or d.get('summary_orig') or '')[:350]}".strip()
+                for d in rerank_pool
+            ]
+            rr_scores, _rr_model = embed_mod.rerank_texts(self.config.data, q, doc_texts, timeout=5.0)
+            if rr_scores and len(rr_scores) == len(rerank_pool):
+                for d, rs in zip(rerank_pool, rr_scores):
+                    d["score"] = round(0.80 * float(rs) + 0.20 * float(d.get("_hyb_score") or 0.0), 4)
+                used_rerank = True
 
         if not used_rerank:
-            max_rrf = max((d.get("_rrf") or 1e-6) for d in rerank_pool)
             for d in rerank_pool:
-                norm_rrf = (d.get("_rrf") or 0.0) / max(1e-6, max_rrf)
-                vsim = d.get("_vec_sim") or 0.0
-                d["score"] = round(0.55 * vsim + 0.45 * norm_rrf if used_vec else norm_rrf, 4)
-            rerank_pool.sort(key=lambda x: (x["score"], x.get("published_at") or 0), reverse=True)
+                d["score"] = round(float(d.get("_hyb_score") or 0.0), 4)
+
+        rerank_pool.sort(key=lambda x: (x["score"], x.get("published_at") or 0), reverse=True)
 
         out_items = []
         for d in rerank_pool[:lim]:
             d.pop("_rrf", None)
             d.pop("_vec_sim", None)
+            d.pop("_hyb_score", None)
             out_items.append(d)
 
-        mode = "hybrid+rerank" if (used_vec and used_rerank) else ("hybrid" if used_vec else "bm25")
+        if used_rerank:
+            mode = "hybrid+rerank" if used_vec else "bm25+rerank"
+        else:
+            mode = "hybrid" if used_vec else "bm25"
         return {"ok": True, "mode": mode, "items": out_items}
 
-    def generate_brief(self, hours: int = 24, force: bool = False) -> dict:
+    def generate_brief(
+        self,
+        hours: int = 24,
+        force: bool = False,
+        market_mgr=None,
+        dashboard_widgets: list[dict] | None = None,
+        workspace_name: str = "",
+        lang: str = "",
+    ) -> dict:
+        from brief_context import (
+            build_dashboard_context,
+            compute_layout_signature,
+            resolve_active_dashboard_widgets,
+        )
+
+        ui_lang = "en" if str(lang or self._ui_lang()).lower().startswith("en") else "zh"
         h = max(1, min(168, int(hours or 24)))
         now = time.time()
-        cached = self._brief_cache.get(h)
+        ws_nm_pre, active_w_pre = resolve_active_dashboard_widgets(
+            self.config.data, dashboard_widgets, workspace_name
+        )
+        layout_sig = compute_layout_signature(active_w_pre)
+        cache_key = (h, layout_sig, ui_lang)
+        cached = self._brief_cache.get(cache_key)
         if not force and cached and (now - cached[0]) < 900:
             return cached[1]
-        res = self.store.query_items(hours=h, limit=25, canonical_only=True)
+        res = self.store.query_items(hours=h, limit=80, canonical_only=True)
         items = res.get("items") or []
+        effective_hours = h
         if not items:
-            return {"ok": True, "brief": "近段时间暂无已入库新闻，请先导入 RSS 源并抓取。", "generated_at": int(now)}
-        ents = self.store.list_entities(hours=h, limit=10)
-        ch = resolve_news_llm(self.config.data)
+            res = self.store.query_items(hours=0, limit=80, canonical_only=True)
+            items = res.get("items") or []
+            effective_hours = 0
+        if not items:
+            msg = (
+                "No ingested news items in the recent window. Please import RSS feeds and fetch."
+                if ui_lang == "en"
+                else "近段时间暂无已入库新闻，请先导入 RSS 源并抓取。"
+            )
+            return {"ok": True, "brief": msg, "generated_at": int(now)}
+        ents = self.store.list_entities(hours=effective_hours or 168, limit=12)
+        ch = prov_mod.resolve(self.config.data)
+        if not (ch and ch.get("api_key")):
+            ch = resolve_news_llm(self.config.data)
         if not ch:
-            lines = [f"### 近 {h} 小时快讯摘要（未配置大模型，展示高优规则汇总）"]
-            for it in items[:8]:
-                lines.append(f"- [{it['lang'].upper()}] **{it.get('title_zh') or it.get('title_orig')}** ({it['feed_name']})")
-            out = {"ok": True, "brief": "\n".join(lines), "generated_at": int(now)}
-            self._brief_cache[h] = (now, out)
+            if ui_lang == "en":
+                lines = [f"### Last {h}H Wire Digest (No LLM configured — high-priority rule summary)"]
+                for it in items[:8]:
+                    ttl = it.get("title_en") or it.get("title_orig") or it.get("title_zh")
+                    lines.append(f"- [{it['lang'].upper()}] **{ttl}** ({it['feed_name']})")
+            else:
+                lines = [f"### 近 {h} 小时快讯摘要（未配置大模型，展示高优规则汇总）"]
+                for it in items[:8]:
+                    lines.append(f"- [{it['lang'].upper()}] **{it.get('title_zh') or it.get('title_orig')}** ({it['feed_name']})")
+            out = {
+                "ok": True,
+                "brief": "\n".join(lines),
+                "generated_at": int(now),
+                "workspace_name": ws_nm_pre,
+                "included_modules": [],
+                "layout_sig": layout_sig,
+                "base_included": True,
+                "lang": ui_lang,
+            }
+            self._brief_cache[cache_key] = (now, out)
             return out
 
-        digest_in = [
-            {
-                "lang": x["lang"],
-                "source": x["feed_name"],
-                "cat": x["category"],
-                "sentiment": x["sentiment"],
-                "impact": x["impact"],
-                "cluster_count": x.get("cluster_count", 1),
-                "title": x.get("title_zh") or x.get("title_orig"),
-                "summary": (x.get("summary_zh") or x.get("summary_orig") or "")[:220],
-            }
-            for x in sorted(
-                items,
-                key=lambda r: (r.get("impact") or 0, r.get("cluster_count") or 1, r.get("published_at") or 0),
-                reverse=True,
-            )[:18]
+        # Filter out low-signal sports/lifestyle/trivia noise & balance languages (prevent RU wire flooding)
+        _NOISE_RE = re.compile(
+            r"(足球|网球|滑雪|拳击|冬奥|世界杯|主教练|运动员|美食|文旅|博物馆|农民画|地震|备降|演唱会|电影|游戏|黑五|木星|月亮|匹克球|咖啡香|体育馆|艺术歌曲|新书研讨)",
+            re.IGNORECASE,
+        )
+        high_signal = [
+            x for x in items
+            if not _NOISE_RE.search(f"{x.get('title_zh') or ''} {x.get('title_orig') or ''}")
+            and (int(x.get("impact") or 0) >= 3 or int(x.get("cluster_count") or 1) >= 2 or x.get("category") in ("宏观金融", "央行政策", "大宗能源", "航运物流", "产业科技", "国际地缘"))
         ]
-        ent_in = [{"name": e["canonical_name"], "type": e["entity_type"], "mentions": e["mentions"], "net_sent": e["net_sentiment"]} for e in ents]
-        sys_prompt = (
-            "你是资深跨市场情报与金融首席分析师（Desk Strategist）。请基于提供的近阶段中/英/俄/日去重后新闻与高频实体，"
-            "撰写一份精炼、机构级「情报简报 (Desk Note)」，严格控制篇幅在 350~500 字以内，使用 Markdown 分点输出："
-            "\n1. **核心主线**（2-3条最关键驱动，结合多信源报道热度 cluster_count）\n2. **高频实体与风险信号**\n3. **跨语种关注与后市提示**"
+        pool = high_signal if len(high_signal) >= 8 else items
+        pool_sorted = sorted(
+            pool,
+            key=lambda r: (
+                int(r.get("impact") or 0),
+                int(r.get("cluster_count") or 1),
+                1 if r.get("category") in ("宏观金融", "央行政策", "大宗能源", "航运物流") else 0,
+                int(r.get("published_at") or 0),
+            ),
+            reverse=True,
         )
+        top_items: list[dict] = []
+        ru_cnt = 0
+        for x in pool_sorted:
+            if x.get("lang") == "ru":
+                if ru_cnt >= 4:
+                    continue
+                ru_cnt += 1
+            top_items.append(x)
+            if len(top_items) >= 14:
+                break
+
+        news_lines = []
+        for x in top_items:
+            if ui_lang == "en":
+                ttl = (x.get("title_en") or x.get("title_orig") or x.get("title_zh") or "").strip()
+                sm = self._compact_summary(ttl, x.get("summary_en") or x.get("summary_orig") or x.get("summary_zh") or "", max_len=120)
+            else:
+                ttl = (x.get("title_zh") or x.get("title_orig") or "").strip()
+                sm = self._compact_summary(ttl, x.get("summary_zh") or x.get("summary_orig") or "", max_len=120)
+            cc = int(x.get("cluster_count") or 1)
+            meta = f"[{x['lang'].upper()}|imp={x.get('impact',2)}|x{cc}|{x.get('sentiment','n')}|{x.get('feed_name','')}]"
+            news_lines.append(f"{meta} {ttl}" + (f" — {sm}" if sm else ""))
+        if ui_lang == "en":
+            ent_line = ", ".join(
+                f"{e.get('canonical_name_en') or e['canonical_name']}({e['entity_type']},{e['mentions']}x,sent {float(e.get('net_sentiment') or 0):+.2f})"
+                for e in ents[:10]
+            )
+        else:
+            ent_line = "、".join(
+                f"{e['canonical_name']}({e['entity_type']},{e['mentions']}次,情绪{float(e.get('net_sentiment') or 0):+.2f})"
+                for e in ents[:10]
+            )
+
+        # 24h importance-weighted sentiment baseline
+        sent_line = ""
+        try:
+            st = self.store.status_summary()
+            nt = float(st.get("net_tone") or 0.0)
+            sc = max(0, min(100, round(50 + nt * 50)))
+            if ui_lang == "en":
+                lbl = "Bullish" if sc >= 60 else ("Bearish" if sc <= 40 else "Neutral")
+                sent_line = f"[Baseline · 24H News Sentiment] {sc}/100 ({lbl}, weighted net tone {nt:+.2f}, {st.get('net_tone_samples', 0)} items)"
+            else:
+                lbl = "偏多" if sc >= 60 else ("偏空" if sc <= 40 else "中性")
+                sent_line = f"【基础·24H新闻情绪指数】{sc}/100 ({lbl}, 加权净情绪 {nt:+.2f}, 有效样本 {st.get('net_tone_samples', 0)} 条)"
+        except Exception:
+            pass
+
+        # Dynamic dashboard-aware context (baseline + exact active workspace modules!)
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(self.store.db_path))) if hasattr(self.store, "db_path") else "."
+        ctx = build_dashboard_context(
+            market_mgr=market_mgr,
+            news_store=self.store,
+            cfg_data=self.config.data,
+            passed_widgets=dashboard_widgets,
+            workspace_name=workspace_name,
+            force=force,
+            base_dir=base_dir,
+        )
+        baseline_sections = ctx.get("baseline_sections") or []
+        dashboard_sections = ctx.get("dashboard_sections") or []
+        included_modules = ctx.get("included_modules") or []
+        ws_name_out = ctx.get("workspace_name") or ws_nm_pre
+
+        word_budget = "450~620" if len(included_modules) >= 5 else "400~520"
+        if ui_lang == "en":
+            sys_prompt = (
+                f"You are the Chief Cross-Asset Desk Strategist (authoring the institutional Golden Note). "
+                f"The input below is dynamically synchronized with the user's active workspace '{ws_name_out}':\n"
+                "- [Baseline] Core global markets, watchlist movers, 24H weighted sentiment, and high-impact multilingual wire;\n"
+                "- [Dashboard / Custom] All live analytics modules currently enabled on the user's dashboard.\n"
+                f"Synthesize all signals into an institutional 'Golden Note' strictly in concise English (~320-480 words), Markdown bullet points, zero fluff:\n"
+                "1. **Tape & Regime Read** (within 2 lines, characterize the current regime using actual returns, sentiment score, and risk radar/macro signals)\n"
+                "2. **Core Drivers & Expectation Gap** (2-3 genuinely priceable catalysts, cross-referencing news with live tape, odds/flows/custom widgets, noting what is priced in vs. mispriced; ignore sports/trivia noise)\n"
+                "3. **Watchlist & Dashboard Focus** (call out top watchlist movers and resonances/divergences from the user's active modules)\n"
+                "4. **Next 24H Key Triggers** (explicit event or data threshold anchors that would shift current pricing)"
+            )
+            parts = []
+            if baseline_sections:
+                parts.append("\n".join(baseline_sections))
+            if sent_line:
+                parts.append(sent_line)
+            if dashboard_sections:
+                parts.append("[Active Dashboard Modules]\n" + "\n".join(dashboard_sections))
+            parts.append("[Baseline · High-Impact Deduplicated Wire]\n" + "\n".join(news_lines))
+            if ent_line:
+                parts.append(f"[Baseline · Trending Entities] {ent_line}")
+            user_txt = "\n\n".join(parts)
+        else:
+            sys_prompt = (
+                f"你是跨市场首席交易台策略师（Golden Note 主笔）。以下输入已与用户当前工作区「{ws_name_out}」动态同步：\n"
+                "- 【基础·*】为保底核心盘面、自选异动、24H 加权情绪与高冲击多语种快讯；\n"
+                "- 【看板·* / 自建看板·*】为用户当前看板上实际开启的所有分析模块与活数据图表。\n"
+                f"请融合上述全部模块信号输出机构级「Golden Note」，严格控制在 {word_budget} 字以内，Markdown 分点，禁止废话与套话：\n"
+                "1. **盘面与体制定调**（2 行内用真实涨跌幅、情绪分以及看板风险分/美林时钟/利率信号定性当前体制）\n"
+                "2. **核心主线与预期差**（2~3 条真正能定价的事件，把新闻催化与实盘涨跌、看板预警/赔率/行业资金/自建看板数据交叉印证，指出已 Price-in 与预期差；严禁复述体育/社会/地震等无定价噪声）\n"
+                "3. **看板焦点与自选映射**（点名异动最大的自选标的及用户看板重点跟踪模块——如黄金计划、红利分位、航运咽喉、风格轮动等——给出的共振或背离提示）\n"
+                "4. **未来 24h 关键触发点**（给出明确会改变当前定价的事件或数据阈值锚点）"
+            )
+            parts = []
+            if baseline_sections:
+                parts.append("\n".join(baseline_sections))
+            if sent_line:
+                parts.append(sent_line)
+            if dashboard_sections:
+                parts.append("【当前看板同步模块数据】\n" + "\n".join(dashboard_sections))
+            parts.append("【基础·高冲击去重快讯】\n" + "\n".join(news_lines))
+            if ent_line:
+                parts.append(f"【基础·高频实体】{ent_line}")
+            user_txt = "\n\n".join(parts)
         brief_md = _call_llm(
-            ch,
-            sys_prompt,
-            json.dumps({"news": digest_in, "top_entities": ent_in}, ensure_ascii=False),
-            timeout=45.0,
+            ch, sys_prompt, user_txt, timeout=50.0,
+            usage_db=self.store.db_path, usage_source="golden_note",
         )
-        out = {"ok": True, "brief": brief_md, "generated_at": int(now)}
-        self._brief_cache[h] = (now, out)
+        out = {
+            "ok": True,
+            "brief": brief_md,
+            "generated_at": int(now),
+            "workspace_name": ws_name_out,
+            "included_modules": included_modules,
+            "layout_sig": ctx.get("layout_sig") or layout_sig,
+            "base_included": True,
+        }
+        self._brief_cache[cache_key] = (now, out)
         return out
 
     def status(self) -> dict:
         s = self.store.status_summary()
+        emb_ch = embed_mod.resolve(self.config.data) or {}
+        rr_ch = embed_mod.resolve_rerank(self.config.data) or {}
         s.update({
             "enabled": bool(self.config.data.get("news_enabled")),
             "fetching": self.fetching,
@@ -3036,7 +4211,11 @@ class NewsManager:
                 "fts_backend": "tantivy-rust" if self.fts_index.available else "sqlite-like",
                 "fts_docs": self.fts_index.num_docs(),
                 "simhash_window_docs": len(self.store.sim_index),
-                "local_gpu": self.local_engine.status(),
+                "embed_mode": "cloud",
+                "embed_model": emb_ch.get("model") or "",
+                "embed_provider": emb_ch.get("name") or emb_ch.get("id") or "",
+                "rerank_model": rr_ch.get("model") or "",
+                "rerank_provider": rr_ch.get("name") or rr_ch.get("id") or "",
             },
         })
         return s

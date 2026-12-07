@@ -6,12 +6,26 @@ import time
 PROMPT = (
     "\n\n【多语种实时新闻流与实体情报工具】\n"
     "当用户询问最新国际/国内新闻、宏观/地缘事件、俄语/英文媒体报道、特定机构/人物/港口/大宗商品动态，"
-    "或需要将外部新闻情报与本地文档库/制度规则交叉分析时，主动调用以下工具：\n"
+    "或需要将外部新闻情报与本地文件交叉分析时，主动调用以下工具：\n"
     "- `search_news`: 按语义+关键词混合检索已入库的中/英/俄新闻（支持按语种、分类、实体、时间窗筛选）。\n"
     "- `entity_brief`: 查询特定实体（机构/人物/地区/资产）的近期情绪分布、共现关联实体与相关报道。\n"
     "- `news_digest`: 获取近 N 小时高冲击快讯与热点概览。\n"
-    "若发现重要外部事件影响内部制度或业务合规，请结合 `search_docs` 联合研判。"
+    "若发现重要外部事件与本地文件相关，请结合 `search_docs` 联合研判。"
 )
+
+PROMPT_EN = (
+    "\n\n[Multilingual Live News & Entity Intelligence Tools]\n"
+    "When the user asks about breaking global/domestic news, macro/geopolitical events, multilingual media coverage, "
+    "or specific organizations, people, ports, or commodities (or cross-checking external news with local files), proactively call:\n"
+    "- `search_news`: hybrid semantic + keyword search across indexed ZH/EN/RU/JA news (filterable by lang, category, entity, hours).\n"
+    "- `entity_brief`: sentiment distribution, co-mentioned entities, and recent coverage for a specific entity.\n"
+    "- `news_digest`: high-impact headlines and trending entities over the last N hours.\n"
+    "Combine with `search_docs` when external events relate to local library documents."
+)
+
+
+def prompt_for(lang: str = "zh") -> str:
+    return PROMPT_EN if str(lang or "").lower().startswith("en") else PROMPT
 
 TOOLS = [
     {
@@ -71,13 +85,14 @@ def enabled(cfg) -> bool:
     return bool(cfg and cfg.data.get("news_enabled"))
 
 
-def action_label(name: str, args: dict) -> str:
+def action_label(name: str, args: dict, lang: str = "zh") -> str:
+    is_en = str(lang or "").lower().startswith("en")
     if name == "entity_brief":
-        return f"实体画像 · {args.get('entity') or ''}".strip()
+        return f"{'Entity Profile' if is_en else '实体画像'} · {args.get('entity') or ''}".strip()
     if name == "news_digest":
         h = args.get("hours") or 24
-        return f"近 {h}h 情报速览"
-    return str(args.get("query") or args.get("entity") or "新闻检索").strip()
+        return f"Last {h}h Brief" if is_en else f"近 {h}h 情报速览"
+    return str(args.get("query") or args.get("entity") or ("News Search" if is_en else "新闻检索")).strip()
 
 
 def _fmt_ts(ts: int) -> str:

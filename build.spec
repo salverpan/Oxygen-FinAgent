@@ -14,7 +14,7 @@ datas = [
     (os.path.join(WEB, "vendor"), os.path.join("web", "vendor")),
 ]
 db_file = os.path.join(BASE, "data", "zdl.sqlite")
-if os.path.isfile(db_file):
+if os.environ.get("O2_INCLUDE_DB", "0") == "1" and os.path.isfile(db_file):
     datas.append((db_file, "data"))
 
 datas += [

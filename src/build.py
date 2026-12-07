@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import sys
 import time
@@ -822,21 +823,72 @@ def move_or_rename_folder(
     return {"ok": True, "moved_docs": moved, "project": dst_project, "path": dst_path}
 
 
-def delete_documents(db_path: str, doc_ids: list[int]) -> int:
+def _escape_like(s: str) -> str:
+    return (s or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _is_strictly_inside(target: str, root: str) -> bool:
+    if not target or not root:
+        return False
+    try:
+        r_root = os.path.realpath(root)
+        r_target = os.path.realpath(target)
+        return r_target != r_root and os.path.commonpath([r_root, r_target]) == r_root
+    except (OSError, ValueError):
+        return False
+
+
+def _prune_empty_dirs(start_dir: str, stop_root: str) -> None:
+    cur = os.path.normpath(start_dir or "")
+    while _is_strictly_inside(cur, stop_root):
+        try:
+            if os.path.isdir(cur) and not os.listdir(cur):
+                os.rmdir(cur)
+                cur = os.path.dirname(cur)
+                continue
+        except OSError:
+            pass
+        break
+
+
+def _remove_managed_file(path: str, managed_root: str) -> bool:
+    if not _is_strictly_inside(path, managed_root):
+        return False
+    if not os.path.isfile(path):
+        return False
+    try:
+        os.remove(path)
+        _prune_empty_dirs(os.path.dirname(path), managed_root)
+        return True
+    except OSError:
+        return False
+
+
+def delete_documents(db_path: str, doc_ids: list[int], managed_root: str = "") -> int:
     if not doc_ids:
         return 0
     con = _open_con(db_path)
-    ensure_schema(con)
+    paths_to_clean: list[str] = []
     removed = 0
-    for did in doc_ids:
-        row = con.execute("SELECT id FROM docs WHERE id=?", (int(did),)).fetchone()
-        if not row:
-            continue
-        purge_doc_content(con, int(did))
-        con.execute("DELETE FROM docs WHERE id=?", (int(did),))
-        removed += 1
-    con.commit()
-    con.close()
+    try:
+        ensure_schema(con)
+        for did in doc_ids:
+            row = con.execute("SELECT id, abs_path, rel_path FROM docs WHERE id=?", (int(did),)).fetchone()
+            if not row:
+                continue
+            if row[1]:
+                paths_to_clean.append(str(row[1]))
+            if managed_root and row[2]:
+                paths_to_clean.append(os.path.join(managed_root, str(row[2]).replace("/", os.sep)))
+            purge_doc_content(con, int(did))
+            con.execute("DELETE FROM docs WHERE id=?", (int(did),))
+            removed += 1
+        con.commit()
+    finally:
+        con.close()
+    if managed_root:
+        for p in paths_to_clean:
+            _remove_managed_file(p, managed_root)
     return removed
 
 
@@ -846,56 +898,119 @@ def create_folder(db_path: str, src_root: str, project: str, path: str = "") -> 
         raise ValueError("项目名称不能为空")
     path = (path or "").replace("\\", "/").strip("/")
     con = _open_con(db_path)
-    ensure_schema(con)
-    cur = con.cursor()
-    _register_folder_tree(cur, project, path)
-    con.commit()
-    con.close()
+    try:
+        ensure_schema(con)
+        cur = con.cursor()
+        _register_folder_tree(cur, project, path)
+        con.commit()
+    finally:
+        con.close()
     if src_root:
-        disk_dir = os.path.join(src_root, project, *([p for p in path.split("/") if p]))
-        try:
-            os.makedirs(disk_dir, exist_ok=True)
-        except OSError:
-            pass
+        parts = [p for p in path.split("/") if p and p not in (".", "..")]
+        disk_dir = os.path.join(src_root, project, *parts)
+        if _is_strictly_inside(disk_dir, src_root):
+            try:
+                os.makedirs(disk_dir, exist_ok=True)
+            except OSError:
+                pass
     return {"ok": True, "project": project, "path": path}
 
 
-def delete_folder(db_path: str, project: str, path: str = "", force: bool = False) -> dict:
+def delete_folder(db_path: str, project: str, path: str = "", force: bool = False, managed_root: str = "") -> dict:
     project = (project or "").strip()
     path = (path or "").replace("\\", "/").strip("/")
     con = _open_con(db_path)
-    ensure_schema(con)
-    cur = con.cursor()
-    if not path:
-        doc_ids = [r[0] for r in cur.execute("SELECT id FROM docs WHERE project=?", (project,)).fetchall()]
-        if doc_ids and not force:
-            con.close()
-            raise ValueError(f"该项目下仍有 {len(doc_ids)} 份文件")
-        for did in doc_ids:
-            purge_doc_content(con, int(did))
-            cur.execute("DELETE FROM docs WHERE id=?", (int(did),))
-        cur.execute("DELETE FROM folders WHERE project=?", (project,))
-    else:
-        doc_ids = [
-            r[0]
-            for r in cur.execute(
-                "SELECT id FROM docs WHERE project=? AND (folder=? OR folder LIKE ?)",
-                (project, path, f"{path}/%"),
+    doc_ids: list[int] = []
+    paths_to_clean: list[str] = []
+    try:
+        ensure_schema(con)
+        cur = con.cursor()
+        if not path:
+            rows = cur.execute("SELECT id, abs_path, rel_path FROM docs WHERE project=?", (project,)).fetchall()
+            doc_ids = [int(r[0]) for r in rows]
+            if doc_ids and not force:
+                raise ValueError(f"该项目下仍有 {len(doc_ids)} 份文件")
+            for r in rows:
+                if r[1]:
+                    paths_to_clean.append(str(r[1]))
+                if managed_root and r[2]:
+                    paths_to_clean.append(os.path.join(managed_root, str(r[2]).replace("/", os.sep)))
+                purge_doc_content(con, int(r[0]))
+                cur.execute("DELETE FROM docs WHERE id=?", (int(r[0]),))
+            cur.execute("DELETE FROM folders WHERE project=?", (project,))
+        else:
+            like_prefix = f"{_escape_like(path)}/%"
+            rows = cur.execute(
+                "SELECT id, abs_path, rel_path FROM docs WHERE project=? AND (folder=? OR folder LIKE ? ESCAPE '\\')",
+                (project, path, like_prefix),
             ).fetchall()
-        ]
-        if doc_ids and not force:
-            con.close()
-            raise ValueError(f"该文件夹下仍有 {len(doc_ids)} 份文件")
-        for did in doc_ids:
-            purge_doc_content(con, int(did))
-            cur.execute("DELETE FROM docs WHERE id=?", (int(did),))
-        cur.execute(
-            "DELETE FROM folders WHERE project=? AND (path=? OR path LIKE ?)",
-            (project, path, f"{path}/%"),
-        )
-    con.commit()
-    con.close()
-    return {"ok": True, "removed_docs": len(doc_ids)}
+            doc_ids = [int(r[0]) for r in rows]
+            if doc_ids and not force:
+                raise ValueError(f"该文件夹下仍有 {len(doc_ids)} 份文件")
+            for r in rows:
+                if r[1]:
+                    paths_to_clean.append(str(r[1]))
+                if managed_root and r[2]:
+                    paths_to_clean.append(os.path.join(managed_root, str(r[2]).replace("/", os.sep)))
+                purge_doc_content(con, int(r[0]))
+                cur.execute("DELETE FROM docs WHERE id=?", (int(r[0]),))
+            cur.execute(
+                "DELETE FROM folders WHERE project=? AND (path=? OR path LIKE ? ESCAPE '\\')",
+                (project, path, like_prefix),
+            )
+        con.commit()
+    finally:
+        con.close()
+
+    removed_files = 0
+    if managed_root:
+        for p in paths_to_clean:
+            if _remove_managed_file(p, managed_root):
+                removed_files += 1
+        parts = [p for p in path.split("/") if p and p not in (".", "..")]
+        target_dir = os.path.join(managed_root, project, *parts) if project else ""
+        if target_dir and _is_strictly_inside(target_dir, managed_root) and os.path.isdir(target_dir):
+            try:
+                shutil.rmtree(target_dir, ignore_errors=True)
+                _prune_empty_dirs(os.path.dirname(target_dir), managed_root)
+            except OSError:
+                pass
+    return {"ok": True, "removed_docs": len(doc_ids), "removed_files": removed_files}
+
+
+def clear_knowledge_base(db_path: str, managed_root: str = "", clear_managed_files: bool = True) -> dict:
+    """清空 Agent 知识库全部表与内部托管副本（绝不删除外部原始目录）。"""
+    con = _open_con(db_path)
+    removed_docs = 0
+    try:
+        ensure_schema(con)
+        removed_docs = int(con.execute("SELECT COUNT(*) FROM docs").fetchone()[0] or 0)
+        for tbl in ("chunks_fts", "chunk_emb", "chunks", "blocks", "docs", "folders", "meta"):
+            try:
+                con.execute(f"DELETE FROM {tbl}")
+            except sqlite3.OperationalError:
+                pass
+        con.commit()
+    finally:
+        con.close()
+
+    removed_files = 0
+    if clear_managed_files and managed_root and os.path.isdir(managed_root):
+        for entry in os.listdir(managed_root):
+            full = os.path.join(managed_root, entry)
+            if not _is_strictly_inside(full, managed_root):
+                continue
+            try:
+                if os.path.isdir(full):
+                    for _, _, files in os.walk(full):
+                        removed_files += len(files)
+                    shutil.rmtree(full, ignore_errors=True)
+                else:
+                    os.remove(full)
+                    removed_files += 1
+            except OSError:
+                pass
+    return {"ok": True, "removed_docs": removed_docs, "removed_files": removed_files}
 
 
 def set_doc_status(db_path: str, doc_id: int, status: str) -> None:

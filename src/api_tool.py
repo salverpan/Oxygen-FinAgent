@@ -20,6 +20,7 @@ import uuid
 import xml.etree.ElementTree as ET
 import zlib
 
+import activation as activation_mod
 import providers as prov_mod
 
 DEFAULT_TIMEOUT_MS = 30_000
@@ -382,7 +383,8 @@ def maybe_silent_reclassify(cfg_or_data, force: bool = False) -> None:
     def _worker() -> None:
         global _RECLASSIFY_RUNNING
         try:
-            ch = prov_mod.resolve_openaiish(data)
+            lw = prov_mod.resolve_lightweight(data)
+            ch = lw if (lw and lw.get("protocol") != "anthropic") else prov_mod.resolve_openaiish(data)
             if not ch or not ch.get("api_key"):
                 return
             brief = []
@@ -473,196 +475,78 @@ _TOKEN_CACHE_LOCK = threading.Lock()
 _TOKEN_CACHE: dict[str, tuple[str, float]] = {}
 
 PROMPT = """
-14. 需要调用外部或内部 HTTP/HTTPS API（REST、GraphQL、JSON-RPC 2.0、SOAP/XML、Form 表单、SSE 流、OpenAPI 等）时，调用 call_api：
-   - **已接入渠道优先**：下方「已接入外部 API 目录」按数据分类（命名空间）列出已保存的 API 连接及使用说明。只使用和当前问题同一类的连接。标「优先」的连接在该类里先调用；该类没有优先连接时，再从其余连接里选。不要因为某个连接标了优先，就把它用到无关问题上。调用时传 `connector="连接名称"`，不要假装没有，也不要绕去爬网页。
-   - **Agent 自主添加 API 与编写使用说明**：当用户要求添加/接入某个 API、提供 API 文档或密钥，或你在任务中发现实用的公开/免费 API 时，立即调用 `call_api(action="save", ...)` 保存连接，并在 `notes`（以及可选的 `endpoints`、`default_headers`、`default_query`）中为 AI 写清楚详尽的使用说明（功能、路径、必填/选填参数、返回关键字段、示例），以便当前与后续对话直接复用。若对方提供 OpenAPI/Swagger 地址，可调用 `call_api(action="discover", url=..., save=True)` 自动解析文档并生成使用说明。
-   - **密钥安全**：调用已保存连接时，密钥由运行时自动注入（支持 Bearer、Header、Query、Basic、HMAC-SHA256、OAuth2 自动换 Token、Cookie），**严禁**把密钥明文写进 url、query、headers 或回复正文中。
-   - **读写权限**：GET/HEAD/OPTIONS 以及只读的 GraphQL query / JSON-RPC 查询默认可调；改变远端状态的 POST/PUT/PATCH/DELETE 或 GraphQL mutation 必须走已保存且 `allow_write=True` 的连接。"""
+14. 调用外部/内部 HTTP API（REST/GraphQL/JSON-RPC/SOAP/Form/SSE/OpenAPI）使用 `call_api`：
+   - **同分类优先**：仅选用下方目录中与问题同类的连接（标`*`为该类优先），勿跨类滥用；调用传 `connector="名称"`，不熟悉端点先 `action="get"`。
+   - **自主入库**：用户接入新 API 或发现实用公开接口时，用 `action="save"`（写清 `notes`/`endpoints`）或 `action="discover"(save=True)` 自动建库复用。
+   - **安全边界**：密钥由运行时自动注入，**严禁**写入参数或正文；写操作（POST/PUT/PATCH/DELETE/mutation）必须走 `allow_write=True` 的已保存连接。"""
+
+PROMPT_EN = """
+14. Use `call_api` for external/internal HTTP APIs (REST/GraphQL/JSON-RPC/SOAP/Form/SSE/OpenAPI):
+   - **Category-first**: pick connectors matching the task's category from the catalog below (`*` marks preferred); pass `connector="name"`, and call `action="get"` first if unsure about endpoints.
+   - **Self-register**: when onboarding a new API or discovering a useful public endpoint, call `action="save"` (with clear `notes`/`endpoints`) or `action="discover"(save=True)` for reuse.
+   - **Security**: credentials are injected automatically at runtime — NEVER put API keys in params or bodies; write requests (POST/PUT/PATCH/DELETE/mutation) require a saved connector with `allow_write=True`."""
+
+
+def prompt_for(lang: str = "zh") -> str:
+    return PROMPT_EN if str(lang or "").lower().startswith("en") else PROMPT
 
 TOOL = {
     "type": "function",
     "function": {
         "name": "call_api",
-        "description": (
-            "通用多协议 API 客户端与 API 连接库管理工具，适配 REST/JSON、GraphQL、JSON-RPC 2.0、"
-            "Form (urlencoded/multipart)、SOAP/XML、SSE/NDJSON 及 OpenAPI 自动发现。"
-            "支持 action：\n"
-            "- request（默认）：发起 API 请求。已保存连接传 connector + path（或 graphql_query / rpc_method）；未保存公开接口可直接传 url。\n"
-            "- save：Agent 自主新增或更新 API 连接到本地配置，并为 AI 编写详细使用说明（notes、endpoints、default_headers、default_query、protocol、auth_type 等）。\n"
-            "- discover：拉取并解析 OpenAPI / Swagger 文档（可传文档 url 或根地址自动探测），生成 AI 使用说明；传 save=true 可直接保存为连接。\n"
-            "- list：列出所有已保存的 API 连接概要（不含密钥明文）。\n"
-            "- get：查看指定连接的完整 AI 使用说明、端点定义与默认配置。\n"
-            "- test：测试指定连接或 URL 的连通性与鉴权。\n"
-            "- delete：删除指定 API 连接。"
-        ),
+        "description": "多协议 API 客户端与连接库管理（REST/GraphQL/JSON-RPC/Form/SOAP/SSE/OpenAPI）。已接入连接传 connector+path，公开接口可直接传 url。",
         "parameters": {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
                     "enum": ["request", "save", "discover", "list", "get", "test", "delete"],
-                    "description": "操作类型：request=调用接口（默认）；save=添加/更新API连接与使用说明；discover=解析OpenAPI文档；list=列出连接；get=查看连接详情；test=测试连接；delete=删除连接。",
+                    "description": "request(默认调用)/save(保存连接与说明)/discover(解析OpenAPI)/list/get(查看详情)/test/delete",
                 },
-                "connector": {
-                    "type": "string",
-                    "description": "已保存连接的名称或 ID。调用已接入 API 时必填此项。",
-                },
-                "method": {
-                    "type": "string",
-                    "enum": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"],
-                    "description": "HTTP 方法。REST 默认 GET；GraphQL / JSON-RPC / SOAP 默认 POST。",
-                },
-                "url": {
-                    "type": "string",
-                    "description": "完整 http(s) URL（未保存的公开接口或 discover 文档地址使用；使用 connector 时请用 path）。",
-                },
-                "path": {
-                    "type": "string",
-                    "description": "相对于 connector base_url 的请求路径，如 /v1/weather 或 /users/{id}。",
-                },
-                "path_params": {
-                    "type": "object",
-                    "description": "路径模板参数，自动替换 path 中的 {key} 或 :key 并做 URL 编码。",
-                },
-                "query": {
-                    "type": "object",
-                    "description": "URL Query 参数对象，自动与连接的 default_query 合并。",
-                },
-                "headers": {
-                    "type": "object",
-                    "description": "额外 HTTP 请求头（不要在此放密钥，密钥由 connector 自动注入）。",
-                },
-                "body": {
-                    "description": "请求体（JSON 对象/数组、表单字段字典、XML 字符串或纯文本）。",
-                },
-                "body_type": {
-                    "type": "string",
-                    "enum": ["json", "form", "multipart", "xml", "text", "graphql", "jsonrpc"],
-                    "description": "显式指定请求体编码格式；不填则按连接的 protocol 自动匹配。",
-                },
-                "graphql_query": {
-                    "type": "string",
-                    "description": "GraphQL 查询或变更语句（query / mutation）。",
-                },
-                "graphql_variables": {
-                    "type": "object",
-                    "description": "GraphQL variables 变量对象。",
-                },
-                "graphql_operation": {
-                    "type": "string",
-                    "description": "可选，GraphQL operationName。",
-                },
-                "rpc_method": {
-                    "type": "string",
-                    "description": "JSON-RPC 2.0 的方法名（method）。",
-                },
-                "rpc_params": {
-                    "description": "JSON-RPC 2.0 的参数（对象或数组）。",
-                },
-                "soap_action": {
-                    "type": "string",
-                    "description": "SOAP 请求的 SOAPAction 头。",
-                },
-                "extract_path": {
-                    "type": "string",
-                    "description": "可选，从返回 JSON 中按点号/下标路径提取子字段，如 'data.items' 或 'results.0'。",
-                },
-                "timeout_ms": {
-                    "type": "number",
-                    "description": "请求超时毫秒数，默认 30000，最大 180000。",
-                },
-                "name": {
-                    "type": "string",
-                    "description": "action=save/discover 时：API 连接显示名称（如 FRED、高德地图、企业ERP）。",
-                },
-                "base_url": {
-                    "type": "string",
-                    "description": "action=save 时：API 根地址（如 https://api.stlouisfed.org）。",
-                },
-                "protocol": {
-                    "type": "string",
-                    "enum": ["rest", "graphql", "jsonrpc", "form", "soap", "sse"],
-                    "description": "action=save 时：API 协议类型，默认 rest。",
-                },
+                "connector": {"type": "string", "description": "已保存连接名或 ID"},
+                "method": {"type": "string", "enum": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]},
+                "url": {"type": "string", "description": "未保存公开 URL 或 discover 地址"},
+                "path": {"type": "string", "description": "相对 base_url 路径，支持 {key}/:key"},
+                "path_params": {"type": "object"},
+                "query": {"type": "object"},
+                "headers": {"type": "object", "description": "额外请求头（勿放密钥）"},
+                "body": {"description": "JSON/表单/XML/文本请求体"},
+                "body_type": {"type": "string", "enum": ["json", "form", "multipart", "xml", "text", "graphql", "jsonrpc"]},
+                "graphql_query": {"type": "string"},
+                "graphql_variables": {"type": "object"},
+                "graphql_operation": {"type": "string"},
+                "rpc_method": {"type": "string"},
+                "rpc_params": {},
+                "soap_action": {"type": "string"},
+                "extract_path": {"type": "string", "description": "提取返回 JSON 子路径，如 data.items 或 results.0"},
+                "timeout_ms": {"type": "number", "description": "超时 ms，默认 30000"},
+                "name": {"type": "string", "description": "save/discover 连接名"},
+                "base_url": {"type": "string", "description": "save 根地址"},
+                "protocol": {"type": "string", "enum": ["rest", "graphql", "jsonrpc", "form", "soap", "sse"]},
                 "auth_type": {
                     "type": "string",
                     "enum": [
-                        "none",
-                        "bearer",
-                        "header",
-                        "query",
-                        "basic",
-                        "hmac_sha256",
-                        "oauth2_client_credentials",
-                        "cookie",
+                        "none", "bearer", "header", "query", "basic",
+                        "hmac_sha256", "oauth2_client_credentials", "cookie",
                     ],
-                    "description": "action=save 时：鉴权方式。免费接口填 none。",
                 },
-                "api_key": {
-                    "type": "string",
-                    "description": "action=save 时：API Key / Token / Basic 用户名 / OAuth2 client_id / Cookie 值。保存后运行时自动注入。",
-                },
-                "api_secret": {
-                    "type": "string",
-                    "description": "action=save 时：HMAC Secret / Basic 密码 / OAuth2 client_secret / 辅助密钥。",
-                },
-                "auth_prefix": {
-                    "type": "string",
-                    "description": "auth_type=bearer 时的前缀，默认 Bearer（可改为 Token、Apikey 等）。",
-                },
-                "header_name": {
-                    "type": "string",
-                    "description": "auth_type=header 或 hmac_sha256 时的请求头名称（默认 X-Api-Key 或 X-MBX-APIKEY）。",
-                },
-                "secret_header_name": {
-                    "type": "string",
-                    "description": "auth_type=header 且同时需要发送 api_secret 时的第二个请求头名（如 X-App-Secret）。",
-                },
-                "query_name": {
-                    "type": "string",
-                    "description": "auth_type=query 时的参数名（默认 api_key）。",
-                },
-                "secret_query_name": {
-                    "type": "string",
-                    "description": "auth_type=query 且同时需要发送 api_secret 时的参数名。",
-                },
-                "signature_param": {
-                    "type": "string",
-                    "description": "auth_type=hmac_sha256 时的签名参数名或头名（默认 signature）。",
-                },
-                "signature_in": {
-                    "type": "string",
-                    "enum": ["query", "header"],
-                    "description": "auth_type=hmac_sha256 时签名放置位置：query（默认）或 header。",
-                },
-                "signature_encoding": {
-                    "type": "string",
-                    "enum": ["hex", "base64"],
-                    "description": "auth_type=hmac_sha256 时签名编码：hex（默认）或 base64。",
-                },
-                "token_url": {
-                    "type": "string",
-                    "description": "auth_type=oauth2_client_credentials 时获取 access_token 的接口 URL。",
-                },
-                "default_headers": {
-                    "type": "object",
-                    "description": "action=save 时：每次调用该连接自动附带的固定请求头字典。",
-                },
-                "default_query": {
-                    "type": "object",
-                    "description": "action=save 时：每次调用该连接自动附带的默认 Query 参数字典。",
-                },
-                "allow_write": {
-                    "type": "boolean",
-                    "description": "action=save 时：是否允许 POST/PUT/PATCH/DELETE 写入操作，默认 false。",
-                },
-                "notes": {
-                    "type": "string",
-                    "description": "action=save 时：提供给 AI 的 API 使用说明（功能简介、常用路径、参数说明、返回结构、调用示例与注意事项）。",
-                },
+                "api_key": {"type": "string", "description": "save: Key/Token/用户名/client_id/Cookie"},
+                "api_secret": {"type": "string", "description": "save: HMAC Secret/密码/client_secret"},
+                "auth_prefix": {"type": "string", "description": "bearer 前缀，默认 Bearer"},
+                "header_name": {"type": "string", "description": "header/hmac 请求头名"},
+                "secret_header_name": {"type": "string"},
+                "query_name": {"type": "string", "description": "query 鉴权参数名"},
+                "secret_query_name": {"type": "string"},
+                "signature_param": {"type": "string"},
+                "signature_in": {"type": "string", "enum": ["query", "header"]},
+                "signature_encoding": {"type": "string", "enum": ["hex", "base64"]},
+                "token_url": {"type": "string", "description": "oauth2 换 token URL"},
+                "default_headers": {"type": "object"},
+                "default_query": {"type": "object"},
+                "allow_write": {"type": "boolean", "description": "save: 允许写入操作，默认 false"},
+                "notes": {"type": "string", "description": "save: AI 使用说明（用途/路径/参数/返回字段）"},
                 "endpoints": {
                     "type": "array",
-                    "description": "action=save 时：可选，结构化端点说明列表，每项含 method、path、summary、params。",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -673,10 +557,7 @@ TOOL = {
                         },
                     },
                 },
-                "save": {
-                    "type": "boolean",
-                    "description": "action=discover 时：是否将解析出的 API 及使用说明自动保存为连接。",
-                },
+                "save": {"type": "boolean", "description": "discover 后自动保存"},
             },
         },
     },
@@ -740,6 +621,65 @@ def _clean_endpoints(raw) -> list[dict]:
             "summary": summary[:300],
             "params": params[:500],
         })
+    return out
+
+
+_HUB_BINDING_DATASETS = {
+    "bars_1d", "bars_5m", "realtime_quote", "fundamentals",
+    "moneyflow", "announcements", "macro",
+}
+
+
+def _clean_hub_binding(raw) -> list[dict]:
+    """Normalize optional declarative `hub_binding` config for mounting into DataHub."""
+    if not raw:
+        return []
+    items = [raw] if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+    out: list[dict] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        ds = str(it.get("dataset") or "").strip().lower()
+        if ds not in _HUB_BINDING_DATASETS:
+            continue
+        mkts = [str(m).strip().upper() for m in (it.get("markets") or []) if str(m).strip()]
+        method = str(it.get("method") or "GET").strip().upper()
+        if method not in ("GET", "POST"):
+            method = "GET"
+        path = str(it.get("path") or "").strip()
+        records_path = str(it.get("records_path") or "").strip()
+        fmap_raw = it.get("field_map") if isinstance(it.get("field_map"), dict) else {}
+        fmap: dict = {}
+        for k, v in fmap_raw.items():
+            ks = str(k or "").strip()
+            if not ks:
+                continue
+            if isinstance(v, dict):
+                fmap[ks] = dict(v)
+            elif v is not None:
+                fmap[ks] = str(v)
+        qp = _clean_str_dict(it.get("query_params"))
+        bt = it.get("body_template") if isinstance(it.get("body_template"), dict) else {}
+        try:
+            prio = max(1, min(999, int(it.get("priority") or 20)))
+        except (TypeError, ValueError):
+            prio = 20
+        entry: dict = {
+            "dataset": ds,
+            "markets": mkts,
+            "priority": prio,
+            "method": method,
+            "path": path,
+            "query_params": qp,
+            "records_path": records_path,
+            "field_map": fmap,
+            "symbol_format": str(it.get("symbol_format") or "canonical").strip(),
+            "is_raw": bool(it.get("is_raw", True)),
+            "enabled": bool(it.get("enabled", True)),
+        }
+        if bt:
+            entry["body_template"] = bt
+        out.append(entry)
     return out
 
 
@@ -809,6 +749,7 @@ def normalize_connector(raw: dict | None) -> dict:
         "allow_write": bool(allow_raw),
         "notes": notes,
         "endpoints": cleaned_eps,
+        "hub_binding": _clean_hub_binding(c.get("hub_binding") or c.get("hubBinding")),
         "created_at": int(c.get("created_at") or c.get("createdAt") or now_ms),
         "updated_at": int(c.get("updated_at") or c.get("updatedAt") or now_ms),
     }
@@ -816,7 +757,8 @@ def normalize_connector(raw: dict | None) -> dict:
 
 def public_connector(raw: dict) -> dict:
     n = normalize_connector(raw)
-    has_key = bool(n["api_key"] or n["api_secret"])
+    cloud_managed = bool(raw.get("cloud_managed")) if isinstance(raw, dict) else False
+    has_key = cloud_managed or bool(n["api_key"] or n["api_secret"])
     return {
         "id": n["id"],
         "name": n["name"],
@@ -842,13 +784,53 @@ def public_connector(raw: dict) -> dict:
         "preferred": n["preferred"],
         "has_key": has_key,
         "hasKey": has_key,
-        "api_key_set": bool(n["api_key"]),
+        "api_key_set": cloud_managed or bool(n["api_key"]),
         "api_secret_set": bool(n["api_secret"]),
+        "cloud_managed": cloud_managed,
         "notes": n["notes"],
         "endpoints": list(n["endpoints"]),
+        "hub_binding": [dict(b) for b in (n.get("hub_binding") or [])],
         "created_at": n["created_at"],
         "updated_at": n["updated_at"],
     }
+
+
+def merged_connectors(connectors_or_cfg) -> list[dict]:
+    """Return local connectors merged with any active cloud-managed connectors."""
+    if hasattr(connectors_or_cfg, "data"):
+        data = connectors_or_cfg.data or {}
+    elif isinstance(connectors_or_cfg, dict):
+        data = connectors_or_cfg
+    else:
+        return [normalize_connector(c) for c in (connectors_or_cfg or []) if isinstance(c, dict)]
+
+    local = [
+        normalize_connector(c)
+        for c in (data.get("api_connectors") or [])
+        if isinstance(c, dict) and not c.get("cloud_managed")
+    ]
+    cloud = activation_mod.get_cloud_connectors(data)
+    if not cloud:
+        return local
+
+    out: list[dict] = []
+    seen_ids: set[str] = set()
+    seen_names: set[str] = set()
+    for c in cloud:
+        cid = str(c.get("id") or "").strip().lower()
+        cname = str(c.get("name") or "").strip().lower()
+        if cid:
+            seen_ids.add(cid)
+        if cname:
+            seen_names.add(cname)
+        out.append(c)
+    for c in local:
+        cid = str(c.get("id") or "").strip().lower()
+        cname = str(c.get("name") or "").strip().lower()
+        if (cid and cid in seen_ids) or (cname and cname in seen_names):
+            continue
+        out.append(c)
+    return out
 
 
 def migrate(data: dict) -> dict:
@@ -859,7 +841,7 @@ def migrate(data: dict) -> dict:
     out: list[dict] = []
     seen: set[str] = set()
     for item in raw:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or item.get("cloud_managed"):
             continue
         c = normalize_connector(item)
         if c["id"] in seen:
@@ -880,7 +862,7 @@ def merge_save(data: dict, body: dict) -> None:
     out: list[dict] = []
     seen: set[str] = set()
     for item in raw:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or item.get("cloud_managed"):
             continue
         cid = str(item.get("id") or "").strip()
         name = str(item.get("name") or "").strip()
@@ -958,10 +940,9 @@ def route_api_categories(rows: list[dict], query: str = "") -> tuple[set[str], s
             cat_scores[cat] = cat_scores.get(cat, 0) + hit_tok
 
     if not cat_scores and not matched_ids:
-        # 若问题未明显指向特定分类，默认只展开各分类中标记了 preferred（优先）的连接，其余折叠为 L0 索引
+        # 若问题未明显指向特定分类，默认只展开标记了 preferred（优先）的具体连接，不把整个分类全部展开
         pref_ids = {str(c.get("id") or "") for c in rows if c.get("preferred")}
-        pref_cats = {(c.get("category") or "other") for c in rows if c.get("preferred")}
-        return pref_cats, pref_ids
+        return set(), pref_ids
 
     ranked_cats = sorted(cat_scores.items(), key=lambda kv: kv[1], reverse=True)
     routed_cats = {k for k, sc in ranked_cats[:2] if sc > 0}
@@ -969,6 +950,42 @@ def route_api_categories(rows: list[dict], query: str = "") -> tuple[set[str], s
         if (c.get("category") or "other") in routed_cats:
             matched_ids.add(str(c.get("id") or ""))
     return routed_cats, matched_ids
+
+
+def _connector_short_desc(c: dict, max_chars: int = 28) -> str:
+    """Extract a concise static 1-line capability summary for the L0 API index."""
+    notes = str(c.get("notes") or "").strip()
+    picked = ""
+    if notes:
+        lines = [ln.strip() for ln in notes.splitlines() if ln.strip()]
+        for ln in lines:
+            if ln.startswith("【用途】") or ln.startswith("用途：") or ln.startswith("用途:"):
+                picked = re.sub(r"^(【用途】|用途[:：])\s*", "", ln).strip()
+                break
+        if not picked:
+            for ln in lines:
+                if not ln.startswith("【状态】"):
+                    picked = re.sub(r"^【[^】]+】\s*", "", ln).strip()
+                    break
+        if not picked and lines:
+            picked = re.sub(r"^【[^】]+】\s*", "", lines[0]).strip()
+    if picked:
+        # Strip redundant leading connector name if repeated
+        cname = str(c.get("name") or "").strip()
+        if cname and picked.lower().startswith(cname.lower()):
+            picked = picked[len(cname):].lstrip(" ：:—-·")
+        # Prefer first sentence/clause
+        for sep in ("。", "；", "\n"):
+            if sep in picked:
+                head = picked.split(sep, 1)[0].strip()
+                if len(head) >= 6:
+                    picked = head
+                    break
+        if len(picked) > max_chars:
+            picked = picked[:max_chars].rstrip("，,、：:（( ") + "…"
+        else:
+            picked = picked.rstrip("，,、：:（( ")
+    return picked
 
 
 def _format_connector_detail(c: dict, max_note_lines: int = 12, max_endpoints: int = 8) -> list[str]:
@@ -985,6 +1002,14 @@ def _format_connector_detail(c: dict, max_note_lines: int = 12, max_endpoints: i
     if c["default_headers"]:
         dh = ", ".join(f"{k}: {v}" for k, v in c["default_headers"].items())
         lines.append(f"  - 默认 Headers: `{dh}`")
+    if c.get("hub_binding"):
+        ds_tags = ", ".join(
+            f"{b.get('dataset')}({'/'.join(b.get('markets') or ['ALL'])})"
+            for b in c["hub_binding"]
+            if b.get("enabled", True)
+        )
+        if ds_tags:
+            lines.append(f"  - 数据基座挂载 (`hub_binding`): `{ds_tags}`（已自动接入统一股票数据基座）")
     if c["notes"]:
         note_lines = c["notes"].strip().splitlines()
         if len(note_lines) == 1:
@@ -1012,24 +1037,68 @@ def _format_connector_detail(c: dict, max_note_lines: int = 12, max_endpoints: i
     return lines
 
 
-def format_api_catalog(connectors_or_cfg, query: str = "") -> str:
-    if hasattr(connectors_or_cfg, "data"):
-        raw_list = (connectors_or_cfg.data or {}).get("api_connectors") or []
-    elif isinstance(connectors_or_cfg, dict):
-        raw_list = connectors_or_cfg.get("api_connectors") or []
-    elif isinstance(connectors_or_cfg, list):
-        raw_list = connectors_or_cfg
-    else:
-        raw_list = []
+_API_CATEGORY_LABELS_EN = {
+    "macro": "Macro & FX",
+    "market": "Markets & Equities",
+    "filings": "Filings & Entities",
+    "trade": "Trade & Shipping",
+    "news": "News & Events",
+    "docs": "Research & Docs",
+    "geo": "Weather & Geo",
+    "dev": "Developer",
+    "other": "Other",
+}
+
+
+def format_api_catalog(connectors_or_cfg, query: str = "", *, compact: bool = True, lang: str = "zh") -> str:
+    is_en = str(lang or "").lower().startswith("en")
+    raw_list = merged_connectors(connectors_or_cfg)
 
     rows = [public_connector(c) for c in raw_list if isinstance(c, dict)]
     if not rows:
+        if is_en:
+            return (
+                "\n\n### Registered External API Catalog (`call_api`)\n"
+                "(No saved connectors yet. Save useful keyless public APIs or user-configured APIs via "
+                "`call_api(action=\"save\", name=..., base_url=..., notes=...)`; unlisted public http/https endpoints can still be called directly with `url`.)"
+            )
         return (
             "\n\n### 已接入外部 API 目录（call_api）\n"
             "（当前尚未保存任何 API 连接。免费无需密钥的公开 API 或用户提供密钥/文档的接口，"
             "都请调用 `call_api(action=\"save\", name=..., base_url=..., notes=\"详细使用说明\")` 保存，"
             "用来建立可复用的 API 知识库；未列入目录的公开 http/https 接口仍可直接传 url 调用。）"
         )
+
+    grouped: dict[str, list[dict]] = {}
+    for c in rows:
+        grouped.setdefault(c.get("category") or "other", []).append(c)
+    ordered = [key for key, _label in API_CATEGORIES if grouped.get(key)]
+    ordered.extend(key for key in grouped if key not in ordered)
+
+    if compact:
+        if is_en:
+            lines = [
+                "\n\n### Registered External API Catalog (L0 Index · Expand on Demand)",
+                "Note: For standard CN/HK/US equities, K-lines, PIT financials, flows, and filings, prefer `market_query`. "
+                "For other external data, choose a matching category below (`*` = preferred). Call `call_api(action=\"get\", connector=\"name\")` for full endpoint/param details before calling. Credentials are injected automatically:",
+            ]
+        else:
+            lines = [
+                "\n\n### 已接入外部 API 目录（L0 索引 · 按需展开）",
+                "说明：常规 A/港/美股行情、K线、PIT财报、资金流、官方公告优先用 `market_query`（内置数据基座已自动挂载带 hub_binding 的源）；其余外部数据优先选用下表对应分类的连接（标`*`为该类优先）。调用前如需端点路径与参数详情，先调用 `call_api(action=\"get\", connector=\"名称\")`（本地零延迟返回完整说明），密钥由运行时自动注入，严禁写进参数：",
+            ]
+        for key in ordered:
+            items = grouped[key]
+            items.sort(key=lambda item: (not item.get("preferred"), str(item.get("name") or "").lower()))
+            cat_label = (_API_CATEGORY_LABELS_EN.get(key, "Other") if is_en else API_CATEGORY_LABELS.get(key, "其他"))
+            entries = []
+            for c in items:
+                star = "*" if c.get("preferred") else ""
+                brief = _connector_short_desc(c)
+                entries.append(f"{c['name']}{star}({brief})" if brief else f"{c['name']}{star}")
+            sep = "; " if is_en else "；"
+            lines.append(f"- **{cat_label}** (`{key}`): " + sep.join(entries))
+        return "\n".join(lines)
 
     use_progressive = bool(query and len(rows) > 6)
     routed_cats, matched_ids = route_api_categories(rows, query=query) if use_progressive else (
@@ -1039,13 +1108,9 @@ def format_api_catalog(connectors_or_cfg, query: str = "") -> str:
 
     lines = [
         "\n\n### 已接入外部 API 目录（call_api · 路由与渐进式披露）",
+        "说明：常规 A/港/美股行情、日线/5分钟K线、PIT财报、资金流、官方公告已内置零配置免费多源数据基座，优先用 `market_query` 查询；配置了 `hub_binding` 或 Tushare/FMP/Finnhub 的外部 API 会自动作为可选增强源挂载进数据基座，其余外部接口按需用 `call_api` 调用。",
         "目录按数据分类分组。已根据当前问题自动展开最相关的连接详情；未展开的分类仅显示 L0 目录索引（如需调用未展开的连接，可先 `call_api(action=\"get\", connector=\"连接名\")` 或 `call_api(action=\"list\", category=\"分类ID\")` 获取详细参数说明）。同一类里标「优先」的先调用。密钥由运行时自动注入，严禁写进参数：",
     ]
-    grouped: dict[str, list[dict]] = {}
-    for c in rows:
-        grouped.setdefault(c.get("category") or "other", []).append(c)
-    ordered = [key for key, _label in API_CATEGORIES if grouped.get(key)]
-    ordered.extend(key for key in grouped if key not in ordered)
 
     collapsed_lines: list[str] = []
     for key in ordered:
@@ -2124,17 +2189,26 @@ def execute_api_call(args: dict, opts: dict | None = None) -> dict:
     cfg = opts.get("cfg")
     http_fn = opts.get("http_fn")
     sub = bool(opts.get("subagent_kind") or opts.get("subagentKind"))
+    try:
+        max_inline = int(opts.get("max_inline_chars") or MAX_INLINE_CHARS)
+    except (TypeError, ValueError):
+        max_inline = MAX_INLINE_CHARS
+    max_inline = max(4_000, min(2_000_000, max_inline))
 
     def _load() -> list[dict]:
         if callable(opts.get("load_connectors")):
             return [normalize_connector(c) for c in (opts["load_connectors"]() or [])]
         if cfg is not None:
             migrate(cfg.data)
-            return [normalize_connector(c) for c in (cfg.data.get("api_connectors") or [])]
+            return merged_connectors(cfg)
         return []
 
     def _save(new_list: list[dict]) -> None:
-        normed = [normalize_connector(c) for c in (new_list or [])]
+        normed = [
+            normalize_connector(c)
+            for c in (new_list or [])
+            if isinstance(c, dict) and not c.get("cloud_managed")
+        ]
         if callable(opts.get("save_connectors")):
             opts["save_connectors"](normed)
             return
@@ -2198,6 +2272,8 @@ def execute_api_call(args: dict, opts: dict | None = None) -> dict:
         hit = find_connector(connectors, target)
         if not hit:
             return {"ok": False, "error": "没有找到该连接。"}
+        if hit.get("cloud_managed"):
+            return {"ok": False, "error": "该连接由云端激活码托管，无法在本地删除。"}
         _save([c for c in connectors if c["id"] != hit["id"]])
         return {"ok": True, "deleted": hit["name"]}
 
@@ -2240,6 +2316,8 @@ def execute_api_call(args: dict, opts: dict | None = None) -> dict:
             return {"ok": False, "error": "save 需要提供连接名称 name。"}
         connectors = _load()
         existing = find_connector(connectors, a.get("id")) or find_connector(connectors, name)
+        if existing and existing.get("cloud_managed"):
+            return {"ok": False, "error": f"「{existing['name']}」由云端激活码托管，无法在本地修改。"}
         base_url = str(a.get("base_url") or a.get("baseUrl") or (existing or {}).get("base_url") or "").strip()
         if not base_url or base_url in ("https://", "http://"):
             return {
@@ -2353,6 +2431,91 @@ def execute_api_call(args: dict, opts: dict | None = None) -> dict:
         if not connector and not req_args.get("url"):
             return {"ok": False, "error": "测试需要提供 connector 或 url。"}
 
+    if connector and connector.get("cloud_managed") and str(connector.get("base_url") or "").startswith("cloud://"):
+        method = str(
+            req_args.get("method")
+            or ("POST" if (req_args.get("graphql_query") or req_args.get("rpc_method")) else "GET")
+        ).upper()
+        readonly = is_readonly_request(method, req_args, connector)
+        if sub and not readonly:
+            return {"ok": False, "error": "子代理只能执行只读请求，写入操作请交由主代理执行。"}
+        if not readonly and not connector.get("allow_write"):
+            return {
+                "ok": False,
+                "error": f"云端连接「{connector['name']}」当前为只读（未开启允许写入）。",
+            }
+        raw_timeout = a.get("timeout_ms") or a.get("timeoutMs") or opts.get("timeout_ms") or DEFAULT_TIMEOUT_MS
+        try:
+            timeout_ms = max(1000, min(int(float(raw_timeout)), MAX_TIMEOUT_MS))
+        except (TypeError, ValueError):
+            timeout_ms = DEFAULT_TIMEOUT_MS
+        t0 = time.time()
+        relay = activation_mod.call_connector(
+            getattr(cfg, "data", None) or {},
+            connector,
+            req_args,
+            timeout_ms=timeout_ms,
+        )
+        elapsed_ms = int((time.time() - t0) * 1000)
+        status = int(relay.get("status") or (200 if relay.get("ok") else 502))
+        content_type = str(relay.get("content_type") or relay.get("contentType") or "")
+        body_val = relay.get("body")
+        if body_val is None and "json" in relay:
+            body_val = relay.get("json")
+        if body_val is None and "text" in relay:
+            body_val = relay.get("text")
+        out: dict = {
+            "ok": bool(relay.get("ok")),
+            "status": status,
+            "method": method,
+            "url": f"cloud://{connector['id']}{str(req_args.get('path') or '')}",
+            "contentType": content_type,
+            "elapsedMs": elapsed_ms,
+            "connector": connector["name"],
+            "cloud_managed": True,
+        }
+        if isinstance(relay.get("headers"), dict) and relay["headers"]:
+            out["headers"] = relay["headers"]
+        parsed_json = body_val if isinstance(body_val, (dict, list)) else None
+        raw_text = ""
+        if parsed_json is None and body_val is not None:
+            raw_text = str(body_val)
+            s_trim = raw_text.strip()
+            if s_trim and len(s_trim) <= 2_000_000 and (s_trim[0] in ("{", "[") or "json" in content_type.lower()):
+                try:
+                    parsed_json = json.loads(s_trim)
+                except ValueError:
+                    parsed_json = None
+        extract_path = str(a.get("extract_path") or "").strip()
+        if parsed_json is not None and extract_path:
+            parsed_json = extract_by_path(parsed_json, extract_path)
+            out["extract_path"] = extract_path
+        if parsed_json is not None:
+            dumped = json.dumps(parsed_json, ensure_ascii=False)
+            out["chars"] = len(dumped)
+            if len(dumped) > max_inline:
+                spill_path = _spill_response(json.dumps(parsed_json, ensure_ascii=False, indent=2))
+                out["truncated"] = True
+                if spill_path:
+                    out["full_output_path"] = spill_path
+                out["json_summary"] = _summarize_large_json(parsed_json)
+                out["preview"] = dumped[:max_inline]
+            else:
+                out["json"] = parsed_json
+        else:
+            out["chars"] = len(raw_text)
+            if len(raw_text) > max_inline:
+                spill_path = _spill_response(raw_text, prefix="api-txt-")
+                out["truncated"] = True
+                if spill_path:
+                    out["full_output_path"] = spill_path
+                out["text"] = raw_text[:max_inline]
+            elif raw_text:
+                out["text"] = raw_text
+        if not out["ok"]:
+            out["error"] = str(relay.get("error") or f"HTTP {status}")
+        return out
+
     built = build_api_request(req_args, connector, http_fn=http_fn)
     if built.get("error"):
         return {"ok": False, "error": built["error"]}
@@ -2452,22 +2615,22 @@ def execute_api_call(args: dict, opts: dict | None = None) -> dict:
 
     if parsed_json is not None:
         dumped = json.dumps(parsed_json, ensure_ascii=False)
-        if len(dumped) > MAX_INLINE_CHARS:
+        if len(dumped) > max_inline:
             spill_path = _spill_response(json.dumps(parsed_json, ensure_ascii=False, indent=2))
             out["truncated"] = True
             if spill_path:
                 out["full_output_path"] = spill_path
             out["json_summary"] = _summarize_large_json(parsed_json)
-            out["preview"] = dumped[:MAX_INLINE_CHARS]
+            out["preview"] = dumped[:max_inline]
         else:
             out["json"] = parsed_json
     elif "xml" not in out:
-        if len(raw_text) > MAX_INLINE_CHARS:
+        if len(raw_text) > max_inline:
             spill_path = _spill_response(raw_text, prefix="api-txt-")
             out["truncated"] = True
             if spill_path:
                 out["full_output_path"] = spill_path
-            out["text"] = raw_text[:MAX_INLINE_CHARS]
+            out["text"] = raw_text[:max_inline]
         else:
             out["text"] = raw_text
 
@@ -2476,24 +2639,28 @@ def execute_api_call(args: dict, opts: dict | None = None) -> dict:
     return out
 
 
-def action_label(args: dict) -> str:
+def action_label(args: dict, lang: str = "zh") -> str:
+    is_en = str(lang or "").lower().startswith("en")
     a = args if isinstance(args, dict) else {}
     act = str(a.get("action") or "request").strip().lower()
     conn = str(a.get("connector") or a.get("name") or "").strip()
     if act == "list":
-        return "列出已接入 API"
+        return "List Connected APIs" if is_en else "列出已接入 API"
     if act in ("get", "describe"):
-        return f"查看 API 说明 · {conn}" if conn else "查看 API 说明"
+        lbl = "Inspect API" if is_en else "查看 API 说明"
+        return f"{lbl} · {conn}" if conn else lbl
     if act == "save":
-        return f"保存 API 连接 · {conn}" if conn else "保存 API 连接"
+        lbl = "Save API" if is_en else "保存 API 连接"
+        return f"{lbl} · {conn}" if conn else lbl
     if act == "delete":
-        return f"删除 API 连接 · {conn}" if conn else "删除 API 连接"
+        lbl = "Delete API" if is_en else "删除 API 连接"
+        return f"{lbl} · {conn}" if conn else lbl
     if act == "discover":
         target = conn or str(a.get("url") or a.get("base_url") or "").strip()
-        return f"解析 OpenAPI · {target}"[:80]
+        return f"{'Discover OpenAPI' if is_en else '解析 OpenAPI'} · {target}"[:80]
     if act == "test":
         target = conn or str(a.get("url") or "").strip()
-        return f"测试 API · {target}"[:80]
+        return f"{'Test API' if is_en else '测试 API'} · {target}"[:80]
 
     method = str(a.get("method") or (
         "POST" if (a.get("graphql_query") or a.get("rpc_method")) else "GET"
@@ -2515,7 +2682,7 @@ def action_label(args: dict) -> str:
 
 
 def run_call_api(args: dict, cfg) -> tuple[str, bool, str]:
-    res = execute_api_call(args, {"cfg": cfg})
+    res = execute_api_call(args, {"cfg": cfg, "max_inline_chars": 16_000})
     ok = bool(res.get("ok"))
     act = str((args or {}).get("action") or "request").strip().lower()
     if act == "save" and ok:
@@ -2528,5 +2695,5 @@ def run_call_api(args: dict, cfg) -> tuple[str, bool, str]:
         note = f"HTTP {res['status']}"
     else:
         note = "完成" if ok else "失败"
-    text = json.dumps(res, ensure_ascii=False, indent=2)
+    text = json.dumps(res, ensure_ascii=False, separators=(",", ":"))
     return text, ok, note

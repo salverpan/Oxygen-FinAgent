@@ -10,6 +10,9 @@ import time
 UNIFIED_DB_NAME = "o2.sqlite"
 _INIT_LOCK = threading.Lock()
 _INITIALIZED: set[str] = set()
+_WAL_LOCK = threading.Lock()
+_WAL_DONE: set[str] = set()
+_THREAD_LOCAL = threading.local()
 
 UNIFIED_SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -45,6 +48,14 @@ CREATE TABLE IF NOT EXISTS watchlist (
     added_at INTEGER DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS kline_drawings (
+    secid TEXT NOT NULL,
+    interval TEXT NOT NULL DEFAULT '1d',
+    drawings_json TEXT NOT NULL DEFAULT '[]',
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (secid, interval)
+);
+
 CREATE TABLE IF NOT EXISTS instruments (
     symbol TEXT PRIMARY KEY,
     secid TEXT NOT NULL DEFAULT '',
@@ -63,6 +74,26 @@ CREATE TABLE IF NOT EXISTS instruments (
 );
 CREATE INDEX IF NOT EXISTS idx_instruments_secid ON instruments(secid);
 CREATE INDEX IF NOT EXISTS idx_instruments_market ON instruments(market);
+
+CREATE TABLE IF NOT EXISTS instrument_aliases (
+    symbol TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    external_code TEXT NOT NULL,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (provider, external_code)
+);
+CREATE INDEX IF NOT EXISTS idx_inst_alias_symbol ON instrument_aliases(symbol);
+
+CREATE TABLE IF NOT EXISTS provider_health (
+    provider TEXT PRIMARY KEY,
+    is_builtin INTEGER NOT NULL DEFAULT 1,
+    state TEXT NOT NULL DEFAULT 'closed',
+    calls INTEGER NOT NULL DEFAULT 0,
+    successes INTEGER NOT NULL DEFAULT 0,
+    failures INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
 
 CREATE TABLE IF NOT EXISTS market_bars (
     symbol TEXT NOT NULL,
@@ -361,20 +392,277 @@ CREATE TABLE IF NOT EXISTS chunk_emb(
 );
 
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+
+CREATE TABLE IF NOT EXISTS llm_usage_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT 'chat',
+    provider TEXT NOT NULL DEFAULT '',
+    protocol TEXT NOT NULL DEFAULT 'openai',
+    model TEXT NOT NULL DEFAULT '',
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    cached_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    elapsed_ms INTEGER NOT NULL DEFAULT 0,
+    rounds INTEGER NOT NULL DEFAULT 1,
+    meta_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_llm_usage_ts ON llm_usage_log(ts DESC);
+CREATE INDEX IF NOT EXISTS idx_llm_usage_source_ts ON llm_usage_log(source, ts DESC);
 """
+
+_LLM_USAGE_DDL = """
+CREATE TABLE IF NOT EXISTS llm_usage_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT 'chat',
+    provider TEXT NOT NULL DEFAULT '',
+    protocol TEXT NOT NULL DEFAULT 'openai',
+    model TEXT NOT NULL DEFAULT '',
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    cached_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    elapsed_ms INTEGER NOT NULL DEFAULT 0,
+    rounds INTEGER NOT NULL DEFAULT 1,
+    meta_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_llm_usage_ts ON llm_usage_log(ts DESC);
+CREATE INDEX IF NOT EXISTS idx_llm_usage_source_ts ON llm_usage_log(source, ts DESC);
+"""
+_USAGE_TABLE_READY: set[int] = set()
+
+
+def extract_llm_usage(obj: dict | None, protocol: str = "openai") -> dict:
+    """Normalize token & prompt-cache usage from OpenAI/DeepSeek/Anthropic/Gemini responses."""
+    out = {
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "completion_tokens": 0,
+        "reasoning_tokens": 0,
+        "total_tokens": 0,
+    }
+    if not isinstance(obj, dict):
+        return out
+
+    def _i(v) -> int:
+        try:
+            return max(0, int(v or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    proto = (protocol or "openai").strip().lower()
+    if proto == "gemini":
+        um = obj.get("usageMetadata") if isinstance(obj.get("usageMetadata"), dict) else obj
+        pt = _i(um.get("promptTokenCount"))
+        ct = _i(um.get("cachedContentTokenCount"))
+        comp = _i(um.get("candidatesTokenCount"))
+        reas = _i(um.get("thoughtsTokenCount"))
+        tot = _i(um.get("totalTokenCount")) or (pt + comp + reas)
+        out.update({
+            "prompt_tokens": pt,
+            "cached_tokens": ct,
+            "completion_tokens": comp,
+            "reasoning_tokens": reas,
+            "total_tokens": tot,
+        })
+        return out
+
+    u = obj.get("usage") if isinstance(obj.get("usage"), dict) else obj
+    if not isinstance(u, dict):
+        return out
+
+    if proto == "anthropic" or ("input_tokens" in u and "prompt_tokens" not in u):
+        inp = _i(u.get("input_tokens"))
+        cr = _i(u.get("cache_read_input_tokens"))
+        cw = _i(u.get("cache_creation_input_tokens"))
+        comp = _i(u.get("output_tokens"))
+        pt = inp + cr + cw
+        out.update({
+            "prompt_tokens": pt,
+            "cached_tokens": cr,
+            "cache_write_tokens": cw,
+            "completion_tokens": comp,
+            "total_tokens": pt + comp,
+        })
+        return out
+
+    pt = _i(u.get("prompt_tokens") or u.get("input_tokens"))
+    comp = _i(u.get("completion_tokens") or u.get("output_tokens"))
+    p_det = u.get("prompt_tokens_details") if isinstance(u.get("prompt_tokens_details"), dict) else {}
+    c_det = u.get("completion_tokens_details") if isinstance(u.get("completion_tokens_details"), dict) else {}
+    cached = _i(
+        u.get("prompt_cache_hit_tokens")
+        or p_det.get("cached_tokens")
+        or u.get("cached_tokens")
+        or u.get("cache_read_input_tokens")
+    )
+    cw = _i(u.get("cache_creation_input_tokens") or p_det.get("cache_write_tokens"))
+    reas = _i(c_det.get("reasoning_tokens") or u.get("reasoning_tokens"))
+    tot = _i(u.get("total_tokens")) or (pt + comp)
+    out.update({
+        "prompt_tokens": pt,
+        "cached_tokens": cached,
+        "cache_write_tokens": cw,
+        "completion_tokens": comp,
+        "reasoning_tokens": reas,
+        "total_tokens": tot,
+    })
+    return out
+
+
+def _ensure_usage_table(con: sqlite3.Connection) -> None:
+    cid = id(con)
+    if cid in _USAGE_TABLE_READY:
+        return
+    con.executescript(_LLM_USAGE_DDL)
+    if len(_USAGE_TABLE_READY) > 256:
+        _USAGE_TABLE_READY.clear()
+    _USAGE_TABLE_READY.add(cid)
+
+
+def record_llm_usage(
+    db_or_con,
+    *,
+    source: str = "chat",
+    provider: str = "",
+    protocol: str = "openai",
+    model: str = "",
+    usage: dict | None = None,
+    elapsed_ms: int = 0,
+    rounds: int = 1,
+    meta: dict | None = None,
+) -> None:
+    """Persist one LLM usage record to llm_usage_log (best-effort, never raises)."""
+    if not db_or_con or not isinstance(usage, dict):
+        return
+    pt = int(usage.get("prompt_tokens") or 0)
+    ct = int(usage.get("cached_tokens") or 0)
+    cw = int(usage.get("cache_write_tokens") or 0)
+    comp = int(usage.get("completion_tokens") or 0)
+    reas = int(usage.get("reasoning_tokens") or 0)
+    tot = int(usage.get("total_tokens") or (pt + comp))
+    if pt <= 0 and comp <= 0 and tot <= 0:
+        return
+    now = int(time.time())
+    m_json = json.dumps(meta or {}, ensure_ascii=False)[:1000]
+    row = (
+        now,
+        str(source or "chat")[:40],
+        str(provider or "")[:80],
+        str(protocol or "openai")[:24],
+        str(model or "")[:120],
+        pt,
+        ct,
+        cw,
+        comp,
+        reas,
+        tot,
+        max(0, int(elapsed_ms or 0)),
+        max(1, int(rounds or 1)),
+        m_json,
+    )
+    sql = (
+        "INSERT INTO llm_usage_log "
+        "(ts, source, provider, protocol, model, prompt_tokens, cached_tokens, "
+        "cache_write_tokens, completion_tokens, reasoning_tokens, total_tokens, "
+        "elapsed_ms, rounds, meta_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    try:
+        if isinstance(db_or_con, sqlite3.Connection):
+            _ensure_usage_table(db_or_con)
+            db_or_con.execute(sql, row)
+            db_or_con.commit()
+        elif isinstance(db_or_con, str) and db_or_con:
+            with borrow(db_or_con, readonly=False) as con:
+                _ensure_usage_table(con)
+                con.execute(sql, row)
+    except Exception:
+        pass
+
+
+def query_llm_usage_summary(db_path: str, hours: int = 24, limit_recent: int = 30) -> dict:
+    """Aggregate token consumption & prompt-cache hit rates over the last N hours."""
+    since = int(time.time()) - max(1, int(hours or 24)) * 3600
+    with borrow(db_path, readonly=False) as con:
+        _ensure_usage_table(con)
+        tot_row = con.execute(
+            """SELECT COUNT(*) AS calls,
+                      COALESCE(SUM(rounds), 0) AS rounds,
+                      COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                      COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
+                      COALESCE(SUM(cache_write_tokens), 0) AS cache_write_tokens,
+                      COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+                      COALESCE(SUM(reasoning_tokens), 0) AS reasoning_tokens,
+                      COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                      COALESCE(AVG(elapsed_ms), 0) AS avg_ms
+               FROM llm_usage_log WHERE ts >= ?""",
+            (since,),
+        ).fetchone()
+        by_source_rows = con.execute(
+            """SELECT source, model,
+                      COUNT(*) AS calls,
+                      COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                      COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
+                      COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+                      COALESCE(SUM(reasoning_tokens), 0) AS reasoning_tokens,
+                      COALESCE(SUM(total_tokens), 0) AS total_tokens
+               FROM llm_usage_log WHERE ts >= ?
+               GROUP BY source, model
+               ORDER BY total_tokens DESC""",
+            (since,),
+        ).fetchall()
+        recent_rows = con.execute(
+            """SELECT ts, source, model, protocol, prompt_tokens, cached_tokens,
+                      cache_write_tokens, completion_tokens, reasoning_tokens,
+                      total_tokens, elapsed_ms, rounds
+               FROM llm_usage_log WHERE ts >= ?
+               ORDER BY id DESC LIMIT ?""",
+            (since, max(1, min(200, int(limit_recent or 30)))),
+        ).fetchall()
+
+    def _pack(r) -> dict:
+        d = dict(r)
+        pt = int(d.get("prompt_tokens") or 0)
+        ct = int(d.get("cached_tokens") or 0)
+        d["cache_hit_rate"] = round(ct / pt, 4) if pt > 0 else 0.0
+        return d
+
+    return {
+        "ok": True,
+        "hours": max(1, int(hours or 24)),
+        "totals": _pack(tot_row) if tot_row else {},
+        "by_source": [_pack(r) for r in by_source_rows],
+        "recent": [_pack(r) for r in recent_rows],
+    }
 
 
 def get_unified_db_path(base_dir: str) -> str:
     return os.path.join(base_dir, "data", UNIFIED_DB_NAME)
 
 
-def configure_connection(con: sqlite3.Connection, *, readonly: bool = False) -> sqlite3.Connection:
+def configure_connection(con: sqlite3.Connection, *, readonly: bool = False, db_path: str = "") -> sqlite3.Connection:
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA busy_timeout=15000")
+    con.execute("PRAGMA cache_size=-65536")
+    con.execute("PRAGMA mmap_size=268435456")
+    con.execute("PRAGMA temp_store=MEMORY")
     if not readonly:
-        con.execute("PRAGMA journal_mode=WAL")
+        norm = os.path.abspath(db_path) if db_path else ""
+        if not norm or norm not in _WAL_DONE:
+            with _WAL_LOCK:
+                if not norm or norm not in _WAL_DONE:
+                    con.execute("PRAGMA journal_mode=WAL")
+                    if norm:
+                        _WAL_DONE.add(norm)
         con.execute("PRAGMA synchronous=NORMAL")
-        con.execute("PRAGMA temp_store=MEMORY")
     return con
 
 
@@ -385,17 +673,52 @@ def connect(db_path: str, *, readonly: bool = False, timeout: float = 30.0) -> s
     else:
         os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
         con = sqlite3.connect(db_path, timeout=timeout, check_same_thread=False)
-    return configure_connection(con, readonly=readonly)
+    return configure_connection(con, readonly=readonly, db_path=db_path)
+
+
+@contextlib.contextmanager
+def borrow(db_path: str, *, readonly: bool = False, timeout: float = 30.0):
+    """Thread-local persistent SQLite connection with reentrant transaction management."""
+    conns = getattr(_THREAD_LOCAL, "conns", None)
+    if conns is None:
+        conns = {}
+        _THREAD_LOCAL.conns = conns
+    depths = getattr(_THREAD_LOCAL, "depths", None)
+    if depths is None:
+        depths = {}
+        _THREAD_LOCAL.depths = depths
+    key = (os.path.abspath(db_path), bool(readonly))
+    con = conns.get(key)
+    if con is None:
+        con = connect(db_path, readonly=readonly, timeout=timeout)
+        conns[key] = con
+        depths[key] = 0
+    depth = depths.get(key, 0)
+    depths[key] = depth + 1
+    try:
+        yield con
+        if depth == 0 and not readonly and con.in_transaction:
+            con.commit()
+    except BaseException:
+        if depth == 0:
+            try:
+                if con.in_transaction:
+                    con.rollback()
+            except sqlite3.Error:
+                conns.pop(key, None)
+                try:
+                    con.close()
+                except Exception:
+                    pass
+        raise
+    finally:
+        depths[key] = max(0, depths.get(key, 1) - 1)
 
 
 @contextlib.contextmanager
 def transaction(db_path: str, timeout: float = 30.0):
-    con = connect(db_path, readonly=False, timeout=timeout)
-    try:
-        with con:
-            yield con
-    finally:
-        con.close()
+    with borrow(db_path, readonly=False, timeout=timeout) as con:
+        yield con
 
 
 def _migration_done(con: sqlite3.Connection, name: str) -> bool:

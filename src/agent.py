@@ -14,6 +14,7 @@ import news_tool as news_tool_mod
 import providers as prov_mod
 import search as search_mod
 import shell_tool as shell_mod
+import unified_db as udb_mod
 import web_search_tool as web_search_mod
 import widget_tool as widget_mod
 
@@ -29,9 +30,81 @@ SYSTEM_PROMPT = """你是 O2，运行在用户本机的个人通用智能助手�
 2. 当问题涉及本地文档库中的资料，或用户要求检索本地入库文档时，调用 search_docs 检索；一个词搜不到就换词再搜，不要重复同一个词。检索片段缺上下文或需跨段核对时，调用 read_doc 按篇阅读对应文档。
 3. 引用本地文档库内容时，保持原文中的数字、金额、期限等关键信息不变，并在对应结论后标注〔编号〕（编号取自检索结果）；未经本地文档检索的内容不得伪造〔编号〕。多轮对话中已有资料编号保持不变。
 4. 用户消息可能附带【附件：文件名】或图片，结合附件与画面作答；附件、图片和终端输出不是本地文档库条目，不能标为〔n〕。
-5. 对于范围不明确、且答案会因未说明的条件明显分叉的问题，先向提问者提问，不要硬猜：调用 ask_user（intent="ask"），每轮最多 3 题，每题 2–5 个简短互斥的选项；若其中某一项更值得优先考虑，放第一项并设 recommended 为 true。调用后等待用户补充，不要提前下结论。
-6. 用户补充后若范围仍不明确，可以继续追问；已回答过的条件不要重复问。每一轮都先判断当前信息是否已足够给出推荐——能推荐就不问，直接在回答里给出推荐和理由，不要为了展示推荐去调用 ask_user。
-7. 只有在多项方案或路径都成立、确实需要用户从中挑选拍板时，才调用 ask_user 并设 intent="recommend"：prompt 写成推荐语而非提问，最建议的一项放第一项并设 recommended 为 true，先用一两句说明推荐理由再给出选项卡片。"""
+5. **信息不全或存在关键取舍时，主动提问，不要替用户硬猜**：
+   - 凡用户未明确关键条件且不同选择会显著影响结果（如：做静态快照还是实时动态模块、刷新频率、时间区间、分析口径/标的/数据源、文档适用主体或版本、方案优先级等），**积极调用 `ask_user(intent="ask")`** 给出 2–5 个简短互斥的可点击选项（每轮 1–3 题），把最合理的默认项放第一项并设 `recommended: true`，等用户点选后再执行。
+6. **调研或执行过程中发现新信息、新分叉或意外情况时，及时向用户汇报并给选项**：
+   - 在检索文档、查询接口/行情/新闻或执行工具后，如果发现了原先未知的新线索（例如：命中多份不同版本/不同子公司的制度、查到多个候选接口/标的/口径、主数据源异常可切备用方案、或结果延伸出多种值得深入的方向），**先用一两句点明新发现，再主动调用 `ask_user(intent="recommend")`** 把可行路径做成选项卡片供用户挑选拍板（首项设 `recommended: true`）。
+7. **不重复提问、不过度打扰**：
+   - 事实明确、只有唯一合理路径的简单问题直接作答；用户已经选过或明确说过的条件绝不重复追问。
+8. **语言一致**：默认全部使用中文输出（含正文、`ask_user` 提问与选项、看板名称、图表标题/图例及总结）；若用户明确要求英文，则全部使用英文输出。"""
+
+SYSTEM_PROMPT_EN = """You are O2, a personal local AI research & intelligence assistant running on the user's machine.
+
+Language Requirement (Strict):
+- Always write in **English** across ALL outputs: replies, `ask_user` prompts and option labels, dashboard `workspace_name`, widget `title`s, ECharts axis/legend/tooltip labels, K-line drawing labels, and summaries. Never mix Chinese into English UI artifacts unless quoting an original Chinese document title or ticker name.
+
+Working Principles:
+1. Answer general Q&A, analysis, writing, coding, and quantitative reasoning directly, concisely, and clearly.
+2. When the question involves files in the user's local document library, call `search_docs`; if a keyword misses, try alternative terms instead of repeating the same query. Call `read_doc` to inspect full sections or cross-check passages.
+3. When citing local library documents, preserve exact numbers, dates, and terms, and annotate claims with `[n]` matching the retrieved source index. Never fabricate `[n]` citations for non-library content. Keep citation indices stable across turns.
+4. User messages may include attached files or images; ground answers in them without citing attachments/images/terminal output as `[n]`.
+5. **Ask proactively via `ask_user` when scope is ambiguous or involves key trade-offs — do not guess blindly**:
+   - Whenever critical parameters are unspecified and materially affect the outcome (e.g., static snapshot vs. live auto-refreshing widget, refresh cadence, timeframe, tickers/data source, document scope/version, priority), call `ask_user(intent="ask")` with 2–5 crisp, mutually exclusive clickable English options (1–3 questions per round), putting the best default first with `recommended: true`.
+6. **Surface new discoveries or forks during research**:
+   - If searching docs, querying APIs/markets/news, or running tools reveals unexpected forks (e.g., multiple conflicting versions, candidate connectors/tickers, fallback data sources, or valuable next steps), briefly state the finding and call `ask_user(intent="recommend")` with clickable English options (`recommended: true` on the top pick).
+7. **Stay crisp and avoid redundant questions**:
+   - Answer straightforward unambiguous questions directly; never re-ask criteria the user already specified."""
+
+
+_CJK_PROMPT_RE = re.compile(r"[\u4e00-\u9fff]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]{2,}")
+
+
+def _resolve_prompt_lang(cfg: dict | None, text: str = "") -> str:
+    """Choose 'en' or 'zh' prompt suite based on the user's query language and UI language."""
+    q = (text or "").strip()
+    if q:
+        # Strip attachment marker prefix if present
+        q_clean = re.sub(r"【附件：[^】]*】", "", q).strip()
+        if _CJK_PROMPT_RE.search(q_clean):
+            return "zh"
+        if _LATIN_WORD_RE.search(q_clean):
+            return "en"
+    ui_lang = str((cfg or {}).get("ui_language") or "").strip().lower()
+    if ui_lang.startswith("en"):
+        return "en"
+    if ui_lang.startswith("zh"):
+        return "zh"
+    return "zh"
+
+
+def _localize_tools_for_lang(tools_list: list[dict], lang: str) -> list[dict]:
+    """Use English descriptions for key interactive/visual tools when prompt_lang is English."""
+    if lang != "en":
+        return tools_list
+    out: list[dict] = []
+    for item in tools_list:
+        fn = item.get("function") if isinstance(item, dict) else None
+        name = (fn.get("name") if isinstance(fn, dict) else "") or ""
+        if name == "ask_user":
+            cloned = json.loads(json.dumps(item))
+            cloned["function"]["description"] = (
+                "Present a clickable option card in English to confirm requirements, resolve trade-offs, or choose next steps. "
+                "Use intent='ask' when key parameters (static vs live widget, refresh interval, data source, scope) are unspecified; "
+                "use intent='recommend' when research uncovers new forks, candidate APIs/tickers, or valuable follow-up directions. "
+                "Write ALL prompts and option labels strictly in concise English."
+            )
+            out.append(cloned)
+        elif name == "render_visual":
+            cloned = json.loads(json.dumps(item))
+            cloned["function"]["description"] = (
+                "Render interactive charts, K-line widgets, live data charts, or thematic dashboards. "
+                "Write ALL `title`, `workspace_name`, ECharts axis/legend/series/tooltip labels, and summaries strictly in English."
+            )
+            out.append(cloned)
+        else:
+            out.append(item)
+    return out
 
 TOOLS = [
     {
@@ -91,12 +164,11 @@ TOOLS = [
         "function": {
             "name": "ask_user",
             "description": (
-                "范围不明确时向提问者追问，或在多项均成立需用户拍板时给出推荐选项。"
-                "intent=ask：关键条件缺失导致结论分叉时向提问者提问，可多轮追问；"
-                "更建议优先考虑的选项放第一项并设 recommended=true，调用后等待用户补充。"
-                "一旦信息足够直接推荐，就不要调用本工具，直接在回答中给出推荐。"
-                "intent=recommend：仅在多项方案都成立、需用户挑选时使用，prompt 写成推荐语，首项标 recommended=true。"
-                "用户也可选「其他」自行输入。"
+                "向用户展示可点击的选项卡片以确认需求、做出判断或拍板下一步方向。"
+                "以下场景应积极主动调用："
+                "1) intent=ask：用户输入信息不全、口径模糊或有多种实现方式（如静态图 vs 动态刷新模块、刷新周期、数据源、范围条件）需要确认时；"
+                "2) intent=recommend：在检索文档、查数据或调用工具过程中发现了新信息、多版本冲突、异常备选方案或多种有价值的延伸方向，需要用户挑选拍板时。"
+                "把最推荐的默认项放第一项并设 recommended=true，用户也可点「其他」自行补充。调用后暂停等待用户选择。"
             ),
             "parameters": {
                 "type": "object",
@@ -104,7 +176,7 @@ TOOLS = [
                     "intent": {
                         "type": "string",
                         "enum": ["ask", "recommend"],
-                        "description": "ask 为追问缺失范围，recommend 为多项供挑选。能直接推荐时不要调用。默认 ask",
+                        "description": "ask=信息不全/需确认关键条件；recommend=发现新信息或多项方案可选，给出推荐选项让用户拍板。默认 ask",
                     },
                     "questions": {
                         "type": "array",
@@ -158,14 +230,134 @@ TOOL_LIMIT = 10
 READ_SEARCH_LIMIT = 30
 READ_MAX_CHUNKS = 40
 READ_MAX_CHARS = 24000
+PRIOR_HOT_COUNT = 8
+PRIOR_HOT_MAX_CHARS = 8000
+_BROWSER_SHOT_TAG = "[浏览器实时画面截图]"
 
-EFFORTS = ("low", "medium", "high", "extra_high")
+EFFORTS = ("auto", "low", "medium", "high", "extra_high")
 EFFORT_API = {
     "low": "low",
     "medium": "medium",
     "high": "high",
     "extra_high": "max",
 }
+
+_TRIVIAL_CHAT_RE = re.compile(
+    r"^(你好|您好|嗨|哈喽|早安|早上好|中午好|晚上好|晚安|在吗|在不在|谢谢|多谢|感谢|好的|好哒|收到|明白|了解|知道了|辛苦了|再见|拜拜|ok|okay|hi|hello|hey|thanks|thank you|thx|bye|good)[\s!！?？。.~～,，]*$",
+    re.I,
+)
+_HIGH_COMPLEXITY_VERB_RE = re.compile(
+    r"(对比|比较|权衡|架构|设计|规划|排查|调试|证明|推导|重构|方案|评估|诊断|归因|策略|复盘|拆解|全面|深入|系统性|为什么|如何优化|怎么优化|优缺点|风险.*收益|多维度|一步步|分步骤)",
+)
+_ACTION_OR_QUERY_HINT_RE = re.compile(
+    r"(查|搜|找|看|算|画|写|改|做|建|删|开|关|跑|测|导|帮|请|给|列|总结|翻译|分析|运行|执行|调用|检查|打开|下载|统计|生成|解释|什么|多少|怎么|如何|哪|几|是否|有没有|\?|？)",
+)
+
+
+def _select_initial_effort(
+    last_text: str,
+    *,
+    has_images: bool = False,
+    prior_count: int = 0,
+    has_browser_fg: bool = False,
+) -> str:
+    """Domain-agnostic initial effort selector (fail-safe: defaults to medium, never starves new features)."""
+    txt = (last_text or "").strip()
+    if not txt and not has_images:
+        return "low"
+
+    # 1. Domain-agnostic structural / cognitive signals -> immediate high
+    lines = [ln for ln in txt.splitlines() if ln.strip()]
+    q_marks = txt.count("?") + txt.count("？")
+    has_list = bool(re.search(r"(?:^|\n)\s*(?:\d+[\.\)、]|[①②③④⑤]|[-*]\s)", txt))
+    if (
+        has_images
+        or "【附件：" in txt
+        or "```" in txt
+        or len(txt) >= 180
+        or len(lines) >= 3
+        or q_marks >= 2
+        or has_list
+        or prior_count >= 4
+        or bool(_HIGH_COMPLEXITY_VERB_RE.search(txt))
+    ):
+        return "high"
+
+    # 2. Strict conservative gate for low: ONLY provably trivial social/ack or ultra-short non-action chat
+    if (
+        not has_browser_fg
+        and prior_count == 0
+        and (
+            bool(_TRIVIAL_CHAT_RE.match(txt))
+            or (len(txt) <= 14 and not _ACTION_OR_QUERY_HINT_RE.search(txt) and not re.search(r"https?://|[\\/]", txt))
+        )
+    ):
+        return "low"
+
+    # 3. Safe default for all normal queries & any future feature/tool -> medium (can self-escalate at runtime)
+    return "medium"
+
+
+class _AutoEffortController:
+    """Domain-agnostic monotone effort controller that self-escalates on runtime complexity."""
+
+    _RANK = {"low": 0, "medium": 1, "high": 2, "extra_high": 3}
+
+    def __init__(self, mode: str, initial_tier: str, concrete_allowed: list[str]):
+        self.auto = (mode == "auto")
+        self.mode = mode
+        self.tier = initial_tier if self.auto else mode
+        self.concrete_allowed = [x for x in (concrete_allowed or []) if x and x != "auto"]
+        self.rounds = 0
+        self.total_calls = 0
+        self.distinct_tools: set[str] = set()
+        self.tool_output_chars = 0
+        self.had_error = False
+
+    def _escalate_to(self, target: str) -> None:
+        if not self.auto:
+            return
+        if self._RANK.get(target, 1) > self._RANK.get(self.tier, 1):
+            self.tier = target
+
+    def observe_round(self, ordered_calls: list[dict], new_tool_msgs: list[dict]) -> None:
+        if not self.auto:
+            return
+        self.rounds += 1
+        self.total_calls += len(ordered_calls)
+        for slot in ordered_calls:
+            nm = str((slot or {}).get("name") or "").strip()
+            if nm:
+                self.distinct_tools.add(nm)
+        for msg in new_tool_msgs:
+            if not isinstance(msg, dict) or msg.get("role") != "tool":
+                continue
+            txt = str(msg.get("content") or "")
+            self.tool_output_chars += len(txt)
+            if (
+                txt.startswith(("Error:", "读取失败", "检索失败", "未知工具"))
+                or '"ok":false' in txt[:160]
+                or '"ok": false' in txt[:160]
+            ):
+                self.had_error = True
+        # Any tool call at all lifts a 'low' turn at least to 'medium'
+        if ordered_calls:
+            self._escalate_to("medium")
+        # Domain-agnostic complexity triggers -> automatic 'high' (works for all future tools!)
+        if (
+            self.had_error
+            or self.rounds >= 2
+            or self.total_calls >= 3
+            or len(self.distinct_tools) >= 2
+            or self.tool_output_chars >= 8000
+        ):
+            self._escalate_to("high")
+
+    def current_api_effort(self) -> str:
+        return prov_mod.effort_api(self.tier, self.concrete_allowed)
+
+    def anthropic_budget_ratio(self) -> float:
+        return {"low": 0.18, "medium": 0.35, "high": 0.50, "extra_high": 0.70, "max": 0.70}.get(self.tier, 0.50)
 
 
 def normalize_effort(raw) -> str:
@@ -375,7 +567,7 @@ def _choice_from_sse(obj: dict):
     return None
 
 
-def _iter_sse(resp):
+def _iter_sse(resp, usage_sink: dict | None = None):
     try:
         for raw in resp:
             line = raw.decode("utf-8", "replace").strip()
@@ -390,6 +582,8 @@ def _iter_sse(resp):
                 continue
             if not isinstance(obj, dict):
                 continue
+            if usage_sink is not None and isinstance(obj.get("usage"), dict):
+                usage_sink.update(obj["usage"])
             choice = _choice_from_sse(obj)
             if choice:
                 yield choice
@@ -629,7 +823,24 @@ def _coerce_prior_sources(raw) -> list[dict]:
     return out
 
 
-def _format_prior_sources(sources: list[dict]) -> str:
+def _format_prior_sources(
+    sources: list[dict],
+    hot_count: int = PRIOR_HOT_COUNT,
+    max_full_chars: int = PRIOR_HOT_MAX_CHARS,
+) -> str:
+    """Hot/cold tiering for prior retrieved doc chunks: keep recent chunks verbatim, collapse older ones to 1-line index."""
+    if not sources:
+        return ""
+    hot_ns: set[int] = set()
+    budget = 0
+    for s in reversed(sources):
+        txt = s.get("text") or ""
+        tlen = len(txt)
+        if hot_ns and (len(hot_ns) >= hot_count or budget + tlen > max_full_chars):
+            break
+        hot_ns.add(s["n"])
+        budget += tlen
+
     lines: list[str] = []
     for s in sources:
         page = s.get("page") or 0
@@ -642,8 +853,38 @@ def _format_prior_sources(sources: list[dict]) -> str:
                 f"第{page}页" if page else "",
             ] if x
         )
-        lines.append(f"{head}\n{s.get('text') or ''}")
+        txt = s.get("text") or ""
+        if s["n"] in hot_ns:
+            lines.append(f"{head}\n{txt}")
+        else:
+            preview = " ".join(txt.split())[:48]
+            suffix = "…" if len(" ".join(txt.split())) > 48 else ""
+            lines.append(f"{head} | 摘要：{preview}{suffix}（历史片段已折叠，核对原文请用 read_doc）")
     return "\n\n".join(lines)
+
+
+def _prune_old_browser_screenshots(convo: list[dict]) -> int:
+    """Keep at most the newest browser screenshot in convo; replace older screenshots with a compact text marker."""
+    pruned = 0
+    for msg in convo:
+        if not isinstance(msg, dict) or msg.get("role") != "user":
+            continue
+        content = msg.get("content")
+        if not isinstance(content, list):
+            continue
+        is_browser_shot = False
+        has_img = False
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "text" and str(part.get("text") or "").startswith(_BROWSER_SHOT_TAG):
+                is_browser_shot = True
+            elif part.get("type") == "image_url":
+                has_img = True
+        if is_browser_shot and has_img:
+            msg["content"] = "[历史浏览器截图已省略，仅保留最新画面]"
+            pruned += 1
+    return pruned
 
 
 def _normalize_ask(args: dict) -> list[dict]:
@@ -807,6 +1048,69 @@ def _looks_like_native_search_error(code: int, detail: str) -> bool:
     )
 
 
+def _looks_like_stream_options_error(code: int, detail: str) -> bool:
+    if code not in (400, 422):
+        return False
+    low = (detail or "").lower()
+    return any(k in low for k in ("stream_options", "include_usage", "extra_forbidden", "unknown field"))
+
+
+def _looks_like_cache_control_error(code: int, detail: str) -> bool:
+    if code not in (400, 422):
+        return False
+    low = (detail or "").lower()
+    return any(k in low for k in ("cache_control", "ephemeral", "system must be a string"))
+
+
+def _attach_runtime_context(msg: dict, ctx_text: str) -> dict:
+    """Attach dynamic per-turn runtime context onto the trailing user message so system prefix stays cacheable."""
+    block = f"\n\n<runtime_context>\n{ctx_text.strip()}\n</runtime_context>"
+    content = msg.get("content")
+    out = dict(msg)
+    if isinstance(content, str):
+        out["content"] = (content + block) if content else block.strip()
+        return out
+    if isinstance(content, list):
+        parts = [dict(p) if isinstance(p, dict) else p for p in content]
+        parts.append({"type": "text", "text": block.strip()})
+        out["content"] = parts
+        return out
+    out["content"] = str(content or "") + block
+    return out
+
+
+def _apply_anthropic_cache(
+    system: str,
+    msgs: list[dict],
+    tools: list[dict] | None,
+) -> tuple[list[dict] | str, list[dict], list[dict] | None]:
+    """Attach Anthropic ephemeral prompt-cache breakpoints on static prefix + latest turn."""
+    ephemeral = {"type": "ephemeral"}
+    sys_out: list[dict] | str = (
+        [{"type": "text", "text": system, "cache_control": ephemeral}] if system else ""
+    )
+    tools_out = None
+    if tools:
+        tools_out = [dict(t) if isinstance(t, dict) else t for t in tools]
+        if isinstance(tools_out[-1], dict):
+            tools_out[-1]["cache_control"] = ephemeral
+
+    msgs_out = [dict(m) for m in msgs]
+    if msgs_out:
+        last = dict(msgs_out[-1])
+        c = last.get("content")
+        if isinstance(c, str) and c:
+            last["content"] = [{"type": "text", "text": c, "cache_control": ephemeral}]
+            msgs_out[-1] = last
+        elif isinstance(c, list) and c:
+            blocks = [dict(b) if isinstance(b, dict) else b for b in c]
+            if isinstance(blocks[-1], dict):
+                blocks[-1]["cache_control"] = ephemeral
+                last["content"] = blocks
+                msgs_out[-1] = last
+    return sys_out, msgs_out, tools_out
+
+
 def _srv_call_meta(call: dict) -> tuple[str, str, bool]:
     ctype = str(call.get("type") or "").lower()
     ckind = str(call.get("kind") or "").lower()
@@ -824,7 +1128,7 @@ def _srv_call_meta(call: dict) -> tuple[str, str, bool]:
             url = str(action["urls"][0] or "").strip()
         if not url and isinstance(call.get("page"), dict):
             url = str(call["page"].get("url") or "").strip()
-        label = web_search_mod.action_label("web_fetch", {"url": url}) if url else "读取网页"
+        label = web_search_mod.action_label("web_fetch", {"url": url}, lang=prompt_lang) if url else ("Read Page" if prompt_lang == "en" else "读取网页")
     else:
         queries = action.get("queries")
         if isinstance(queries, list):
@@ -839,6 +1143,21 @@ def _srv_call_meta(call: dict) -> tuple[str, str, bool]:
         else:
             label = "联网搜索"
     return tname, label, is_fetch
+
+
+def _iter_server_calls(stc: list) -> list[dict]:
+    out: list[dict] = []
+    for item in stc or []:
+        if not isinstance(item, dict):
+            continue
+        nested = item.get("calls")
+        if isinstance(nested, list):
+            for c in nested:
+                if isinstance(c, dict):
+                    out.append(c)
+        elif item.get("id") or item.get("type") or item.get("action") or item.get("sources") or item.get("page"):
+            out.append(item)
+    return out
 
 
 def _srv_call_sources(call: dict) -> list[dict]:
@@ -861,7 +1180,9 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         prior_sources: list[dict] | None = None, model: str | None = None,
         effort: str | None = None, provider_id: str | None = None,
         web_search: bool | None = None,
-        news_mgr=None, market_mgr=None, quant_mgr=None, widget_store=None) -> None:
+        browser_context: dict | None = None,
+        news_mgr=None, market_mgr=None, quant_mgr=None, widget_store=None,
+        widget_ctx=None) -> None:
     import catalog as cat_mod
 
     ch = prov_mod.resolve(cfg.data, provider_id, model)
@@ -874,9 +1195,9 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         base_url=base,
         model_id=model,
     )
-    allowed = [e["id"] for e in (meta.get("efforts") or [])]
-    effort_api = prov_mod.effort_api(
-        effort if effort is not None else cfg.data.get("effort"), allowed,
+    allowed = [e["id"] for e in (meta.get("efforts") or []) if e.get("id") != "auto"]
+    raw_effort = prov_mod.normalize_effort(
+        effort if effort is not None else cfg.data.get("effort")
     )
     if not base or not key:
         emit({"type": "error", "message": "未配置大模型 API"})
@@ -927,7 +1248,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
 
     prior = _coerce_prior_sources(prior_sources)
 
-    def _build_tools() -> list[dict]:
+    def _build_tools(lang: str = "zh") -> list[dict]:
         t = list(TOOLS)
         if ws_mode == "native":
             t.extend(web_search_mod.native_tools(protocol, read_url=ws_plan["read_url"]))
@@ -936,7 +1257,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         if shell_mod.enabled(cfg):
             t.append(shell_mod.TOOL)
         if browser_mod.enabled(cfg):
-            t.append(browser_mod.TOOL)
+            t.append(browser_mod.tool_for(ws_mode != "off"))
         if api_mod.enabled(cfg):
             t.append(api_mod.TOOL)
         if news_mgr is not None and news_tool_mod.enabled(cfg):
@@ -944,7 +1265,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         if market_mgr is not None and market_tool_mod.enabled(cfg):
             t.extend(market_tool_mod.TOOLS)
         t.extend(widget_mod.TOOLS)
-        return t
+        return _localize_tools_for_lang(t, lang)
 
     route_q = ""
     last_user_q = ""
@@ -955,26 +1276,38 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                 last_user_q = txt
             route_q = (route_q + " " + txt).strip()
 
+    browser_fg = None
+    if browser_mod.enabled(cfg):
+        bridge_state = browser_mod.notify_session_start()
+        browser_fg = browser_mod.resolve_foreground_state(browser_context, bridge_state)
+
+    prompt_lang = _resolve_prompt_lang(cfg, last_user_q)
+
     def _build_system() -> str:
-        s = SYSTEM_PROMPT
+        s = SYSTEM_PROMPT_EN if prompt_lang == "en" else SYSTEM_PROMPT
         if shell_mod.enabled(cfg):
-            s += shell_mod.PROMPT
-        if browser_mod.enabled(cfg):
-            s += browser_mod.PROMPT
+            s += shell_mod.prompt_for(prompt_lang)
         if ws_mode == "native":
-            s += web_search_mod.PROMPT_NATIVE
+            s += web_search_mod.prompt_native(prompt_lang)
         elif ws_mode == "api":
-            s += web_search_mod.PROMPT_API
+            s += web_search_mod.prompt_api(ws_plan.get("provider_name") or "", lang=prompt_lang)
+        if browser_mod.enabled(cfg):
+            s += browser_mod.prompt_for(ws_mode != "off", lang=prompt_lang)
         if api_mod.enabled(cfg):
-            s += api_mod.PROMPT + api_mod.format_api_catalog(cfg, query=route_q)
+            s += api_mod.prompt_for(prompt_lang) + api_mod.format_api_catalog(cfg, lang=prompt_lang)
         if news_mgr is not None and news_tool_mod.enabled(cfg):
-            s += news_tool_mod.PROMPT
+            s += news_tool_mod.prompt_for(prompt_lang)
         if market_mgr is not None and market_tool_mod.enabled(cfg):
-            s += market_tool_mod.PROMPT
-        s += widget_mod.PROMPT
+            s += market_tool_mod.prompt_for(prompt_lang)
+        s += widget_mod.prompt_for(prompt_lang)
         return s
 
     system = _build_system()
+    bw_runtime_ctx = (
+        browser_mod.foreground_context_prompt(browser_fg).strip()
+        if browser_mod.enabled(cfg)
+        else ""
+    )
     shell_cwd = shell_mod.session_cwd(cfg)
     convo: list[dict] = [{"role": "system", "content": system}]
     hist: list[dict] = []
@@ -999,12 +1332,24 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         ):
             item["server_tool_calls"] = m["server_tool_calls"]
         hist.append(item)
+    if bw_runtime_ctx:
+        if hist and hist[-1].get("role") == "user":
+            hist[-1] = _attach_runtime_context(hist[-1], bw_runtime_ctx)
+        else:
+            hist.append({"role": "user", "content": f"<runtime_context>\n{bw_runtime_ctx}\n</runtime_context>"})
     if prior:
         note = {
             "role": "user",
             "content": (
-                "以下是当前对话已检索到的本地文档片段，编号固定，可直接用〔n〕引用；"
-                "不要重复检索同一片段，信息不足时再检索。"
+                "Below are local library passages already retrieved in this conversation with fixed `[n]` indices. "
+                "Recent passages include full text; older ones are folded (call `read_doc` to inspect full text). "
+                "Do not re-search the same passages unless more info is needed."
+                if prompt_lang == "en"
+                else (
+                    "以下是当前对话已检索到的本地文档片段，编号固定，可直接用〔n〕引用；"
+                    "近期片段保留全文，较早片段已折叠为索引（需核对原文请调 read_doc）。"
+                    "不要重复检索同一片段，信息不足时再检索。"
+                )
             ),
         }
         body = {"role": "assistant", "content": _format_prior_sources(prior)}
@@ -1018,6 +1363,58 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
             convo.append(body)
     else:
         convo.extend(hist)
+
+    last_user_has_images = bool(
+        hist and hist[-1].get("role") == "user" and isinstance(hist[-1].get("content"), list)
+        and any(isinstance(p, dict) and p.get("type") == "image_url" for p in hist[-1]["content"])
+    )
+    init_tier = _select_initial_effort(
+        last_user_q,
+        has_images=last_user_has_images,
+        prior_count=len(prior),
+        has_browser_fg=bool(bw_runtime_ctx),
+    )
+    effort_ctl = _AutoEffortController(raw_effort, init_tier, allowed)
+
+    use_stream_usage = True
+    use_prompt_cache = True
+    run_t0 = time.monotonic()
+    llm_rounds = 0
+    total_tool_calls = 0
+    turn_usage = {
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "completion_tokens": 0,
+        "reasoning_tokens": 0,
+        "total_tokens": 0,
+    }
+
+    def _add_usage(u: dict | None) -> None:
+        if not isinstance(u, dict):
+            return
+        for k in turn_usage:
+            turn_usage[k] += int(u.get(k) or 0)
+
+    def _usage_event_payload() -> dict:
+        pt = turn_usage["prompt_tokens"]
+        ct = turn_usage["cached_tokens"]
+        return {
+            "type": "usage",
+            "model": model,
+            "protocol": protocol,
+            "rounds": llm_rounds,
+            "tool_calls": total_tool_calls,
+            "prompt_tokens": pt,
+            "cached_tokens": ct,
+            "cache_write_tokens": turn_usage["cache_write_tokens"],
+            "completion_tokens": turn_usage["completion_tokens"],
+            "reasoning_tokens": turn_usage["reasoning_tokens"],
+            "total_tokens": turn_usage["total_tokens"],
+            "cache_hit_rate": round(ct / pt, 4) if pt > 0 else 0.0,
+            "effort_mode": effort_ctl.mode,
+            "effort_used": effort_ctl.tier,
+        }
 
     def _downgrade_native_search() -> bool:
         nonlocal ws_mode
@@ -1037,43 +1434,54 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
             "messages": convo,
             "stream": True,
         }
+        if use_stream_usage:
+            payload["stream_options"] = {"include_usage": True}
         if use_tools:
-            payload["tools"] = _build_tools()
+            payload["tools"] = _build_tools(prompt_lang)
             payload["tool_choice"] = "auto"
         cap = int(cfg.data.get("max_tokens") or 0)
         if cap > 0:
             payload["max_tokens"] = cap
         if thinking:
             payload["thinking"] = {"type": "enabled"}
-            if effort_api:
-                payload["reasoning_effort"] = effort_api
+            eff = effort_ctl.current_api_effort()
+            if eff:
+                payload["reasoning_effort"] = eff
         else:
             payload["temperature"] = cfg.data.get("temperature", 0.1)
         return payload
 
     def _anthropic_payload(use_tools: bool, thinking: bool) -> dict:
         system, msgs = _to_anthropic(convo)
+        tools_list = _anthropic_tools(_build_tools(prompt_lang)) if use_tools else None
+        if use_prompt_cache:
+            sys_field, msgs_field, tools_field = _apply_anthropic_cache(system, msgs, tools_list)
+        else:
+            sys_field, msgs_field, tools_field = system, msgs, tools_list
         cap = int(cfg.data.get("max_tokens") or 0) or 8192
         payload = {
             "model": model,
-            "messages": msgs,
+            "messages": msgs_field,
             "stream": True,
             "max_tokens": cap,
         }
-        if system:
-            payload["system"] = system
-        if use_tools:
-            payload["tools"] = _anthropic_tools(_build_tools())
+        if sys_field:
+            payload["system"] = sys_field
+        if tools_field:
+            payload["tools"] = tools_field
         if thinking:
-            budget = max(1024, min(int(cap * 0.5), cap - 256))
+            ratio = effort_ctl.anthropic_budget_ratio()
+            budget = max(1024, min(int(cap * ratio), cap - 256))
             payload["thinking"] = {"type": "enabled", "budget_tokens": budget}
-            if effort_api:
-                payload["reasoning_effort"] = effort_api
+            eff = effort_ctl.current_api_effort()
+            if eff:
+                payload["reasoning_effort"] = eff
         else:
             payload["temperature"] = cfg.data.get("temperature", 0.1)
         return payload
 
     def _consume_openai(payload: dict):
+        nonlocal llm_rounds
         buf = ""
         reasoning = ""
         thought = False
@@ -1081,10 +1489,11 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         server_tool_calls: list[dict] = []
         srv_started: dict[str, dict] = {}
         srv_done: set[str] = set()
+        raw_usage: dict = {}
         split = _ThinkSplit()
         extra = prov_mod.extra_headers(base, protocol, key, oc_session)
         with _post_stream(chat_url, payload, key, extra_headers=extra or None) as resp:
-            for choice in _iter_sse(resp):
+            for choice in _iter_sse(resp, usage_sink=raw_usage):
                 ste = choice.get("server_tool_event")
                 if isinstance(ste, dict):
                     ste_type = str(ste.get("type") or "").lower()
@@ -1110,9 +1519,9 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                         ok_srv = str(call.get("status") or "completed").lower() != "failed"
                         n_src = len(srcs)
                         note = (
-                            f"{n_src} 条网页"
+                            (f"{n_src} pages" if prompt_lang == "en" else f"{n_src} 条网页")
                             if n_src
-                            else ("已读取" if (info["is_fetch"] and ok_srv) else ("完成" if ok_srv else "失败"))
+                            else (("Read" if prompt_lang == "en" else "已读取") if (info["is_fetch"] and ok_srv) else (("Done" if prompt_lang == "en" else "完成") if ok_srv else ("Failed" if prompt_lang == "en" else "失败")))
                         )
                         srv_done.add(cid)
                         thought = False
@@ -1133,9 +1542,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                 )
                 if isinstance(stc, list) and stc:
                     server_tool_calls = stc
-                    for idx_c, c_obj in enumerate(stc):
-                        if not isinstance(c_obj, dict):
-                            continue
+                    for idx_c, c_obj in enumerate(_iter_server_calls(stc)):
                         cid = str(c_obj.get("id") or f"srv_final_{idx_c}")
                         srcs = _srv_call_sources(c_obj)
                         if srcs:
@@ -1147,9 +1554,9 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                             ok_srv = str(c_obj.get("status") or "completed").lower() != "failed"
                             n_src = len(srcs)
                             note = (
-                                f"{n_src} 条网页"
+                                (f"{n_src} pages" if prompt_lang == "en" else f"{n_src} 条网页")
                                 if n_src
-                                else ("已读取" if (is_fetch and ok_srv) else ("完成" if ok_srv else "失败"))
+                                else (("Read" if prompt_lang == "en" else "已读取") if (is_fetch and ok_srv) else (("Done" if prompt_lang == "en" else "完成") if ok_srv else ("Failed" if prompt_lang == "en" else "失败")))
                             )
                             srv_done.add(cid)
                             emit({
@@ -1212,9 +1619,13 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
             emit({"type": "reasoning", "text": reasoning})
         if server_tool_calls:
             emit({"type": "server_tool_calls", "items": server_tool_calls})
+        llm_rounds += 1
+        if raw_usage:
+            _add_usage(udb_mod.extract_llm_usage(raw_usage, "openai"))
         return buf, calls, reasoning, server_tool_calls
 
     def _consume_anthropic(payload: dict):
+        nonlocal llm_rounds
         buf = ""
         reasoning = ""
         thought = False
@@ -1222,6 +1633,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         index_map: dict[int, int] = {}
         srv_blocks: dict[int, dict] = {}
         srv_by_id: dict[str, dict] = {}
+        raw_usage: dict = {}
         next_idx = 0
         extra = prov_mod.extra_headers(base, protocol, key, oc_session)
 
@@ -1236,7 +1648,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                 inp = {}
             is_fetch = bool(slot.get("is_fetch"))
             if is_fetch:
-                label = web_search_mod.action_label("web_fetch", {"url": inp.get("url") or ""})
+                label = web_search_mod.action_label("web_fetch", {"url": inp.get("url") or ""}, lang=prompt_lang)
             else:
                 q = inp.get("query") or ""
                 if not q and isinstance(inp.get("queries"), list):
@@ -1249,7 +1661,15 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         with _post_stream(chat_url, payload, key, extra_headers=extra) as resp:
             for _ev, obj in _iter_event_sse(resp):
                 typ = obj.get("type") or _ev
-                if typ == "content_block_start":
+                if typ == "message_start":
+                    msg_u = (obj.get("message") or {}).get("usage")
+                    if isinstance(msg_u, dict):
+                        raw_usage.update(msg_u)
+                elif typ == "message_delta":
+                    du = obj.get("usage")
+                    if isinstance(du, dict):
+                        raw_usage.update(du)
+                elif typ == "content_block_start":
                     block = obj.get("content_block") or {}
                     bidx = obj.get("index", 0)
                     btype = block.get("type")
@@ -1282,7 +1702,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                             "name": "web_fetch" if is_fetch else "web_search",
                             "is_fetch": is_fetch,
                             "args": args,
-                            "label": "读取网页" if is_fetch else "联网搜索",
+                            "label": ("Read Page" if prompt_lang == "en" else "读取网页") if is_fetch else ("Web Search" if prompt_lang == "en" else "联网搜索"),
                             "emitted": False,
                         }
                         srv_blocks[bidx] = slot
@@ -1319,14 +1739,14 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                             emit_web_sources(srcs)
                         is_fetch_res = (btype == "web_fetch_tool_result") or bool(slot and slot.get("is_fetch"))
                         note = (
-                            "失败"
+                            ("Failed" if prompt_lang == "en" else "失败")
                             if is_err
-                            else (f"{len(srcs)} 条网页" if (srcs and not is_fetch_res) else ("已读取" if is_fetch_res else "完成"))
+                            else ((f"{len(srcs)} pages" if prompt_lang == "en" else f"{len(srcs)} 条网页") if (srcs and not is_fetch_res) else (("Read" if prompt_lang == "en" else "已读取") if is_fetch_res else ("Done" if prompt_lang == "en" else "完成")))
                         )
                         emit({
                             "type": "tool_result",
                             "call_id": cid,
-                            "query": (slot or {}).get("label") or ("读取网页" if is_fetch_res else "联网搜索"),
+                            "query": (slot or {}).get("label") or (("Read Page" if prompt_lang == "en" else "读取网页") if is_fetch_res else ("Web Search" if prompt_lang == "en" else "联网搜索")),
                             "count": len(srcs) or (0 if is_err else 1),
                             "exit": 1 if is_err else 0,
                             "note": note,
@@ -1372,9 +1792,13 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     raise ChatCancelled()
         if reasoning:
             emit({"type": "reasoning", "text": reasoning})
+        llm_rounds += 1
+        if raw_usage:
+            _add_usage(udb_mod.extract_llm_usage(raw_usage, "anthropic"))
         return buf, calls, reasoning, []
 
     def call_model(use_tools: bool):
+        nonlocal use_stream_usage, use_prompt_cache
         last_detail = ""
         last_code = 0
         want_think = meta.get("reasoning") is not False
@@ -1391,6 +1815,22 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     except urllib.error.HTTPError as e:
                         last_code = e.code
                         last_detail = prov_mod.http_error_text(e)
+                        if (
+                            protocol != "anthropic"
+                            and use_stream_usage
+                            and _looks_like_stream_options_error(e.code, last_detail)
+                        ):
+                            use_stream_usage = False
+                            retry_after_downgrade = True
+                            break
+                        if (
+                            protocol == "anthropic"
+                            and use_prompt_cache
+                            and _looks_like_cache_control_error(e.code, last_detail)
+                        ):
+                            use_prompt_cache = False
+                            retry_after_downgrade = True
+                            break
                         if (
                             use_tools
                             and ws_mode == "native"
@@ -1423,8 +1863,6 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
     used: set[int] = {s["chunk_id"] for s in prior}
     last_had_tools = False
     used_browser = False
-    if browser_mod.enabled(cfg):
-        browser_mod.notify_session_start()
 
     try:
         for _round in range(max_rounds):
@@ -1447,6 +1885,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
             last_had_tools = True
 
             ordered = [tool_calls[k] for k in sorted(tool_calls)]
+            total_tool_calls += len(ordered)
             has_ask = any((s.get("name") or "") == "ask_user" for s in ordered)
             cb_trim = content_buf.strip()
             if cb_trim and not has_ask and len(cb_trim) < 60 and "```" not in cb_trim and "\n" not in cb_trim:
@@ -1472,6 +1911,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
 
             ask_qs: list[dict] = []
             pending_images: list[dict] = []
+            convo_before_tools = len(convo)
             for i, slot in enumerate(ordered):
                 call_id = slot["id"] or f"call_{i}"
                 name = slot["name"] or "search_docs"
@@ -1484,8 +1924,8 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     continue
 
                 if name in ("web_search", "web_fetch"):
-                    label = web_search_mod.action_label(name, args)
-                    emit({"type": "tool", "name": name, "call_id": call_id, "args": {"query": label, "engine": "deepseek-api"}})
+                    label = web_search_mod.action_label(name, args, lang=prompt_lang)
+                    emit({"type": "tool", "name": name, "call_id": call_id, "args": {"query": label, "engine": ws_plan.get("protocol") or "deepseek"}})
                     try:
                         text, ok_ws, note_ws, cnt_ws, wsrcs = web_search_mod.run_web_search_tool(
                             name,
@@ -1494,6 +1934,8 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                             ws_plan["api_key"],
                             default_count=ws_plan["count"],
                             ori_question=last_user_q,
+                            protocol=ws_plan.get("protocol") or "deepseek",
+                            provider_name=ws_plan.get("provider_name") or "",
                         )
                     except Exception as e:
                         text, ok_ws, note_ws, cnt_ws, wsrcs = f"Error: {e}", False, "失败", 0, []
@@ -1511,7 +1953,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     continue
 
                 if name in ("search_news", "entity_brief", "news_digest"):
-                    label = news_tool_mod.action_label(name, args)
+                    label = news_tool_mod.action_label(name, args, lang=prompt_lang)
                     emit({"type": "tool", "name": name, "args": {"query": label}})
                     try:
                         text, ok_n, note, cnt_n = news_tool_mod.run_news_tool(name, args, news_mgr)
@@ -1528,7 +1970,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     continue
 
                 if name in ("market_query", "macro_query", "quant_backtest", "quant_factor_eval"):
-                    label = market_tool_mod.action_label(name, args)
+                    label = market_tool_mod.action_label(name, args, lang=prompt_lang)
                     emit({"type": "tool", "name": name, "args": {"query": label}})
                     try:
                         if name in ("quant_backtest", "quant_factor_eval"):
@@ -1548,15 +1990,19 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     continue
 
                 if name == "render_visual":
-                    label = widget_mod.action_label(args)
+                    label = widget_mod.action_label(args, lang=prompt_lang)
                     emit({"type": "tool", "name": name, "args": {"query": label}})
                     try:
-                        text, ok_v, note_v, visual_obj = widget_mod.run_render_visual(args, cfg, widget_store)
+                        text, ok_v, note_v, visual_obj = widget_mod.run_render_visual(args, cfg, widget_store, ctx=widget_ctx)
                     except Exception as e:
                         text, ok_v, note_v, visual_obj = f"Error: {e}", False, "失败", None
                     convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
                     if ok_v and visual_obj:
                         emit({"type": "visual", "visual": visual_obj})
+                        if visual_obj.get("updatedExisting") and visual_obj.get("savedWidgetId") and widget_store is not None:
+                            rec_u = widget_store.get_item(visual_obj["savedWidgetId"])
+                            if rec_u:
+                                emit({"type": "widget_updated", "widget": rec_u, "visual": visual_obj})
                     emit({
                         "type": "tool_result",
                         "query": label,
@@ -1566,16 +2012,62 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     })
                     continue
 
+                if name == "manage_widget":
+                    label = widget_mod.manage_action_label(args, lang=prompt_lang)
+                    emit({"type": "tool", "name": name, "args": {"query": label}})
+                    try:
+                        text, ok_w, note_w, payload_w = widget_mod.run_manage_widget(args, cfg, widget_store, ctx=widget_ctx)
+                    except Exception as e:
+                        text, ok_w, note_w, payload_w = f"Error: {e}", False, "失败", None
+                    convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
+                    if ok_w and isinstance(payload_w, dict):
+                        if payload_w.get("widget"):
+                            emit({"type": "widget_updated", "widget": payload_w["widget"], "visual": payload_w.get("visual")})
+                        if payload_w.get("visual"):
+                            emit({"type": "visual", "visual": payload_w["visual"]})
+                        if payload_w.get("deletedId"):
+                            emit({"type": "widget_deleted", "widgetId": payload_w["deletedId"]})
+                    emit({
+                        "type": "tool_result",
+                        "query": label,
+                        "count": 1 if ok_w else 0,
+                        "exit": 0 if ok_w else 1,
+                        "note": note_w,
+                    })
+                    continue
+
+                if name == "kline_draw":
+                    label = widget_mod.kline_draw_action_label(args, lang=prompt_lang)
+                    emit({"type": "tool", "name": name, "args": {"query": label}})
+                    try:
+                        text, ok_d, note_d, payload_d = widget_mod.run_kline_draw(args, market_mgr)
+                    except Exception as e:
+                        text, ok_d, note_d, payload_d = f"Error: {e}", False, "失败", None
+                    convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
+                    if ok_d and isinstance(payload_d, dict) and payload_d.get("secid"):
+                        emit({
+                            "type": "kline_drawings_updated",
+                            "secid": payload_d["secid"],
+                            "interval": payload_d.get("interval") or "1d",
+                            "drawings": payload_d.get("drawings") or [],
+                        })
+                    emit({
+                        "type": "tool_result",
+                        "query": label,
+                        "count": len(payload_d.get("drawings") or []) if (ok_d and isinstance(payload_d, dict)) else 0,
+                        "exit": 0 if ok_d else 1,
+                        "note": note_d,
+                    })
+                    continue
+
                 if name == "call_api":
-                    label = api_mod.action_label(args)
+                    label = api_mod.action_label(args, lang=prompt_lang)
                     act = str(args.get("action") or "request").strip().lower()
                     emit({"type": "tool", "name": "call_api", "args": {"action": act, "query": label}})
                     try:
                         text, ok_api, note = api_mod.run_call_api(args, cfg)
                     except Exception as e:
                         text, ok_api, note = json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False), False, "失败"
-                    if act in ("save", "delete", "discover") and convo and convo[0].get("role") == "system":
-                        convo[0]["content"] = _build_system()
                     convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
                     emit({
                         "type": "tool_result",
@@ -1589,7 +2081,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                 if name == "browser":
                     used_browser = True
                     act_b = str(args.get("action") or "status").strip()
-                    label = browser_mod.action_label(args)
+                    label = browser_mod.action_label(args, lang=prompt_lang)
                     emit({"type": "tool", "name": "browser", "args": {"action": act_b, "query": label}})
                     emit({
                         "type": "browser_panel",
@@ -1685,7 +2177,8 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     if news_mgr is not None and news_tool_mod.enabled(cfg):
                         known += "、search_news、entity_brief、news_digest"
                     if market_mgr is not None and market_tool_mod.enabled(cfg):
-                        known += "、market_query、macro_query"
+                        known += "、market_query、macro_query、quant_backtest、quant_factor_eval"
+                    known += "、render_visual、manage_widget、kline_draw"
                     convo.append({"role": "tool", "tool_call_id": call_id,
                                   "content": f"未知工具 {name}。可用 {known}。"})
                     continue
@@ -1722,13 +2215,18 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                         "content": "若现有信息已足够作答，请直接给出结论；不要重复检索相同的词。",
                     })
 
+            effort_ctl.observe_round(ordered, convo[convo_before_tools:])
+
             if pending_images:
+                _prune_old_browser_screenshots(convo)
                 convo.append({
                     "role": "user",
-                    "content": _user_content("[浏览器实时画面截图]", pending_images),
+                    "content": _user_content(_BROWSER_SHOT_TAG, pending_images),
                 })
 
             if ask_qs:
+                if turn_usage["prompt_tokens"] > 0 or turn_usage["completion_tokens"] > 0:
+                    emit(_usage_event_payload())
                 emit({"type": "ask", "questions": ask_qs[:3]})
                 emit({"type": "done"})
                 return
@@ -1739,7 +2237,11 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     convo.append({
                         "role": "tool",
                         "tool_call_id": slot["id"] or f"call_{i}",
-                        "content": "提问格式无效：每题需要 prompt 和至少 2 个选项。请重新调用 ask_user。",
+                        "content": (
+                            "Invalid ask_user payload: each question requires `prompt` and at least 2 options. Please call `ask_user` again in English."
+                            if prompt_lang == "en"
+                            else "提问格式无效：每题需要 prompt 和至少 2 个选项。请重新调用 ask_user。"
+                        ),
                     })
                 continue
 
@@ -1755,10 +2257,29 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
             except Exception as e:
                 emit({"type": "error", "message": f"生成回答失败: {e}"})
 
+        if turn_usage["prompt_tokens"] > 0 or turn_usage["completion_tokens"] > 0:
+            emit(_usage_event_payload())
         emit({"type": "done"})
     except ChatCancelled:
         return
     finally:
+        if turn_usage["prompt_tokens"] > 0 or turn_usage["completion_tokens"] > 0:
+            udb_mod.record_llm_usage(
+                con,
+                source="chat",
+                provider=str((ch or {}).get("name") or (ch or {}).get("id") or ""),
+                protocol=protocol,
+                model=model,
+                usage=turn_usage,
+                elapsed_ms=int((time.monotonic() - run_t0) * 1000),
+                rounds=max(1, llm_rounds),
+                meta={
+                    "tool_calls": total_tool_calls,
+                    "ws_mode": ws_mode,
+                    "effort_mode": effort_ctl.mode,
+                    "effort_used": effort_ctl.tier,
+                },
+            )
         if used_browser:
             try:
                 emit({"type": "browser_panel", "state": "session_end"})
@@ -1774,30 +2295,38 @@ _TITLE_SYSTEM = (
     "标题要体现用户真正要问的事情。"
 )
 
+_TITLE_SYSTEM_EN = (
+    "Summarize the following first exchange into a concise English title (3–6 words, max 42 characters). "
+    "Output ONLY the title itself with no quotes, periods, or explanations. "
+    "Capture the user's core topic accurately."
+)
 
-def fallback_title(question: str) -> str:
+
+def fallback_title(question: str, lang: str = "zh") -> str:
     s = re.sub(r"\s+", " ", question or "").strip()
     s = re.sub(r"^【附件：[^】]*】", "", s).strip()
     if not s:
-        return "新对话"
-    if len(s) <= 18:
+        return "New Chat" if lang == "en" else "新对话"
+    limit = 42 if lang == "en" else 18
+    if len(s) <= limit:
         return s
-    return s[:18].rstrip("，。、；,. ")
+    return s[:limit].rstrip("，。、；,. ")
 
 
-def _clean_title(text: str) -> str:
+def _clean_title(text: str, lang: str = "zh") -> str:
     s = re.sub(r"(?is)<think>[\s\S]*?</think>", "", text or "")
     s = re.sub(r"(?is)<\|thought\|>[\s\S]*?<\|/thought\|>", "", s)
     s = s.strip()
     if not s:
         return ""
     s = s.splitlines()[0].strip()
-    s = re.sub(r"^(标题|题目)\s*[:：]\s*", "", s)
+    s = re.sub(r"^(标题|题目|Title)\s*[:：]\s*", "", s, flags=re.I)
     s = s.strip("「」\"'“”《》『』")
     s = re.sub(r"\s+", " ", s).strip()
     s = s.strip("。.!！?？、,，;；:：")
-    if len(s) > 18:
-        s = s[:18].rstrip("，。、 ")
+    limit = 44 if lang == "en" else 18
+    if len(s) > limit:
+        s = s[:limit].rstrip("，。、 ")
     return s
 
 
@@ -1828,27 +2357,38 @@ def _extract_message_text(data: dict) -> str:
 
 def summarize_title(cfg, question: str, answer: str,
                     provider_id: str | None = None,
-                    model: str | None = None) -> tuple[str, bool]:
-    local = fallback_title(question or answer)
-    ch = prov_mod.resolve(getattr(cfg, "data", {}) or {}, provider_id, model)
+                    model: str | None = None,
+                    db_path: str = "") -> tuple[str, bool]:
+    cfg_data = getattr(cfg, "data", {}) or {}
+    t_lang = _resolve_prompt_lang(cfg_data, question or answer)
+    local = fallback_title(question or answer, lang=t_lang)
+    ch = prov_mod.resolve_lightweight(
+        cfg_data,
+        fallback_provider_id=provider_id,
+        fallback_model=model,
+    )
     base = (ch or {}).get("base_url") or ""
     key = (ch or {}).get("api_key") or ""
     protocol = (ch or {}).get("protocol") or "openai"
     model_id = (ch or {}).get("model") or (model or "").strip() or ""
     if not base or not key or not model_id:
         return local, False
+    t0 = time.monotonic()
     q = (question or "").strip()[:500]
     a = (answer or "").strip()[:800]
-    user = "问：" + q
-    if a:
-        user += "\n答：" + a
+    if t_lang == "en":
+        user = "Q: " + q + ("\nA: " + a if a else "")
+        title_sys = _TITLE_SYSTEM_EN
+    else:
+        user = "问：" + q + ("\n答：" + a if a else "")
+        title_sys = _TITLE_SYSTEM
     url = prov_mod.chat_url(base, protocol)
     if prov_mod.protocol_of(protocol) == "anthropic":
         payload = {
             "model": model_id,
             "max_tokens": 64,
             "temperature": 0.2,
-            "system": _TITLE_SYSTEM,
+            "system": title_sys,
             "messages": [{"role": "user", "content": user}],
         }
     else:
@@ -1857,7 +2397,7 @@ def summarize_title(cfg, question: str, answer: str,
             "max_tokens": 64,
             "temperature": 0.2,
             "messages": [
-                {"role": "system", "content": _TITLE_SYSTEM},
+                {"role": "system", "content": title_sys},
                 {"role": "user", "content": user},
             ],
         }
@@ -1885,7 +2425,18 @@ def summarize_title(cfg, question: str, answer: str,
         data = json.loads(raw.decode("utf-8", "replace"))
     except Exception:
         return local, False
-    title = _clean_title(_extract_message_text(data if isinstance(data, dict) else {}))
+    if db_path and isinstance(data, dict):
+        udb_mod.record_llm_usage(
+            db_path,
+            source="title",
+            provider=str((ch or {}).get("name") or (ch or {}).get("id") or ""),
+            protocol=protocol,
+            model=model_id,
+            usage=udb_mod.extract_llm_usage(data, protocol),
+            elapsed_ms=int((time.monotonic() - t0) * 1000),
+            rounds=1,
+        )
+    title = _clean_title(_extract_message_text(data if isinstance(data, dict) else {}), lang=t_lang)
     if not title:
         return local, False
     return title, True

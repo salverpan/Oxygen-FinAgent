@@ -72,23 +72,68 @@ def ts_max(df: pd.DataFrame, d: int = 10) -> pd.DataFrame:
 
 def ts_rank(df: pd.DataFrame, d: int = 10) -> pd.DataFrame:
     w = int(d)
-    return df.rolling(w, min_periods=max(2, w // 2)).apply(
-        lambda x: (np.sum(x <= x[-1]) / len(x)), raw=True
-    )
+    mp = max(2, w // 2)
+    arr = df.to_numpy(dtype=np.float64, copy=False)
+    T, N = arr.shape
+    out = np.full((T, N), np.nan, dtype=np.float64)
+    if T == 0 or N == 0 or w <= 0:
+        return pd.DataFrame(out, index=df.index, columns=df.columns)
+    for i in range(mp - 1, min(T, w - 1)):
+        sub = arr[: i + 1]
+        valid = np.sum(~np.isnan(sub), axis=0) >= mp
+        if np.any(valid):
+            res = np.sum(sub <= sub[-1:], axis=0) / float(i + 1)
+            out[i] = np.where(valid, res, np.nan)
+    if T >= w:
+        win = np.lib.stride_tricks.sliding_window_view(arr, w, axis=0)
+        valid = np.sum(~np.isnan(win), axis=2) >= mp
+        res = np.sum(win <= win[:, :, -1:], axis=2) / float(w)
+        out[w - 1 :] = np.where(valid, res, np.nan)
+    return pd.DataFrame(out, index=df.index, columns=df.columns)
 
 
 def ts_argmax(df: pd.DataFrame, d: int = 10) -> pd.DataFrame:
     w = int(d)
-    return df.rolling(w, min_periods=max(2, w // 2)).apply(
-        lambda x: (np.argmax(x) + 1) / len(x), raw=True
-    )
+    mp = max(2, w // 2)
+    arr = df.to_numpy(dtype=np.float64, copy=False)
+    T, N = arr.shape
+    out = np.full((T, N), np.nan, dtype=np.float64)
+    if T == 0 or N == 0 or w <= 0:
+        return pd.DataFrame(out, index=df.index, columns=df.columns)
+    for i in range(mp - 1, min(T, w - 1)):
+        sub = arr[: i + 1]
+        valid = np.sum(~np.isnan(sub), axis=0) >= mp
+        if np.any(valid):
+            res = (np.argmax(sub, axis=0) + 1.0) / float(i + 1)
+            out[i] = np.where(valid, res, np.nan)
+    if T >= w:
+        win = np.lib.stride_tricks.sliding_window_view(arr, w, axis=0)
+        valid = np.sum(~np.isnan(win), axis=2) >= mp
+        res = (np.argmax(win, axis=2) + 1.0) / float(w)
+        out[w - 1 :] = np.where(valid, res, np.nan)
+    return pd.DataFrame(out, index=df.index, columns=df.columns)
 
 
 def ts_argmin(df: pd.DataFrame, d: int = 10) -> pd.DataFrame:
     w = int(d)
-    return df.rolling(w, min_periods=max(2, w // 2)).apply(
-        lambda x: (np.argmin(x) + 1) / len(x), raw=True
-    )
+    mp = max(2, w // 2)
+    arr = df.to_numpy(dtype=np.float64, copy=False)
+    T, N = arr.shape
+    out = np.full((T, N), np.nan, dtype=np.float64)
+    if T == 0 or N == 0 or w <= 0:
+        return pd.DataFrame(out, index=df.index, columns=df.columns)
+    for i in range(mp - 1, min(T, w - 1)):
+        sub = arr[: i + 1]
+        valid = np.sum(~np.isnan(sub), axis=0) >= mp
+        if np.any(valid):
+            res = (np.argmin(sub, axis=0) + 1.0) / float(i + 1)
+            out[i] = np.where(valid, res, np.nan)
+    if T >= w:
+        win = np.lib.stride_tricks.sliding_window_view(arr, w, axis=0)
+        valid = np.sum(~np.isnan(win), axis=2) >= mp
+        res = (np.argmin(win, axis=2) + 1.0) / float(w)
+        out[w - 1 :] = np.where(valid, res, np.nan)
+    return pd.DataFrame(out, index=df.index, columns=df.columns)
 
 
 def ts_corr(x: pd.DataFrame, y: pd.DataFrame, d: int = 10) -> pd.DataFrame:
@@ -105,9 +150,16 @@ def ts_cov(x: pd.DataFrame, y: pd.DataFrame, d: int = 10) -> pd.DataFrame:
 
 def decay_linear(df: pd.DataFrame, d: int = 10) -> pd.DataFrame:
     w = int(d)
-    weights = np.arange(1, w + 1, dtype=float)
+    arr = df.to_numpy(dtype=np.float64, copy=False)
+    T, N = arr.shape
+    out = np.full((T, N), np.nan, dtype=np.float64)
+    if T < w or N == 0 or w <= 0:
+        return pd.DataFrame(out, index=df.index, columns=df.columns)
+    weights = np.arange(1, w + 1, dtype=np.float64)
     weights /= weights.sum()
-    return df.rolling(w, min_periods=w).apply(lambda x: float(np.dot(x, weights)), raw=True)
+    win = np.lib.stride_tricks.sliding_window_view(arr, w, axis=0)
+    out[w - 1 :] = np.einsum("tnw,w->tn", win, weights)
+    return pd.DataFrame(out, index=df.index, columns=df.columns)
 
 
 def signed_power(df: pd.DataFrame, a: float) -> pd.DataFrame:
@@ -425,6 +477,18 @@ FACTOR_CATALOG: list[dict] = [
      "formula": "ts_mean(abs(ret) / (amount + 1), 20)", "desc": "经典 Amihud 流动性溢价因子"},
     {"id": "fund_vol_ratio", "name": "量比异动因子", "family": "Fundamental", "category": "流动性", "direction": -1,
      "formula": "-volume_ratio", "desc": "Tushare 日频量比指标"},
+    {"id": "fund_roe", "name": "ROE 盈利质量 (PIT)", "family": "Fundamental", "category": "质量因子", "direction": 1,
+     "formula": "roe", "desc": "按财报公告日对齐的净资产收益率（零未来函数）"},
+    {"id": "fund_roa", "name": "ROA 总资产回报 (PIT)", "family": "Fundamental", "category": "质量因子", "direction": 1,
+     "formula": "roa", "desc": "按财报公告日对齐的总资产报酬率"},
+    {"id": "fund_gross_margin", "name": "销售毛利率 (PIT)", "family": "Fundamental", "category": "质量因子", "direction": 1,
+     "formula": "grossprofit_margin", "desc": "护城河与定价权核心指标（毛利率）"},
+    {"id": "fund_or_yoy", "name": "营收同比增速 (PIT)", "family": "Fundamental", "category": "成长因子", "direction": 1,
+     "formula": "or_yoy", "desc": "营业总收入同比增长率（按公告日对齐）"},
+    {"id": "fund_np_yoy", "name": "净利同比增速 (PIT)", "family": "Fundamental", "category": "成长因子", "direction": 1,
+     "formula": "netprofit_yoy", "desc": "归母净利润同比增长率（按公告日对齐）"},
+    {"id": "fund_low_leverage", "name": "低杠杆稳健因子 (PIT)", "family": "Fundamental", "category": "质量因子", "direction": 1,
+     "formula": "-debt_to_assets", "desc": "低资产负债率，衡量财务安全边际"},
 ]
 
 FACTOR_META_MAP = {f["id"]: f for f in FACTOR_CATALOG}
@@ -445,14 +509,29 @@ def compute_factor(factor_id: str, panels: dict[str, pd.DataFrame], custom_expr:
     log_v = np.log(v.clip(lower=0) + 1.0)
 
     if factor_id == "custom" or custom_expr.strip():
+        _nan_df = pd.DataFrame(np.nan, index=c.index, columns=c.columns)
         return eval_custom_formula(custom_expr.strip(), {
             "open": o, "high": h, "low": l, "close": c, "volume": v,
             "amount": amt, "vwap": vwap, "ret": ret, "log_v": log_v,
-            "pe_ttm": panels.get("pe_ttm", pd.DataFrame(np.nan, index=c.index, columns=c.columns)),
-            "pb": panels.get("pb", pd.DataFrame(np.nan, index=c.index, columns=c.columns)),
-            "dv_ttm": panels.get("dv_ttm", pd.DataFrame(np.nan, index=c.index, columns=c.columns)),
-            "circ_mv": panels.get("circ_mv", pd.DataFrame(np.nan, index=c.index, columns=c.columns)),
-            "turnover_rate_f": panels.get("turnover_rate_f", pd.DataFrame(np.nan, index=c.index, columns=c.columns)),
+            "pe_ttm": panels.get("pe_ttm", _nan_df),
+            "pb": panels.get("pb", _nan_df),
+            "ps_ttm": panels.get("ps_ttm", _nan_df),
+            "dv_ttm": panels.get("dv_ttm", _nan_df),
+            "total_mv": panels.get("total_mv", _nan_df),
+            "circ_mv": panels.get("circ_mv", _nan_df),
+            "turnover_rate_f": panels.get("turnover_rate_f", _nan_df),
+            "roe": panels.get("roe", _nan_df),
+            "roe_dt": panels.get("roe_dt", _nan_df),
+            "roa": panels.get("roa", _nan_df),
+            "grossprofit_margin": panels.get("grossprofit_margin", _nan_df),
+            "netprofit_margin": panels.get("netprofit_margin", _nan_df),
+            "debt_to_assets": panels.get("debt_to_assets", _nan_df),
+            "current_ratio": panels.get("current_ratio", _nan_df),
+            "or_yoy": panels.get("or_yoy", _nan_df),
+            "netprofit_yoy": panels.get("netprofit_yoy", _nan_df),
+            "ocfps": panels.get("ocfps", _nan_df),
+            "eps": panels.get("eps", _nan_df),
+            "bps": panels.get("bps", _nan_df),
         })
 
     fid = factor_id.strip()
@@ -645,6 +724,36 @@ def compute_factor(factor_id: str, panels: dict[str, pd.DataFrame], custom_expr:
         if vr is None:
             return -_safe_div(v, ts_mean(v, 5) + 1e-6)
         return -vr
+    if fid == "fund_roe":
+        x = panels.get("roe")
+        if x is None:
+            raise ValueError("缺少 roe 财报基本面数据，请先同步「A股财务基本面」")
+        return x
+    if fid == "fund_roa":
+        x = panels.get("roa")
+        if x is None:
+            raise ValueError("缺少 roa 财报基本面数据，请先同步「A股财务基本面」")
+        return x
+    if fid == "fund_gross_margin":
+        x = panels.get("grossprofit_margin")
+        if x is None:
+            raise ValueError("缺少 grossprofit_margin 财报基本面数据，请先同步「A股财务基本面」")
+        return x
+    if fid == "fund_or_yoy":
+        x = panels.get("or_yoy")
+        if x is None:
+            raise ValueError("缺少 or_yoy 财报基本面数据，请先同步「A股财务基本面」")
+        return x
+    if fid == "fund_np_yoy":
+        x = panels.get("netprofit_yoy")
+        if x is None:
+            raise ValueError("缺少 netprofit_yoy 财报基本面数据，请先同步「A股财务基本面」")
+        return x
+    if fid == "fund_low_leverage":
+        x = panels.get("debt_to_assets")
+        if x is None:
+            raise ValueError("缺少 debt_to_assets 财报基本面数据，请先同步「A股财务基本面」")
+        return -x
 
     raise ValueError(f"未知因子 ID: {fid}")
 

@@ -16,27 +16,47 @@ _data: dict | None = None
 _loaded_at = 0.0
 _path = ""
 _fetching = False
+_host_pairs: list[tuple[str, str]] = []
+_host_cache: dict[str, list[str]] = {}
+
+
+def _rebuild_host_index(obj: dict) -> None:
+    global _host_pairs, _host_cache
+    pairs: list[tuple[str, str]] = []
+    for pid, p in obj.items():
+        if not isinstance(p, dict):
+            continue
+        api = p.get("api") or ""
+        h = prov_mod.host_of(api)
+        if h:
+            pairs.append((h, pid))
+    _host_pairs = pairs
+    _host_cache = {}
 
 
 def init(cache_dir: str) -> None:
     global _path
     os.makedirs(cache_dir, exist_ok=True)
     _path = os.path.join(cache_dir, "models_dev.json")
-    _load_disk()
+    threading.Thread(target=_load_disk, daemon=True).start()
 
 
 def _load_disk() -> None:
     global _data, _loaded_at
     if not _path or not os.path.isfile(_path):
         return
-    try:
-        with open(_path, encoding="utf-8") as f:
-            obj = json.load(f)
-        if isinstance(obj, dict) and obj:
-            _data = obj
-            _loaded_at = os.path.getmtime(_path)
-    except (OSError, ValueError):
-        pass
+    with _lock:
+        if _data is not None:
+            return
+        try:
+            with open(_path, encoding="utf-8") as f:
+                obj = json.load(f)
+            if isinstance(obj, dict) and obj:
+                _data = obj
+                _loaded_at = os.path.getmtime(_path)
+                _rebuild_host_index(obj)
+        except (OSError, ValueError):
+            pass
 
 
 def _save_disk(obj: dict) -> None:
@@ -76,6 +96,7 @@ def refresh(force: bool = False) -> dict:
             with _lock:
                 _data = obj
                 _loaded_at = time.time()
+                _rebuild_host_index(obj)
             _save_disk(obj)
             return obj
     except Exception:
@@ -98,6 +119,17 @@ def _host_providers(catalog: dict, base_url: str) -> list[str]:
     host = prov_mod.host_of(base_url)
     if not host:
         return []
+    if catalog is _data:
+        cached = _host_cache.get(host)
+        if cached is not None:
+            return cached
+        hits = [
+            pid for h, pid in _host_pairs
+            if h == host or host.endswith("." + h) or h.endswith("." + host)
+        ]
+        if len(_host_cache) < 256:
+            _host_cache[host] = hits
+        return hits
     hits = []
     for pid, p in catalog.items():
         if not isinstance(p, dict):

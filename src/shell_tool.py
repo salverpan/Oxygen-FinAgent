@@ -18,6 +18,15 @@ PROMPT = """
 9. 非零退出码会标为 [exit code: N]，先排查原因再继续；超时会终止进程并标 [timed out after Nms]；超长输出只保留尾部，完整内容见返回提示中的日志路径。
 10. 删除、覆盖或移动文件前先确认解析后的绝对路径；不要给 $HOME 赋值。"""
 
+PROMPT_EN = """
+8. Call `pwsh` when you need to inspect local files, directories, environment, or run commands. Each call runs in an isolated PowerShell process (state is not persisted); pass `workdir` instead of relying on `cd`. Use Windows path syntax and `$env:NAME` for environment variables.
+9. Non-zero exit codes appear as `[exit code: N]` — diagnose before proceeding; timeouts terminate the process with `[timed out after Nms]`; very long outputs keep the tail and point to a log path.
+10. Confirm resolved absolute paths before deleting, overwriting, or moving files; never assign to `$HOME`."""
+
+
+def prompt_for(lang: str = "zh") -> str:
+    return PROMPT_EN if str(lang or "").lower().startswith("en") else PROMPT
+
 TOOL = {
     "type": "function",
     "function": {

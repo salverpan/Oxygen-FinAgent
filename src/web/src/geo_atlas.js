@@ -2,6 +2,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue/
 import { geoNaturalEarth1, geoPath, geoGraticule10 } from 'd3-geo'
 import { feature, mesh } from 'topojson-client'
 import worldAtlas from 'world-atlas/countries-110m.json'
+import { L, isEn, entityName } from './i18n.js'
 
 // Pre-decode TopoJSON once at module load (100% offline, ~105KB bundled)
 const _rawCountries = feature(worldAtlas, worldAtlas.objects.countries)
@@ -28,23 +29,23 @@ const WORLD_BORDERS = mesh(worldAtlas, worldAtlas.objects.countries, (a, b) => {
 const GRATICULE = geoGraticule10()
 const SPHERE = { type: 'Sphere' }
 
-// Editorial conflict ramp (Financial Times / Economist restrained light palette)
+// Calm, low-saturation editorial conflict ramp (FT / Economist muted palette)
 const CONFLICT_FILL_LIGHT = [
-  '#e7edf4', // 0: neutral land
-  '#fef3c7', // 1: watch (soft cream)
-  '#fde68a', // 2: friction (warm sand)
-  '#fdba74', // 3: sanction / tariff (terracotta)
-  '#f87171', // 4: escalation (muted crimson)
-  '#dc2626', // 5: active conflict (editorial vermilion)
+  '#edf1f6', // 0: neutral land
+  '#f6f2e7', // 1: watch (warm ivory)
+  '#f1e4ce', // 2: friction (muted sand)
+  '#eccdb9', // 3: sanction / tariff (soft peach-clay)
+  '#e3b0ac', // 4: escalation (dusty rose)
+  '#d38b87', // 5: active conflict (muted terracotta-rose)
 ]
 
 const CONFLICT_FILL_DARK = [
-  '#1c2636', // 0: neutral slate
-  '#3b3421', // 1
-  '#52411f', // 2
-  '#7c3f1c', // 3
-  '#8c2626', // 4
-  '#b91c1c', // 5
+  '#1b2433', // 0: neutral slate
+  '#2d2c24', // 1
+  '#3e3626', // 2
+  '#52382b', // 3
+  '#5f3235', // 4
+  '#74353a', // 5
 ]
 
 function effectiveIso(iso) {
@@ -54,38 +55,41 @@ function effectiveIso(iso) {
 
 function stanceColor(ns, dark = false) {
   const v = Number(ns) || 0
-  if (v > 0.08) return dark ? '#34d399' : '#059669'
-  if (v < -0.08) return dark ? '#f87171' : '#dc2626'
-  return dark ? '#60a5fa' : '#2563eb'
+  if (v > 0.08) return dark ? '#4ead89' : '#2f8564'
+  if (v < -0.08) return dark ? '#d97878' : '#c05656'
+  return dark ? '#6e96c7' : '#4a709c'
 }
 
 function conflictColor(level, dark = false) {
   const lv = Math.max(0, Math.min(5, Number(level) || 0))
-  if (lv >= 5) return dark ? '#ef4444' : '#b91c1c'
-  if (lv === 4) return dark ? '#f87171' : '#dc2626'
-  if (lv === 3) return dark ? '#fb923c' : '#d97706'
-  if (lv === 2) return dark ? '#fbbf24' : '#ca8a04'
-  return dark ? '#60a5fa' : '#3b82f6'
+  if (lv >= 5) return dark ? '#d97878' : '#b85050'
+  if (lv === 4) return dark ? '#d98a7c' : '#c46357'
+  if (lv === 3) return dark ? '#cfa06e' : '#b87d3b'
+  if (lv === 2) return dark ? '#c4ab64' : '#9c8339'
+  return dark ? '#6e96c7' : '#4a709c'
 }
 
 function conflictTierText(lv) {
-  return ['平稳常态', '轻度关注', '风险扰动', '制裁摩擦', '烈度升级', '高危冲突'][Math.max(0, Math.min(5, Number(lv) || 0))]
+  const idx = Math.max(0, Math.min(5, Number(lv) || 0))
+  return isEn.value
+    ? ['Stable', 'Watch', 'Disturbance', 'Sanctions', 'Escalation', 'High Conflict'][idx]
+    : ['平稳常态', '轻度关注', '风险扰动', '制裁摩擦', '烈度升级', '高危冲突'][idx]
 }
 
 function relTypeLabel(rel) {
-  if (rel === 'conflict') return '冲突对抗'
-  if (rel === 'sanction') return '制裁/关税'
-  if (rel === 'trade') return '经贸/合作'
-  return '情报共现'
+  if (rel === 'conflict') return L('Conflict', '冲突对抗')
+  if (rel === 'sanction') return L('Sanctions', '制裁摩擦')
+  if (rel === 'trade') return L('Trade', '经贸合作')
+  return L('Co-occur', '情报共现')
 }
 
 function fmtRelTime(ts) {
   const n = Number(ts) || 0
   if (!n) return ''
   const diff = Math.max(0, Math.floor(Date.now() / 1000 - n))
-  if (diff < 3600) return `${Math.max(1, Math.floor(diff / 60))}m前`
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h前`
-  return `${Math.floor(diff / 86400)}d前`
+  if (diff < 3600) return L(`${Math.max(1, Math.floor(diff / 60))}m ago`, `${Math.max(1, Math.floor(diff / 60))}m前`)
+  if (diff < 86400) return L(`${Math.floor(diff / 3600)}h ago`, `${Math.floor(diff / 3600)}h前`)
+  return L(`${Math.floor(diff / 86400)}d ago`, `${Math.floor(diff / 86400)}d前`)
 }
 
 export const EntityGeoAtlas = {
@@ -267,7 +271,7 @@ export const EntityGeoAtlas = {
           r,
           col: stanceColor(n.net_sentiment, isDark.value),
           cCol: conflictColor(n.conflict_level, isDark.value),
-          shortName: String(n.canonical_name || '').slice(0, compact ? 5 : 7),
+          shortName: String(entityName(n) || '').slice(0, compact ? 9 : 12),
           showLabel: false,
           labelDx: 0,
           labelDy: -(r + 5),
@@ -387,8 +391,8 @@ export const EntityGeoAtlas = {
           key: `${a.id}-${b.id}`,
           sourceId: a.id,
           targetId: b.id,
-          sourceName: a.canonical_name,
-          targetName: b.canonical_name,
+          sourceName: entityName(a),
+          targetName: entityName(b),
           sourceIso: a.effIso,
           targetIso: b.effIso,
           weight: Number(ed.weight) || 1,
@@ -604,18 +608,39 @@ export const EntityGeoAtlas = {
     // -----------------------------------------------------------------------
     // View 2: 3-Column Editorial Causal Flow (Regions/Events -> Actors -> Bullish/Bearish Assets)
     // -----------------------------------------------------------------------
+    const SOVEREIGN_NAMES = new Set([
+      '美国', '中国', '俄罗斯', '欧盟', '英国', '日本', '伊朗', '以色列', '乌克兰',
+      '印度', '德国', '法国', '韩国', '沙特', '沙特阿拉伯', '朝鲜', '巴勒斯坦', '加沙',
+      '土耳其', '加拿大', '澳大利亚', '巴西', '叙利亚', '黎巴嫩', '也门', '伊拉克',
+      '阿联酋', '卡塔尔', '墨西哥', '越南', '印尼', '新加坡', '瑞士', '波兰', '意大利', '西班牙',
+    ])
+
     const flowLayout = computed(() => {
       if (viewMode.value !== 'flow') return { cols: [[], [], []], links: [] }
       const w = Math.max(300, width.value)
       const h = Math.max(170, height.value)
-      const padTop = 34
+      const padTop = 52
       const padBot = 14
-      const usableH = Math.max(100, h - padTop - padBot)
+      const usableH = Math.max(96, h - padTop - padBot)
       const maxPerCol = props.isMaximized ? 10 : (h < 220 ? 5 : 7)
 
+      const countryNames = new Set(SOVEREIGN_NAMES)
+      for (const c of props.countries || []) {
+        if (c && c.name_zh) countryNames.add(String(c.name_zh).trim())
+      }
+      const isRegionNode = (n) => {
+        const t = String(n.entity_type || '').toUpperCase()
+        if (t === 'LOC' || t === 'GPE' || t === 'GEO' || t === 'EVENT') return true
+        const nm = String(n.canonical_name || '').trim()
+        return countryNames.has(nm)
+      }
+
       const allNodes = (props.nodes || []).filter((n) => !n.is_media)
-      const leftRaw = allNodes.filter((n) => n.entity_type === 'LOC' || n.entity_type === 'EVENT').slice(0, maxPerCol)
-      const midRaw = allNodes.filter((n) => n.entity_type === 'ORG' || n.entity_type === 'PER').slice(0, maxPerCol)
+      const leftRaw = allNodes.filter((n) => isRegionNode(n)).slice(0, maxPerCol)
+      const leftIds = new Set(leftRaw.map((n) => Number(n.id)))
+      const midRaw = allNodes
+        .filter((n) => !leftIds.has(Number(n.id)) && (n.entity_type === 'ORG' || n.entity_type === 'PER' || n.entity_type === 'PERSON'))
+        .slice(0, maxPerCol)
       const rightRaw = (props.assets || []).slice(0, maxPerCol)
 
       const colW = Math.min(138, Math.max(84, Math.floor((w - 56) / 4.2)))
@@ -633,8 +658,8 @@ export const EntityGeoAtlas = {
           const ns = Number(item.net_sentiment) || 0
           return {
             id: Number(item.id),
-            name: String(item.canonical_name || ''),
-            shortName: String(item.canonical_name || '').slice(0, colW < 105 ? 6 : 9),
+            name: String(entityName(item) || ''),
+            shortName: String(entityName(item) || '').slice(0, colW < 105 ? 10 : 14),
             type: item.entity_type || (colIdx === 2 ? 'ASSET' : 'ORG'),
             mentions: Number(item.mentions) || 0,
             net_sentiment: ns,
@@ -679,9 +704,9 @@ export const EntityGeoAtlas = {
         const midX = (sx + tx) / 2
         const rel = ed.rel_type || 'cooccur'
         const stroke = rel === 'conflict'
-          ? (isDark.value ? '#f87171' : '#dc2626')
+          ? (isDark.value ? '#d97878' : '#c05656')
           : (rel === 'sanction'
-            ? (isDark.value ? '#fb923c' : '#d97706')
+            ? (isDark.value ? '#cfa06e' : '#b87d3b')
             : (right.colIdx === 2 ? right.col : (isDark.value ? '#64748b' : '#94a3b8')))
         links.push({
           key: k,
@@ -967,6 +992,7 @@ export const EntityGeoAtlas = {
       onEventEnter, onArcEnter,
       onAssetEnter, onAssetClick,
       conflictTierText, conflictColor, relTypeLabel, fmtRelTime,
+      L, isEn, entityName,
     }
   },
   template: `
@@ -978,43 +1004,34 @@ export const EntityGeoAtlas = {
          @mouseleave="clearHover">
 
       <!-- Top-left editorial control bar: View Mode + Layer Toggles -->
-      <div class="ga-ctrl-bar ga-ctrl-left">
-        <aui-highlight class="aui-hl-seg-surface" mode="parent" container-class-name="ga-seg"
-                       :model-value="viewMode" :controlled-items="true" :click="false">
-          <aui-highlight-item value="map" as-child>
-            <button type="button" :class="['ga-seg-btn', viewMode === 'map' ? 'on' : '']" @click.stop="viewMode = 'map'">全球态势</button>
-          </aui-highlight-item>
-          <aui-highlight-item value="flow" as-child>
-            <button type="button" :class="['ga-seg-btn', viewMode === 'flow' ? 'on' : '']" @click.stop="viewMode = 'flow'">因果传导</button>
-          </aui-highlight-item>
-        </aui-highlight>
+      <div class="ga-ctrl-bar ga-ctrl-left ga-ctrl-pill">
+        <div class="ga-mode-tabs" role="tablist">
+          <button type="button" :class="['ga-tab-btn', viewMode === 'map' ? 'on' : '']" @click.stop="viewMode = 'map'">{{ L('Global Atlas', '全球态势') }}</button>
+          <button type="button" :class="['ga-tab-btn', viewMode === 'flow' ? 'on' : '']" @click.stop="viewMode = 'flow'">{{ L('Causal Flow', '因果传导') }}</button>
+        </div>
         <template v-if="viewMode === 'map'">
-          <button type="button" :class="['ga-layer-chip', showEvents ? 'on' : '']" @click.stop="showEvents = !showEvents" title="显示/隐藏高危冲突事件脉冲">
-            <span class="ga-chip-dot" style="background:#dc2626"></span>事件
-          </button>
-          <button type="button" :class="['ga-layer-chip', showArcs ? 'on' : '']" @click.stop="showArcs = !showArcs" title="显示/隐藏冲突与关联弧线">
-            <span class="ga-chip-line"></span>弧线
-          </button>
-          <button type="button" :class="['ga-layer-chip', showEntities ? 'on' : '']" @click.stop="showEntities = !showEntities" title="显示/隐藏实体锚点">
-            <span class="ga-chip-dot" style="background:#2563eb"></span>实体
-          </button>
+          <span class="ga-ctrl-sep"></span>
+          <div class="ga-layer-tabs">
+            <button type="button" :class="['ga-layer-btn', showEvents ? 'on' : '']" @click.stop="showEvents = !showEvents">{{ L('Events', '事件') }}</button>
+            <button type="button" :class="['ga-layer-btn', showArcs ? 'on' : '']" @click.stop="showArcs = !showArcs">{{ L('Arcs', '弧线') }}</button>
+            <button type="button" :class="['ga-layer-btn', showEntities ? 'on' : '']" @click.stop="showEntities = !showEntities">{{ L('Entities', '实体') }}</button>
+          </div>
         </template>
       </div>
 
       <!-- Top-right editorial legend & zoom controls -->
       <div class="ga-ctrl-bar ga-ctrl-right">
-        <div v-if="viewMode === 'map'" class="ga-conflict-scale" title="国家底色代表地缘冲突与风险烈度（Lv.1~Lv.5）">
-          <span class="ga-scale-lbl">冲突</span>
-          <span class="ga-scale-swatch" :style="{ background: isDark ? '#52411f' : '#fde68a' }"></span>
-          <span class="ga-scale-swatch" :style="{ background: isDark ? '#7c3f1c' : '#fdba74' }"></span>
-          <span class="ga-scale-swatch" :style="{ background: isDark ? '#8c2626' : '#f87171' }"></span>
-          <span class="ga-scale-swatch" :style="{ background: isDark ? '#b91c1c' : '#dc2626' }"></span>
-          <span v-if="mapSummary.highConflict" class="ga-scale-badge">{{ mapSummary.highConflict }}高危</span>
+        <div v-if="viewMode === 'map'" class="ga-conflict-scale">
+          <span class="ga-scale-lbl">{{ L('Risk', '烈度') }}</span>
+          <span class="ga-scale-swatch" :style="{ background: isDark ? '#3e3626' : '#f1e4ce' }"></span>
+          <span class="ga-scale-swatch" :style="{ background: isDark ? '#52382b' : '#eccdb9' }"></span>
+          <span class="ga-scale-swatch" :style="{ background: isDark ? '#5f3235' : '#e3b0ac' }"></span>
+          <span class="ga-scale-swatch" :style="{ background: isDark ? '#74353a' : '#d38b87' }"></span>
         </div>
         <div v-if="viewMode === 'map'" class="ga-zoom-grp">
-          <button type="button" class="ga-zbtn" @click.stop="zoomStep(1.32)" title="放大">+</button>
-          <button type="button" class="ga-zbtn" @click.stop="zoomStep(1 / 1.32)" title="缩小">−</button>
-          <button v-if="zoom !== 1" type="button" class="ga-zbtn ga-zbtn-rst" @click.stop="resetView" title="重置视角">1:1</button>
+          <button type="button" class="ga-zbtn" @click.stop="zoomStep(1.32)" :title="L('Zoom In', '放大')">+</button>
+          <button type="button" class="ga-zbtn" @click.stop="zoomStep(1 / 1.32)" :title="L('Zoom Out', '缩小')">−</button>
+          <button v-if="zoom !== 1" type="button" class="ga-zbtn ga-zbtn-rst" @click.stop="resetView" :title="L('Reset', '重置')">1:1</button>
         </div>
       </div>
 
@@ -1058,35 +1075,32 @@ export const EntityGeoAtlas = {
                 :stroke-width="0.65 * invScale"
                 pointer-events="none" />
 
-          <!-- Semantic Relationship & Conflict Arcs -->
+          <!-- Semantic Relationship & Conflict Arcs (Calm, Non-blinking) -->
           <g v-if="showArcs" class="ga-arcs">
             <path v-for="arc in geoArcs" :key="arc.key"
                   :d="arc.d"
                   fill="none"
                   :stroke="arc.stroke"
-                  :stroke-width="Math.min(2.6, 0.9 + Math.log1p(arc.weight) * 0.52) * invScale"
-                  :stroke-opacity="arcOpacity(arc)"
-                  :stroke-dasharray="arc.rel_type === 'conflict' ? (4.5 * invScale + ' ' + 3 * invScale) : (arc.rel_type === 'sanction' ? (2.5 * invScale + ' ' + 2.5 * invScale) : 'none')"
-                  :class="['ga-arc', { 'is-conflict-flow': arc.isConflict && (hoveredArcKey === arc.key || arc.conflict_level >= 4) }]"
+                  :stroke-width="Math.min(2.1, 0.85 + Math.log1p(arc.weight) * 0.42) * invScale"
+                  :stroke-opacity="arcOpacity(arc) * 0.78"
+                  :stroke-dasharray="arc.rel_type === 'conflict' ? (4 * invScale + ' ' + 3 * invScale) : (arc.rel_type === 'sanction' ? (2.5 * invScale + ' ' + 2.5 * invScale) : 'none')"
+                  class="ga-arc"
                   stroke-linecap="round"
                   @mouseenter="onArcEnter(arc, $event)"
                   @mouseleave="clearHover" />
           </g>
 
-          <!-- High-Conflict Hotspot Event Beacons -->
+          <!-- High-Conflict Hotspot Event Markers (Steady, No Pulse) -->
           <g v-if="showEvents" class="ga-events">
             <g v-for="ev in geoEvents" :key="'ev-' + ev.id"
                :transform="'translate(' + ev.x.toFixed(1) + ',' + ev.y.toFixed(1) + ')'"
                class="ga-event-beacon"
                @mouseenter="onEventEnter(ev, $event)"
                @mouseleave="clearHover">
-              <circle :r="(ev.conflict_level >= 5 ? 11 : 8) * invScale"
-                      fill="none" :stroke="ev.col" :stroke-width="1.2 * invScale"
-                      class="ga-pulse-ring" />
-              <circle :r="(ev.conflict_level >= 5 ? 4.2 : 3.2) * invScale"
-                      :fill="ev.col" fill-opacity="0.22"
-                      :stroke="ev.col" :stroke-width="1.1 * invScale" />
-              <circle :r="1.8 * invScale" :fill="ev.col" />
+              <circle :r="(ev.conflict_level >= 5 ? 4.4 : 3.4) * invScale"
+                      :fill="ev.col" fill-opacity="0.18"
+                      :stroke="ev.col" :stroke-width="1 * invScale" stroke-opacity="0.72" />
+              <circle :r="1.7 * invScale" :fill="ev.col" />
             </g>
           </g>
 
@@ -1139,21 +1153,21 @@ export const EntityGeoAtlas = {
         <!-- Screen-space Dynamic Bezier Transmission Curves (Map Hotspot <-> Bottom Asset Impact Dock) -->
         <g v-if="transmissionLines.length" class="ga-tx-layer" pointer-events="none">
           <g v-for="tl in transmissionLines" :key="tl.key">
-            <path :d="tl.d" fill="none" :stroke="tl.col" stroke-width="2.1" stroke-opacity="0.82"
-                  stroke-dasharray="5 3" class="ga-tx-curve" />
-            <circle :cx="tl.sx" :cy="tl.sy" r="4" :fill="tl.col" :stroke="isDark ? '#0f172a' : '#ffffff'" stroke-width="1.5" />
-            <circle :cx="tl.tx" :cy="tl.ty" r="3.2" :fill="tl.col" />
+            <path :d="tl.d" fill="none" :stroke="tl.col" stroke-width="1.75" stroke-opacity="0.72"
+                  stroke-dasharray="4 3" />
+            <circle :cx="tl.sx" :cy="tl.sy" r="3.4" :fill="tl.col" :stroke="isDark ? '#0f172a' : '#ffffff'" stroke-width="1.3" />
+            <circle :cx="tl.tx" :cy="tl.ty" r="2.8" :fill="tl.col" />
           </g>
         </g>
       </svg>
 
       <!-- ==================== VIEW 2: 3-COLUMN EDITORIAL CAUSAL FLOW ==================== -->
       <svg v-else class="ga-svg" :viewBox="'0 0 ' + width + ' ' + height" :width="width" :height="height">
-        <!-- Column Headers -->
+        <!-- Column Headers (positioned cleanly below top-left control bar) -->
         <g v-if="flowLayout.colXs">
-          <text :x="flowLayout.colXs[0] + flowLayout.colW / 2" y="25" text-anchor="middle" class="ga-flow-hdr">地缘地区 / 热点事件</text>
-          <text :x="flowLayout.colXs[1] + flowLayout.colW / 2" y="25" text-anchor="middle" class="ga-flow-hdr">核心机构 / 关键人物</text>
-          <text :x="flowLayout.colXs[2] + flowLayout.colW / 2" y="25" text-anchor="middle" class="ga-flow-hdr">资产传导（利多 / 利空）</text>
+          <text :x="flowLayout.colXs[0] + flowLayout.colW / 2" y="42" text-anchor="middle" class="ga-flow-hdr">{{ L('Geopolitics & Regions', '地缘与国家') }}</text>
+          <text :x="flowLayout.colXs[1] + flowLayout.colW / 2" y="42" text-anchor="middle" class="ga-flow-hdr">{{ L('Institutions & Leaders', '核心机构与人物') }}</text>
+          <text :x="flowLayout.colXs[2] + flowLayout.colW / 2" y="42" text-anchor="middle" class="ga-flow-hdr">{{ L('Asset Transmission', '资产传导') }}</text>
         </g>
 
         <!-- Smooth Causal Ribbons -->
@@ -1175,24 +1189,23 @@ export const EntityGeoAtlas = {
              @mouseenter="hoveredFlowNodeId = nd.id; showTip($event, ci === 2 ? 'asset' : 'entity', nd.raw)"
              @mouseleave="clearHover"
              @click.stop="$emit('pick', nd.name)">
-            <rect :x="nd.x" :y="nd.y" :width="nd.w" :height="nd.h" rx="4"
+            <rect :x="nd.x" :y="nd.y" :width="nd.w" :height="nd.h" rx="5"
                   :fill="isDark ? '#1e293b' : '#ffffff'"
                   :stroke="hoveredFlowNodeId === nd.id ? nd.col : (isDark ? '#334155' : '#cbd5e1')"
                   :stroke-width="hoveredFlowNodeId === nd.id ? 1.5 : 1" />
-            <rect :x="nd.x" :y="nd.y" width="3.5" :height="nd.h" rx="1.5" :fill="nd.col" />
+            <rect :x="nd.x" :y="nd.y" width="3" :height="nd.h" rx="1.5" :fill="nd.col" />
             <text :x="nd.x + 9" :y="nd.cy + 3.5" font-size="10.5" font-weight="600"
                   :fill="isDark ? '#e2e8f0' : '#0f172a'">{{ nd.shortName }}</text>
-            <text :x="nd.x + nd.w - 6" :y="nd.cy + 3.2" text-anchor="end" font-size="9.5" font-weight="700"
+            <text :x="nd.x + nd.w - 6" :y="nd.cy + 3.2" text-anchor="end" font-size="9.5" font-weight="600"
                   :fill="nd.col" class="ft-mono">
-              {{ ci === 2 ? (nd.stance === 'bullish' ? '▲多' : (nd.stance === 'bearish' ? '▼空' : '●平')) : nd.mentions }}
+              {{ ci === 2 ? (nd.stance === 'bullish' ? L('Bull', '偏多') : (nd.stance === 'bearish' ? L('Bear', '偏空') : L('Neut', '中性'))) : nd.mentions }}
             </text>
           </g>
         </g>
       </svg>
 
-      <!-- Bottom Floating Frosted-Glass Financial Asset Impact Dock (利多 / 利空) -->
+      <!-- Bottom Floating Frosted-Glass Financial Asset Impact Dock -->
       <div v-if="hasDock" ref="dockRef" class="ga-dock">
-        <span class="ga-dock-title" title="悬停资产可追踪地图驱动源，点击查看详情档案">利多/利空传导</span>
         <div class="ga-dock-pills">
           <button v-for="a in visibleAssets" :key="'ad-' + a.id"
                   :ref="(el) => setAssetEl(a.id, el)"
@@ -1201,8 +1214,7 @@ export const EntityGeoAtlas = {
                   @mouseenter="onAssetEnter(a, $event)"
                   @mouseleave="clearHover"
                   @click.stop="onAssetClick(a)">
-            <span class="ga-asset-arrow">{{ a.stance === 'bullish' ? '▲' : (a.stance === 'bearish' ? '▼' : '●') }}</span>
-            <span class="ga-asset-name">{{ a.canonical_name }}</span>
+            <span class="ga-asset-name">{{ entityName(a) }}</span>
             <span class="ga-asset-score ft-mono">{{ a.net_sentiment > 0 ? '+' : '' }}{{ Number(a.net_sentiment || 0).toFixed(2) }}</span>
           </button>
         </div>
@@ -1214,54 +1226,49 @@ export const EntityGeoAtlas = {
         <!-- Country Tooltip -->
         <template v-if="displayTip.kind === 'country'">
           <div class="ga-tip-head">
-            <span class="ga-tip-title">{{ displayTip.data.name_zh }}</span>
-            <span class="ga-tip-badge" :style="{ background: conflictColor(displayTip.data.conflict_level, isDark) + '22', color: conflictColor(displayTip.data.conflict_level, isDark) }">
-              Lv.{{ displayTip.data.conflict_level }} {{ displayTip.data.conflict_tier }}
+            <span class="ga-tip-title">{{ isEn ? (displayTip.data.name_en || displayTip.data.name_zh) : displayTip.data.name_zh }}</span>
+            <span class="ft-mono" :style="{ fontSize: '10.5px', fontWeight: 600, color: conflictColor(displayTip.data.conflict_level, isDark) }">
+              {{ tierLabel(displayTip.data.conflict_level) }}
             </span>
           </div>
           <div class="ga-tip-meta">
-            <span>情报 <b>{{ displayTip.data.mentions }}</b> 条</span>
-            <span>净情绪 <b :style="{ color: displayTip.data.net_sentiment > 0.08 ? '#10b981' : (displayTip.data.net_sentiment < -0.08 ? '#ef4444' : '#3b82f6') }">{{ displayTip.data.net_sentiment > 0 ? '+' : '' }}{{ Number(displayTip.data.net_sentiment || 0).toFixed(2) }}</b></span>
+            <span>{{ L('Mentions', '情报') }} <b>{{ displayTip.data.mentions }}</b></span>
+            <span>{{ L('Tone', '情绪') }} <b :style="{ color: displayTip.data.net_sentiment > 0.08 ? 'var(--up)' : (displayTip.data.net_sentiment < -0.08 ? 'var(--down)' : 'var(--primary)') }">{{ displayTip.data.net_sentiment > 0 ? '+' : '' }}{{ Number(displayTip.data.net_sentiment || 0).toFixed(2) }}</b></span>
           </div>
           <div v-if="displayTip.data.linked_assets && displayTip.data.linked_assets.length" class="ga-tip-assets">
             <span v-for="la in displayTip.data.linked_assets.slice(0, 3)" :key="la.id" :class="['ga-tip-ac', la.stance]">
-              {{ la.stance === 'bullish' ? '▲' : (la.stance === 'bearish' ? '▼' : '●') }} {{ la.name }}
+              {{ isEn ? (la.name_en || la.name) : la.name }}
             </span>
           </div>
           <div v-if="displayTip.data.headlines && displayTip.data.headlines.length" class="ga-tip-news">
-            <div v-for="hl in displayTip.data.headlines.slice(0, 2)" :key="hl.id" class="ga-tip-hl">· {{ hl.title }}</div>
+            <div v-for="hl in displayTip.data.headlines.slice(0, 2)" :key="hl.id" class="ga-tip-hl">{{ isEn ? (hl.title_en || hl.title) : hl.title }}</div>
           </div>
         </template>
 
         <!-- Entity Tooltip -->
         <template v-else-if="displayTip.kind === 'entity'">
           <div class="ga-tip-head">
-            <span class="ga-tip-title">{{ displayTip.data.canonical_name }}</span>
-            <span class="ga-tip-badge">{{ displayTip.data.entity_type }}</span>
+            <span class="ga-tip-title">{{ entityName(displayTip.data) }}</span>
+            <span class="hint ft-mono" style="font-size:10px">{{ (isEn ? displayTip.data.geo_label_en : displayTip.data.geo_label) || displayTip.data.entity_type }}</span>
           </div>
           <div class="ga-tip-meta">
-            <span v-if="displayTip.data.geo_label">{{ displayTip.data.geo_label }}</span>
-            <span>提及 <b>{{ displayTip.data.mentions }}</b></span>
-            <span v-if="displayTip.data.conflict_level">冲突 <b>Lv.{{ displayTip.data.conflict_level }}</b></span>
-          </div>
-          <div class="ga-tip-meta">
-            <span>多 {{ displayTip.data.bullish || 0 }} / 中 {{ displayTip.data.neutral || 0 }} / 空 {{ displayTip.data.bearish || 0 }}</span>
-            <b :style="{ color: displayTip.data.net_sentiment > 0.08 ? '#10b981' : (displayTip.data.net_sentiment < -0.08 ? '#ef4444' : '#3b82f6') }">
+            <span>{{ L('Mentions', '提及') }} <b>{{ displayTip.data.mentions }}</b></span>
+            <span>{{ L('Bull', '多') }} {{ displayTip.data.bullish || 0 }} · {{ L('Neut', '中') }} {{ displayTip.data.neutral || 0 }} · {{ L('Bear', '空') }} {{ displayTip.data.bearish || 0 }}</span>
+            <b :style="{ color: displayTip.data.net_sentiment > 0.08 ? 'var(--up)' : (displayTip.data.net_sentiment < -0.08 ? 'var(--down)' : 'var(--primary)') }">
               {{ displayTip.data.net_sentiment > 0 ? '+' : '' }}{{ Number(displayTip.data.net_sentiment || 0).toFixed(2) }}
             </b>
           </div>
-          <div class="ga-tip-foot">点击查看实体完整情报档案</div>
         </template>
 
         <!-- Event Beacon Tooltip -->
         <template v-else-if="displayTip.kind === 'event'">
           <div class="ga-tip-head">
-            <span class="ga-tip-title">{{ displayTip.data.region }}</span>
-            <span class="ga-tip-badge" :style="{ background: conflictColor(displayTip.data.conflict_level, isDark) + '22', color: conflictColor(displayTip.data.conflict_level, isDark) }">
-              Lv.{{ displayTip.data.conflict_level }} {{ displayTip.data.conflict_tier }}
+            <span class="ga-tip-title">{{ isEn ? (displayTip.data.region_en || displayTip.data.region) : displayTip.data.region }}</span>
+            <span class="ft-mono" :style="{ fontSize: '10.5px', fontWeight: 600, color: conflictColor(displayTip.data.conflict_level, isDark) }">
+              {{ tierLabel(displayTip.data.conflict_level) }}
             </span>
           </div>
-          <div class="ga-tip-hl" style="margin-top:4px;font-weight:600">{{ displayTip.data.title }}</div>
+          <div class="ga-tip-hl" style="margin-top:4px;font-weight:600">{{ isEn ? (displayTip.data.title_en || displayTip.data.title) : displayTip.data.title }}</div>
           <div class="ga-tip-meta" style="margin-top:4px">
             <span>{{ displayTip.data.feed_name }}</span>
             <span>{{ fmtRelTime(displayTip.data.published_at) }}</span>
@@ -1272,31 +1279,29 @@ export const EntityGeoAtlas = {
         <template v-else-if="displayTip.kind === 'arc'">
           <div class="ga-tip-head">
             <span class="ga-tip-title">{{ displayTip.data.sourceName }} ↔ {{ displayTip.data.targetName }}</span>
-            <span class="ga-tip-badge" :style="{ background: displayTip.data.stroke + '22', color: displayTip.data.stroke }">
+            <span :style="{ fontSize: '10.5px', fontWeight: 600, color: displayTip.data.stroke }">
               {{ relTypeLabel(displayTip.data.rel_type) }}
             </span>
           </div>
           <div class="ga-tip-meta">
-            <span>共现 <b>{{ displayTip.data.weight }}</b> 篇</span>
-            <span>冲突均级 <b>Lv.{{ displayTip.data.conflict_level }}</b></span>
+            <span>{{ L('Co-occur', '共现') }} <b>{{ displayTip.data.weight }}</b></span>
           </div>
-          <div v-if="displayTip.data.sample_title" class="ga-tip-hl" style="margin-top:3px">· {{ displayTip.data.sample_title }}</div>
+          <div v-if="displayTip.data.sample_title" class="ga-tip-hl" style="margin-top:3px">{{ isEn ? (displayTip.data.sample_title_en || displayTip.data.sample_title) : displayTip.data.sample_title }}</div>
         </template>
 
         <!-- Asset Dock Tooltip -->
         <template v-else-if="displayTip.kind === 'asset'">
           <div class="ga-tip-head">
-            <span class="ga-tip-title">{{ displayTip.data.canonical_name }}</span>
-            <span :class="['ga-tip-ac', displayTip.data.stance]">
-              {{ displayTip.data.stance === 'bullish' ? '▲ 偏利多' : (displayTip.data.stance === 'bearish' ? '▼ 偏利空' : '● 中性') }}
+            <span class="ga-tip-title">{{ entityName(displayTip.data) }}</span>
+            <span :style="{ fontSize: '10.5px', fontWeight: 600, color: displayTip.data.stance === 'bullish' ? 'var(--up)' : (displayTip.data.stance === 'bearish' ? 'var(--down)' : 'var(--muted-foreground)') }">
+              {{ displayTip.data.stance === 'bullish' ? L('Bullish', '偏多') : (displayTip.data.stance === 'bearish' ? L('Bearish', '偏空') : L('Neutral', '中性')) }}
             </span>
           </div>
           <div class="ga-tip-meta">
-            <span>提及 <b>{{ displayTip.data.mentions }}</b></span>
-            <span>多 {{ displayTip.data.bullish }} / 中 {{ displayTip.data.neutral }} / 空 {{ displayTip.data.bearish }}</span>
+            <span>{{ L('Mentions', '提及') }} <b>{{ displayTip.data.mentions }}</b></span>
+            <span>{{ L('Bull', '多') }} {{ displayTip.data.bullish }} · {{ L('Neut', '中') }} {{ displayTip.data.neutral }} · {{ L('Bear', '空') }} {{ displayTip.data.bearish }}</span>
           </div>
-          <div v-if="displayTip.data.sample_title" class="ga-tip-hl" style="margin-top:3px">· {{ displayTip.data.sample_title }}</div>
-          <div class="ga-tip-foot">虚线指向当前地图主要驱动地区 · 点击看档案</div>
+          <div v-if="displayTip.data.sample_title" class="ga-tip-hl" style="margin-top:3px">{{ isEn ? (displayTip.data.sample_title_en || displayTip.data.sample_title) : displayTip.data.sample_title }}</div>
         </template>
         </template>
       </aui-popover>

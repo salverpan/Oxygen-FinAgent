@@ -13,7 +13,18 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from collections import OrderedDict
+
 import providers as prov_mod
+import unified_db as udb_mod
+from data_hub import (
+    DataHub,
+    DataProviderManager,
+    HUB_BINDING_SCHEMAS,
+    canonicalize,
+    resample_bars_list,
+    to_eastmoney_secid,
+)
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 EM_HEADERS = {"User-Agent": USER_AGENT, "Referer": "https://quote.eastmoney.com/"}
@@ -33,6 +44,14 @@ CREATE TABLE IF NOT EXISTS watchlist (
     market_group TEXT DEFAULT 'custom',
     sort_order INTEGER DEFAULT 0,
     added_at INTEGER DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS kline_drawings (
+    secid TEXT NOT NULL,
+    interval TEXT NOT NULL DEFAULT '1d',
+    drawings_json TEXT NOT NULL DEFAULT '[]',
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (secid, interval)
 );
 """
 
@@ -354,25 +373,12 @@ def _http_json_proxy(
     headers: dict | None = None,
     timeout: float = 8.0,
 ) -> dict | list:
+    from data_hub.http_client import http_get_json
+    px = "__direct__" if proxy_url == "__DIRECT__" else (proxy_url or "")
     hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if headers:
         hdrs.update(headers)
-    req = urllib.request.Request(url, headers=hdrs)
-    if proxy_url == "__DIRECT__":
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(req, timeout=timeout) as r:
-            raw = r.read().decode("utf-8", "replace")
-        return json.loads(raw)
-    if proxy_url:
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
-        )
-        with opener.open(req, timeout=timeout) as r:
-            raw = r.read().decode("utf-8", "replace")
-        return json.loads(raw)
-    with prov_mod.urlopen(req, timeout=timeout) as r:
-        raw = r.read().decode("utf-8", "replace")
-    return json.loads(raw)
+    return http_get_json(url, headers=hdrs, timeout=timeout, proxy_url=px)
 
 _NEWS_KEYWORDS_MAP: list[tuple[tuple[str, ...], list[str]]] = [
     (("GC00Y", "GLD", "SI00Y", "XAU"), ["黄金", "Gold", "美联储", "FOMC", "Fed", "利率", "降息", "央行"]),
@@ -403,17 +409,13 @@ def _http_json(
     post_json: dict | None = None,
     timeout: float = 10.0,
 ) -> dict | list:
+    from data_hub.http_client import http_get_json, http_post_json
     hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if headers:
         hdrs.update(headers)
-    data = None
     if post_json is not None:
-        data = json.dumps(post_json, ensure_ascii=False).encode("utf-8")
-        hdrs.setdefault("Content-Type", "application/json")
-    req = urllib.request.Request(url, data=data, headers=hdrs)
-    with prov_mod.urlopen(req, timeout=timeout) as r:
-        raw = r.read().decode("utf-8", "replace")
-    return json.loads(raw)
+        return http_post_json(url, post_json, headers=hdrs, timeout=timeout)
+    return http_get_json(url, headers=hdrs, timeout=timeout)
 
 
 def _calc_indicators(bars: list[dict]) -> dict:
@@ -586,6 +588,9 @@ class MarketStore:
         self.db_path = db_path
         os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
         self._lock = threading.Lock()
+        self._l1_lock = threading.Lock()
+        self._l1_cache: OrderedDict[str, tuple[int, int, object]] = OrderedDict()
+        self._l1_max = 128
         with self.con() as c:
             c.executescript(SCHEMA)
             cnt = c.execute("SELECT COUNT(*) FROM watchlist").fetchone()[0]
@@ -600,16 +605,8 @@ class MarketStore:
 
     @contextlib.contextmanager
     def con(self):
-        c = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
-        c.row_factory = sqlite3.Row
-        c.execute("PRAGMA journal_mode=WAL")
-        c.execute("PRAGMA synchronous=NORMAL")
-        c.execute("PRAGMA busy_timeout=15000")
-        try:
-            with c:
-                yield c
-        finally:
-            c.close()
+        with udb_mod.borrow(self.db_path, readonly=False) as c:
+            yield c
 
     def save_quotes(self, qmap: dict[str, dict], panel_lookup: dict[str, str] | None = None) -> None:
         if not qmap:
@@ -851,6 +848,13 @@ class MarketStore:
 
     def cache_get(self, key: str, allow_stale: bool = False):
         now = int(time.time())
+        with self._l1_lock:
+            hit = self._l1_cache.get(key)
+            if hit is not None:
+                fetched_at, ttl, val = hit
+                if allow_stale or (now - fetched_at) <= ttl:
+                    self._l1_cache.move_to_end(key)
+                    return val
         with self.con() as c:
             row = c.execute(
                 "SELECT payload, fetched_at, ttl FROM kv_cache WHERE cache_key=?",
@@ -858,12 +862,20 @@ class MarketStore:
             ).fetchone()
             if not row:
                 return None
-            if not allow_stale and (now - int(row["fetched_at"])) > int(row["ttl"]):
+            fetched_at = int(row["fetched_at"])
+            ttl = int(row["ttl"])
+            if not allow_stale and (now - fetched_at) > ttl:
                 return None
             try:
-                return json.loads(row["payload"])
+                val = json.loads(row["payload"])
             except ValueError:
                 return None
+        with self._l1_lock:
+            self._l1_cache[key] = (fetched_at, ttl, val)
+            self._l1_cache.move_to_end(key)
+            while len(self._l1_cache) > self._l1_max:
+                self._l1_cache.popitem(last=False)
+        return val
 
     def cache_set(self, key: str, data, ttl: int) -> None:
         now = int(time.time())
@@ -876,6 +888,11 @@ class MarketStore:
                    payload=excluded.payload, fetched_at=excluded.fetched_at, ttl=excluded.ttl""",
                 (key, raw, now, int(ttl)),
             )
+        with self._l1_lock:
+            self._l1_cache[key] = (now, int(ttl), data)
+            self._l1_cache.move_to_end(key)
+            while len(self._l1_cache) > self._l1_max:
+                self._l1_cache.popitem(last=False)
 
     def list_watchlist(self) -> list[dict]:
         with self.con() as c:
@@ -914,6 +931,115 @@ class MarketStore:
             c.execute("UPDATE watchlist SET sort_order=? WHERE secid=?", (int(min_ord) - 1, s))
         return self.list_watchlist()
 
+    @staticmethod
+    def _norm_drawing_interval(interval: str) -> str:
+        iv = str(interval or "1d").strip()
+        return iv if iv in ("1d", "1w", "1M", "60m", "15m", "5m") else "1d"
+
+    def get_drawings(self, secid: str, interval: str = "1d") -> list[dict]:
+        s = str(secid or "").strip()
+        if not s:
+            return []
+        iv = self._norm_drawing_interval(interval)
+        with self.con() as c:
+            row = c.execute(
+                "SELECT drawings_json FROM kline_drawings WHERE secid=? AND interval=?",
+                (s, iv),
+            ).fetchone()
+            if not row:
+                return []
+            try:
+                data = json.loads(row["drawings_json"] or "[]")
+                return data if isinstance(data, list) else []
+            except ValueError:
+                return []
+
+    def list_drawing_intervals(self, secid: str) -> dict[str, int]:
+        """Return {interval: count} for all intervals of secid that have at least one drawing."""
+        s = str(secid or "").strip()
+        if not s:
+            return {}
+        out: dict[str, int] = {}
+        with self.con() as c:
+            rows = c.execute(
+                "SELECT interval, drawings_json FROM kline_drawings WHERE secid=?",
+                (s,),
+            ).fetchall()
+            for r in rows:
+                try:
+                    data = json.loads(r["drawings_json"] or "[]")
+                    if isinstance(data, list) and data:
+                        out[str(r["interval"] or "1d")] = len(data)
+                except ValueError:
+                    continue
+        return out
+
+    def save_drawings(self, secid: str, drawings: list[dict], interval: str = "1d") -> list[dict]:
+        s = str(secid or "").strip()
+        if not s:
+            raise ValueError("缺少标的代码 secid")
+        iv = self._norm_drawing_interval(interval)
+        clean = [d for d in (drawings or []) if isinstance(d, dict) and d.get("kind") and isinstance(d.get("points"), list)][:200]
+        raw = json.dumps(clean, ensure_ascii=False)
+        now = int(time.time())
+        with self._lock, self.con() as c:
+            c.execute(
+                """INSERT INTO kline_drawings (secid, interval, drawings_json, updated_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(secid, interval) DO UPDATE SET
+                   drawings_json=excluded.drawings_json, updated_at=excluded.updated_at""",
+                (s, iv, raw, now),
+            )
+        return clean
+
+    def clear_drawings(self, secid: str, interval: str = "1d", owner: str = "") -> list[dict]:
+        s = str(secid or "").strip()
+        if not s:
+            return []
+        iv = self._norm_drawing_interval(interval)
+        own = str(owner or "").strip()
+        if own:
+            cur = self.get_drawings(s, iv)
+            kept = [d for d in cur if str(d.get("owner") or "") != own]
+            return self.save_drawings(s, kept, iv)
+        return self.save_drawings(s, [], iv)
+
+
+def compute_kline_pivots(bars: list[dict], window: int = 4, max_pivots: int = 10) -> dict:
+    """Compute swing highs/lows and period extremes from OHLC bars for accurate AI chart drawing."""
+    if not bars or len(bars) < 3:
+        return {"pivots": [], "period_high": None, "period_low": None, "latest": None}
+    n = len(bars)
+    w = max(2, min(int(window or 4), max(2, n // 6)))
+    pivots: list[dict] = []
+    for i in range(w, n - w):
+        h = _num(bars[i].get("high"))
+        l = _num(bars[i].get("low"))
+        t = str(bars[i].get("time") or "")
+        if not t:
+            continue
+        if h is not None:
+            left_h = [_num(bars[j].get("high")) for j in range(i - w, i)]
+            right_h = [_num(bars[j].get("high")) for j in range(i + 1, i + w + 1)]
+            if all(v is not None and h >= v for v in left_h) and all(v is not None and h > v for v in right_h):
+                pivots.append({"kind": "high", "time": t, "price": round(h, 4), "index": i})
+        if l is not None:
+            left_l = [_num(bars[j].get("low")) for j in range(i - w, i)]
+            right_l = [_num(bars[j].get("low")) for j in range(i + 1, i + w + 1)]
+            if all(v is not None and l <= v for v in left_l) and all(v is not None and l < v for v in right_l):
+                pivots.append({"kind": "low", "time": t, "price": round(l, 4), "index": i})
+    pivots.sort(key=lambda x: x["index"])
+    trimmed = [{"kind": p["kind"], "time": p["time"], "price": p["price"]} for p in pivots[-max_pivots:]]
+    hi_bar = max((b for b in bars if _num(b.get("high")) is not None), key=lambda b: _num(b.get("high")), default=None)
+    lo_bar = min((b for b in bars if _num(b.get("low")) is not None), key=lambda b: _num(b.get("low")), default=None)
+    last_b = bars[-1]
+    return {
+        "pivots": trimmed,
+        "period_high": {"time": str(hi_bar["time"]), "price": round(_num(hi_bar["high"]), 4)} if hi_bar else None,
+        "period_low": {"time": str(lo_bar["time"]), "price": round(_num(lo_bar["low"]), 4)} if lo_bar else None,
+        "latest": {"time": str(last_b.get("time") or ""), "close": round(_num(last_b.get("close"), 0.0) or 0.0, 4)},
+    }
+
 
 class MarketManager:
     def __init__(self, db_path: str, cfg, news_mgr=None):
@@ -927,6 +1053,76 @@ class MarketManager:
         self._yf_lock = threading.Lock()
         self._yf_fail_streak = 0
         self._yf_cooldown_until = 0.0
+        self._bg_started = False
+        self._store_dir = os.path.join(os.path.dirname(os.path.abspath(db_path)), "quant_store")
+        self.hub_mgr = DataProviderManager(
+            api_connectors=self._load_api_connectors(),
+            proxy_url=self.resolve_proxy(),
+            db_path=db_path,
+        )
+        self.data_hub = DataHub(self._store_dir, db_path, self.hub_mgr, news_mgr=news_mgr)
+
+    def _load_api_connectors(self) -> list[dict]:
+        try:
+            import api_tool as api_mod
+            return api_mod.merged_connectors(self.cfg)
+        except Exception:
+            return list((self.cfg.data or {}).get("api_connectors") or [])
+
+    def refresh_hub_providers(self) -> None:
+        self.hub_mgr.set_proxy(self.resolve_proxy())
+        self.hub_mgr.reload_external_providers(self._load_api_connectors())
+
+    def data_hub_health(self) -> dict:
+        return self.hub_mgr.get_health()
+
+    def reset_hub_breakers(self, provider: str = "") -> dict:
+        self.hub_mgr.breaker.reset(provider or None)
+        return self.hub_mgr.get_health()
+
+    def stock_context(self, symbol: str, include_5m: bool = True, include_news: bool = True) -> dict:
+        self.hub_mgr.set_proxy(self.resolve_proxy())
+        return self.data_hub.build_stock_context(symbol, include_5m=include_5m, include_news=include_news)
+
+    def fundamentals(self, symbol: str, limit: int = 12, prefer_local: bool = True) -> dict:
+        self.hub_mgr.set_proxy(self.resolve_proxy())
+        return self.data_hub.get_fundamentals(symbol, limit=limit, prefer_local=prefer_local)
+
+    def moneyflow(self, symbol: str, limit: int = 30, prefer_local: bool = True) -> dict:
+        self.hub_mgr.set_proxy(self.resolve_proxy())
+        return self.data_hub.get_moneyflow(symbol, limit=limit, prefer_local=prefer_local)
+
+    def announcements(self, symbol: str, limit: int = 15, prefer_local: bool = False) -> dict:
+        self.hub_mgr.set_proxy(self.resolve_proxy())
+        return self.data_hub.get_announcements(symbol, limit=limit, prefer_local=prefer_local)
+
+    def start_background(self) -> None:
+        if self._bg_started:
+            return
+        self._bg_started = True
+
+        def _loop():
+            time.sleep(15.0)
+            last_ov = 0.0
+            last_macro = 0.0
+            while True:
+                now = time.time()
+                try:
+                    if now - last_ov >= 180.0:
+                        self.overview(force=True)
+                        last_ov = time.time()
+                except Exception:
+                    pass
+                try:
+                    if now - last_macro >= 600.0:
+                        self.macro(force=True)
+                        self.geopolitics(force=True)
+                        last_macro = time.time()
+                except Exception:
+                    pass
+                time.sleep(30.0)
+
+        threading.Thread(target=_loop, daemon=True, name="o2-market-bg").start()
 
     @staticmethod
     def system_proxy() -> str:
@@ -950,6 +1146,11 @@ class MarketManager:
         with self._yf_lock:
             self._yf_fail_streak = 0
             self._yf_cooldown_until = 0.0
+        try:
+            self.refresh_hub_providers()
+            self.hub_mgr.breaker.reset()
+        except Exception:
+            pass
         with self.store._lock, self.store.con() as c:
             c.execute("DELETE FROM kv_cache WHERE cache_key = 'overview' OR cache_key LIKE 'kline:%'")
 
@@ -1268,7 +1469,7 @@ class MarketManager:
                 # Confirm daily table also populated for td
                 chk = self._ts_call("daily", {"trade_date": td}, "ts_code")
                 if chk:
-                    self.store.cache_set("ts_latest_trade_date", td, ttl=14400)
+                    self.store.cache_set("ts_latest_trade_date", td, ttl=900)
                     return td
         return ""
 
@@ -1596,71 +1797,126 @@ class MarketManager:
                 all_secids.append(w["secid"])
 
         mode = str(self.cfg.data.get("market_source_mode") or "auto").strip().lower()
-        non_cbr = [s for s in all_secids if not s.startswith("CBR.")]
-        if mode == "yfinance":
-            ts_primary: list[str] = []
-            yf_primary = list(non_cbr)
-        elif mode == "tushare":
-            ts_primary = [s for s in non_cbr if not s.startswith("CG.")]
-            yf_primary = [s for s in non_cbr if s not in ts_primary or _resolve_tushare_target(s) is None]
-        else:
-            # auto: CN (A-shares/CN indices/CN ETFs) -> Tushare; Global (US/HK/Global Indices/FX/Commodities/Crypto) -> YahooFinance
-            ts_primary = [s for s in non_cbr if _is_cn_secid(s)]
-            yf_primary = [s for s in non_cbr if not _is_cn_secid(s)]
+        self.hub_mgr.set_proxy(self.resolve_proxy())
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-            f_ts = ex.submit(self._fetch_tushare_overview, ts_primary)
-            f_yf = ex.submit(self._fetch_yf_overview, yf_primary)
-            f_cbr = ex.submit(self._fetch_cbr_rates)
-            ts_map = f_ts.result()
-            yf_map = f_yf.result()
-            cbr_res = f_cbr.result()
-
+        # Unified multi-source quote fetch via DataProviderManager (built-in free + optional external APIs)
+        hub_quotes = self.hub_mgr.fetch_realtime_quotes(all_secids, mode=mode)
         qmap: dict[str, dict] = {}
-        for sid, q in ts_map.items():
-            qmap[sid] = q
-        for sid, q in yf_map.items():
-            if sid not in qmap:
-                qmap[sid] = q
-
-        # Cross-fallback: missing global items -> Tushare; missing CN items -> YahooFinance
-        miss_for_ts = [s for s in non_cbr if s not in qmap and not s.startswith("CG.") and _resolve_tushare_target(s)]
-        if miss_for_ts:
-            extra_ts = self._fetch_tushare_overview(miss_for_ts)
-            ts_map.update(extra_ts)
-            for sid, q in extra_ts.items():
-                if sid not in qmap:
-                    qmap[sid] = q
-
-        miss_for_yf = [s for s in non_cbr if s not in qmap and _resolve_yf_symbol(s)]
-        if miss_for_yf and mode != "yfinance":
-            extra_yf = self._fetch_yf_overview(miss_for_yf)
-            yf_map.update(extra_yf)
-            for sid, q in extra_yf.items():
-                if sid not in qmap:
-                    qmap[sid] = q
-
-        # Remaining gaps: EastMoney (equities/indices/FX/commodities) & CoinGecko (crypto)
-        miss_em = [s for s in non_cbr if s not in qmap and not s.startswith("CG.")]
-        miss_cg = [s for s in non_cbr if s not in qmap and s.startswith("CG.")]
-        em_map = self._fetch_em_ulist(miss_em) if miss_em else {}
-        cg_map = self._fetch_coingecko_quotes() if miss_cg else {}
-
-        for sid, q in em_map.items():
-            if sid in qmap:
+        active_sources: list[str] = []
+        active_src_set: set[str] = set()
+        for sid in all_secids:
+            csym, _mkt, _ac = canonicalize(sid)
+            uq = hub_quotes.get(csym) or hub_quotes.get(sid)
+            if uq is None or uq.price is None:
                 continue
             meta = self._meta_map.get(sid) or {}
+            spark = list(uq.spark) if uq.spark else (
+                [uq.prev_close, uq.price] if (uq.prev_close and uq.price is not None) else []
+            )
             qmap[sid] = {
-                **q,
-                "symbol": meta.get("symbol") or q.get("code") or sid,
-                "name": meta.get("name") or q.get("name_em") or sid,
-                "spark": [q["prev_close"], q["price"]] if q.get("prev_close") and q.get("price") is not None else [],
+                "secid": sid,
+                "symbol": meta.get("symbol") or uq.symbol or sid,
+                "name": meta.get("name") or uq.name or sid,
+                "price": uq.price,
+                "chg": uq.chg,
+                "pct": uq.pct,
+                "open": uq.open,
+                "high": uq.high,
+                "low": uq.low,
+                "prev_close": uq.prev_close,
+                "volume": uq.volume,
+                "amount": uq.amount,
+                "spark": spark,
+                "source": uq.source,
             }
-        for sid, q in (cbr_res.get("items") or {}).items():
-            qmap[sid] = q
-        for sid, q in cg_map.items():
-            if sid not in qmap:
-                qmap[sid] = q
+            if uq.source and uq.source not in active_src_set:
+                active_src_set.add(uq.source)
+                active_sources.append(uq.source)
+
+        # Fallback gap-fill for any still-missing CBR / CoinGecko / EastMoney secids
+        missing = [s for s in all_secids if s not in qmap]
+        if missing:
+            miss_cbr = [s for s in missing if s.startswith("CBR.")]
+            miss_cg = [s for s in missing if s.startswith("CG.")]
+            miss_em = [s for s in missing if not s.startswith(("CBR.", "CG."))]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+                f_cbr = ex.submit(self._fetch_cbr_rates) if miss_cbr else None
+                f_cg = ex.submit(self._fetch_coingecko_quotes) if miss_cg else None
+                f_em = ex.submit(self._fetch_em_ulist, miss_em) if miss_em else None
+                if f_cbr:
+                    for sid, q in ((f_cbr.result() or {}).get("items") or {}).items():
+                        if sid not in qmap:
+                            qmap[sid] = q
+                            if "cbr" not in active_src_set:
+                                active_src_set.add("cbr")
+                                active_sources.append("cbr")
+                if f_cg:
+                    for sid, q in (f_cg.result() or {}).items():
+                        if sid not in qmap:
+                            qmap[sid] = q
+                            if "coingecko" not in active_src_set:
+                                active_src_set.add("coingecko")
+                                active_sources.append("coingecko")
+                if f_em:
+                    for sid, q in (f_em.result() or {}).items():
+                        if sid not in qmap:
+                            meta = self._meta_map.get(sid) or {}
+                            qmap[sid] = {
+                                **q,
+                                "symbol": meta.get("symbol") or q.get("code") or sid,
+                                "name": meta.get("name") or q.get("name_em") or sid,
+                                "spark": [q["prev_close"], q["price"]] if q.get("prev_close") and q.get("price") is not None else [],
+                            }
+                            if "eastmoney" not in active_src_set:
+                                active_src_set.add("eastmoney")
+                                active_sources.append("eastmoney")
+
+        # Per-symbol resilient fallback: preserve last valid stale quote or latest local market_bars
+        # so Watchlist/panels never flash "- +0.00%" during transient upstream dropouts
+        still_missing = [s for s in all_secids if s not in qmap]
+        if still_missing:
+            prev_ov = self.store.cache_get("overview", allow_stale=True) or {}
+            prev_qmap = prev_ov.get("_qmap") or {}
+            for sid in list(still_missing):
+                pq = prev_qmap.get(sid)
+                if pq and pq.get("price") is not None:
+                    qmap[sid] = dict(pq)
+                    still_missing.remove(sid)
+        if still_missing:
+            try:
+                with self.store.con() as c:
+                    for sid in still_missing:
+                        csym, _mkt, _ac = canonicalize(sid)
+                        rows_b = c.execute(
+                            """SELECT close, open, high, low, volume, amount FROM market_bars
+                               WHERE (secid=? OR symbol=?) AND interval='1d' AND close IS NOT NULL
+                               ORDER BY trade_date DESC LIMIT 2""",
+                            (sid, csym),
+                        ).fetchall()
+                        if rows_b:
+                            cur_c = float(rows_b[0][0])
+                            prev_c = float(rows_b[1][0]) if len(rows_b) > 1 and rows_b[1][0] else cur_c
+                            chg = round(cur_c - prev_c, 4)
+                            pct = round((chg / prev_c) * 100.0, 2) if prev_c > 0 else 0.0
+                            meta = self._meta_map.get(sid) or {}
+                            qmap[sid] = {
+                                "secid": sid,
+                                "symbol": meta.get("symbol") or csym or sid,
+                                "name": meta.get("name") or sid,
+                                "price": round(cur_c, 4),
+                                "chg": chg,
+                                "pct": pct,
+                                "open": float(rows_b[0][1]) if rows_b[0][1] is not None else cur_c,
+                                "high": float(rows_b[0][2]) if rows_b[0][2] is not None else cur_c,
+                                "low": float(rows_b[0][3]) if rows_b[0][3] is not None else cur_c,
+                                "prev_close": round(prev_c, 4),
+                                "volume": float(rows_b[0][4] or 0.0),
+                                "amount": float(rows_b[0][5] or 0.0),
+                                "spark": [round(prev_c, 4), round(cur_c, 4)],
+                                "source": "local_cache",
+                            }
+            except Exception:
+                pass
 
         if not qmap:
             stale = self.store.cache_get("overview", allow_stale=True)
@@ -1740,17 +1996,7 @@ class MarketManager:
                 "up": up_cnt,
                 "down": down_cnt,
                 "flat": flat_cnt,
-                "sources": [
-                    name
-                    for name, has in (
-                        ("YahooFinance", bool(yf_map)),
-                        ("Tushare山西网关", bool(ts_map)),
-                        ("EastMoney", bool(em_map)),
-                        ("CBR", bool(cbr_res.get("items"))),
-                        ("CoinGecko", bool(cg_map)),
-                    )
-                    if has
-                ],
+                "sources": active_sources,
             },
             "updated_at": int(time.time()),
             "_qmap": qmap,
@@ -1777,7 +2023,7 @@ class MarketManager:
             if rows:
                 bars = self._ts_rows_to_bars(rows, ts_api)
                 if bars:
-                    sb = self._ts_stock_basic() if len(self._ts_stock_basic()) else {}
+                    sb = self._ts_stock_basic() or {}
                     nm = (sb.get(ts_code) or {}).get("name") or ""
                     return bars[-limit:], nm, "Tushare山西网关"
 
@@ -1932,27 +2178,131 @@ class MarketManager:
         return bars[-limit:], it.get("name") or pair, "CBR"
 
     def _news_markers_for_bars(self, secid: str, name: str, bars: list[dict]) -> tuple[list[dict], list[dict]]:
+        """Industry-standard K-line event attribution across ALL timeframes (5m/15m/60m/1d/1w/1M):
+        - Strict entity/title relevance matching (NO unrelated global macro fallback)
+        - Anomaly-bar anchoring (|ret| >= 1.8*sigma or vol >= 2x 20D avg)
+        - Timeframe-aware alignment (intraday snaps to nearest bar ts; 1d/1w/1M snaps including current active bar)
+        - Per-bar clustering into clean minimal badges (zero overlapping text)
+        """
         if not self.news_mgr or not bars:
             return [], []
-        first_t = str(bars[0]["time"])[:10]
-        last_t = str(bars[-1]["time"])[:10]
-        try:
-            start_ts = int(datetime.datetime.fromisoformat(first_t).replace(tzinfo=datetime.timezone.utc).timestamp()) - 86400
-            end_ts = int(datetime.datetime.fromisoformat(last_t).replace(tzinfo=datetime.timezone.utc).timestamp()) + 86400 * 2
-        except ValueError:
+
+        def _parse_bar_ts(raw_t) -> int | None:
+            if isinstance(raw_t, (int, float)):
+                return int(raw_t)
+            s = str(raw_t or "").strip()
+            if not s:
+                return None
+            if len(s) > 10 and (" " in s or "T" in s):
+                try:
+                    dt = datetime.datetime.fromisoformat(s.replace(" ", "T"))
+                    return int(dt.timestamp())
+                except ValueError:
+                    pass
+            try:
+                dt = datetime.datetime.fromisoformat(s[:10]).replace(tzinfo=datetime.timezone.utc)
+                return int(dt.timestamp())
+            except ValueError:
+                return None
+
+        is_intraday = any(
+            isinstance(b.get("time"), (int, float)) or (len(str(b.get("time") or "")) > 10)
+            for b in bars[:5]
+        )
+
+        # Build ordered bar anchor list: (raw_time_key, ts_sec)
+        bar_keys: list[str | int] = []
+        bar_ts_list: list[int] = []
+        bar_key_set: set = set()
+        for b in bars:
+            raw_t = b.get("time")
+            ts_v = _parse_bar_ts(raw_t)
+            if ts_v is None:
+                continue
+            k = raw_t if is_intraday else str(raw_t)[:10]
+            if k not in bar_key_set:
+                bar_key_set.add(k)
+                bar_keys.append(k)
+                bar_ts_list.append(ts_v)
+        if not bar_keys:
             return [], []
 
-        bar_dates = sorted({str(b["time"])[:10] for b in bars})
-        kws = _symbol_keywords(secid, name)
+        # Infer typical bar span (seconds) so news inside the latest open 1w/1M/intraday bar snaps cleanly
+        if len(bar_ts_list) >= 2:
+            diffs = sorted(max(60, bar_ts_list[i] - bar_ts_list[i - 1]) for i in range(1, len(bar_ts_list)))
+            bar_span_sec = diffs[len(diffs) // 2]
+        else:
+            bar_span_sec = 86400
+        # Allow news slightly after last bar start (e.g., Dec 3 news on "2026-12-01" monthly bar or this week's bar)
+        tail_grace_sec = max(bar_span_sec + 86400 * 2, 86400 * 4) if not is_intraday else max(bar_span_sec * 4, 86400)
 
-        def _snap_bar_date(pub_ts: int) -> str | None:
-            d = datetime.datetime.fromtimestamp(pub_ts).strftime("%Y-%m-%d")
-            if d in bar_dates:
+        start_ts = bar_ts_list[0] - max(bar_span_sec, 86400)
+        end_ts = bar_ts_list[-1] + tail_grace_sec
+
+        kws = [k.lower() for k in _symbol_keywords(secid, name) if k and len(k.strip()) >= 2]
+        if not kws:
+            return [], []
+
+        # Detect anomaly bars (large move or volume spike)
+        rets_by_key: dict = {}
+        vols_by_key: dict = {}
+        ret_vals: list[float] = []
+        vol_vals: list[float] = []
+        prev_c = None
+        for b in bars:
+            raw_t = b.get("time")
+            k = raw_t if is_intraday else str(raw_t)[:10]
+            c_val = _num(b.get("close"))
+            v_val = _num(b.get("volume"), 0.0) or 0.0
+            if prev_c and prev_c > 0 and c_val:
+                r = (c_val - prev_c) / prev_c
+                rets_by_key[k] = r
+                ret_vals.append(r)
+            if v_val > 0:
+                vols_by_key[k] = v_val
+                vol_vals.append(v_val)
+            if c_val:
+                prev_c = c_val
+        ret_std = (sum(x * x for x in ret_vals) / max(1, len(ret_vals))) ** 0.5 if ret_vals else 0.015
+        avg_vol = (sum(vol_vals) / len(vol_vals)) if vol_vals else 0.0
+        anomaly_keys: set = set()
+        for k in bar_keys:
+            r = abs(rets_by_key.get(k, 0.0))
+            v = vols_by_key.get(k, 0.0)
+            if r >= max(1.8 * ret_std, 0.02) or (avg_vol > 0 and v >= 2.0 * avg_vol):
+                anomaly_keys.add(k)
+
+        def _snap_bar_key(pub_ts: int):
+            if is_intraday:
+                if pub_ts < bar_ts_list[0] - 3600 or pub_ts > bar_ts_list[-1] + tail_grace_sec:
+                    return None
+                for k, bts in zip(bar_keys, bar_ts_list):
+                    if bts >= pub_ts:
+                        return k
+                return bar_keys[-1]
+            dt = datetime.datetime.fromtimestamp(pub_ts)
+            d = dt.strftime("%Y-%m-%d")
+            # For weekly/monthly bars (span >= 5 days), find the bar bucket containing date d
+            if bar_span_sec >= 5 * 86400:
+                if d < bar_keys[0]:
+                    return None
+                chosen = bar_keys[0]
+                for k in bar_keys:
+                    if k <= d:
+                        chosen = k
+                    else:
+                        break
+                return chosen
+            # Daily bar: after-hours/weekend snaps to next trading bar; latest open day snaps to last bar
+            after_close = dt.hour >= 16 or dt.weekday() >= 5
+            if not after_close and d in bar_key_set:
                 return d
-            for bd in bar_dates:
-                if bd >= d:
-                    return bd
-            return bar_dates[-1] if bar_dates else None
+            for k in bar_keys:
+                if (k > d) if after_close else (k >= d):
+                    return k
+            if pub_ts <= bar_ts_list[-1] + tail_grace_sec:
+                return bar_keys[-1]
+            return None
 
         try:
             with self.news_mgr.store.con() as c:
@@ -1961,60 +2311,83 @@ class MarketManager:
                        FROM news_items
                        WHERE IFNULL(is_canonical, 1) = 1 AND published_at >= ? AND published_at <= ?
                        ORDER BY impact DESC, published_at DESC
-                       LIMIT 260""",
+                       LIMIT 400""",
                     (start_ts, end_ts),
                 ).fetchall()
         except Exception:
             return [], []
 
-        matched: list[dict] = []
-        macro_fallback: list[dict] = []
+        scored: list[tuple[int, dict, object]] = []
         for r in rows:
             it = dict(r)
-            text_blob = f"{it.get('title_zh') or ''} {it.get('title_orig') or ''} {it.get('entities_json') or ''}".lower()
-            hit = any(k.lower() in text_blob for k in kws)
-            if hit:
-                matched.append(it)
-            elif int(it.get("impact") or 0) >= 4:
-                macro_fallback.append(it)
-
-        chosen = matched[:30] if matched else macro_fallback[:16]
-        markers: list[dict] = []
-        events: list[dict] = []
-        seen_day: dict[str, int] = {}
-        for it in chosen:
-            pub_ts = int(it.get("published_at") or 0)
-            bd = _snap_bar_date(pub_ts)
-            if not bd:
+            title_blob = f"{it.get('title_zh') or ''} {it.get('title_orig') or ''}".lower()
+            ent_blob = str(it.get("entities_json") or "").lower()
+            rel = 0
+            if any(k in ent_blob for k in kws):
+                rel += 60
+            if any(k in title_blob for k in kws):
+                rel += 40
+            if rel < 40:
                 continue
+            pub_ts = int(it.get("published_at") or 0)
+            bk = _snap_bar_key(pub_ts)
+            if bk is None:
+                continue
+            imp = int(it.get("impact") or 0)
+            if imp >= 4:
+                rel += 12
+            if bk in anomaly_keys:
+                rel += 18
+            scored.append((rel, it, bk))
+
+        scored.sort(key=lambda x: (x[0], int(x[1].get("impact") or 0), int(x[1].get("published_at") or 0)), reverse=True)
+        top_scored = scored[:36]
+
+        by_bar: dict = {}
+        events: list[dict] = []
+        for rel, it, bk in top_scored:
             title = (it.get("title_zh") or it.get("title_orig") or "").strip()
             sent = str(it.get("sentiment") or "neutral")
-            events.append({
+            ev = {
                 "id": it["id"],
-                "time": bd,
-                "published_at": pub_ts,
+                "time": bk,
+                "published_at": int(it.get("published_at") or 0),
                 "lang": it.get("lang") or "en",
                 "feed_name": it.get("feed_name") or "",
                 "title": title,
                 "sentiment": sent,
                 "impact": int(it.get("impact") or 0),
-                "matched": bool(matched),
+                "relevance": rel,
+                "anomaly": bk in anomaly_keys,
+                "matched": True,
+            }
+            events.append(ev)
+            by_bar.setdefault(bk, []).append(ev)
+
+        markers: list[dict] = []
+        for bk, day_evs in sorted(by_bar.items(), key=lambda x: str(x[0])):
+            bull = sum(1 for e in day_evs if e["sentiment"] == "bullish")
+            bear = sum(1 for e in day_evs if e["sentiment"] == "bearish")
+            if bull > bear:
+                color, pos = "#10b981", "belowBar"
+            elif bear > bull:
+                color, pos = "#ef4444", "aboveBar"
+            else:
+                color, pos = "#3b82f6", "aboveBar"
+            cnt = len(day_evs)
+            markers.append({
+                "time": bk,
+                "position": pos,
+                "color": color,
+                "shape": "circle",
+                "size": 1,
+                "text": str(cnt) if cnt > 1 else "",
+                "news_id": day_evs[0]["id"],
+                "count": cnt,
+                "anomaly": bk in anomaly_keys,
+                "events": day_evs[:6],
             })
-            if seen_day.get(bd, 0) < 1:
-                seen_day[bd] = 1
-                color = "#10b981" if sent == "bullish" else ("#ef4444" if sent == "bearish" else "#f59e0b")
-                shape = "arrowUp" if sent == "bullish" else ("arrowDown" if sent == "bearish" else "circle")
-                pos = "belowBar" if sent == "bullish" else "aboveBar"
-                markers.append({
-                    "time": bd,
-                    "position": pos,
-                    "color": color,
-                    "shape": shape,
-                    "text": f"[{str(it.get('lang') or '').upper()}] {title[:18]}",
-                    "news_id": it["id"],
-                })
-        markers.sort(key=lambda m: m["time"])
-        return markers, events[:20]
+        return markers, events[:24]
 
     def _kline_local_quant_store(self, secid: str, iv: str, limit: int) -> tuple[list[dict], str, str]:
         """Read locally synced daily bars directly from unified data/o2.sqlite (market_bars)."""
@@ -2078,86 +2451,80 @@ class MarketManager:
         nm = str(rows[-1]["name"] or "")
         return bars[-limit:], nm, "本地统一数据库"
 
-    def kline(self, secid: str, interval: str = "1d", limit: int = 160, name: str = "", force: bool = False) -> dict:
-        sid = (secid or "").strip()
-        if not sid:
+    def kline(
+        self,
+        secid: str,
+        interval: str = "1d",
+        limit: int = 160,
+        name: str = "",
+        force: bool = False,
+        include_news: bool = True,
+        adj: str = "qfq",
+    ) -> dict:
+        raw_sid = (secid or "").strip()
+        if not raw_sid:
             raise ValueError("缺少标的代码 secid")
+        csym, cmkt, _cac = canonicalize(raw_sid)
+        sid = raw_sid if raw_sid in self._meta_map or "." in raw_sid else (to_eastmoney_secid(csym) or raw_sid)
         lim = max(10, min(2500, int(limit or 160)))
         iv = (interval or "1d").strip()
-        ck = f"kline:{sid}:{iv}:{lim}"
+        adj_norm = (adj or "qfq").strip().lower()
+        ck = f"kline:{sid}:{iv}:{adj_norm}:{lim}"
         data = None if force else self.store.cache_get(ck)
         if not data:
             bars: list[dict] = []
-            resolved_name = name or (self._meta_map.get(sid) or {}).get("name") or sid
+            resolved_name = name or (self._meta_map.get(sid) or {}).get("name") or csym or sid
             source = ""
-            # Prefer shared local quant warehouse (Parquet -> quant_bars.sqlite) when available and fresh!
-            if not force and iv in ("1d", "1w", "1M"):
+            mode = str(self.cfg.data.get("market_source_mode") or "auto").strip().lower()
+            self.hub_mgr.set_proxy(self.resolve_proxy())
+
+            # Primary: Unified DataHub (local Parquet+DuckDB if fresh -> multi-source free + optional external failover)
+            hub_res = self.data_hub.get_bars(
+                csym or sid,
+                interval=iv,
+                adj=adj_norm,
+                limit=lim,
+                prefer_local=not force,
+                auto_fetch=True,
+                persist=False,
+                mode=mode,
+            )
+            if hub_res.get("ok") and hub_res.get("bars"):
+                bars = hub_res["bars"]
+                source = str(hub_res.get("source") or "data_hub")
+                if not name and hub_res.get("name"):
+                    resolved_name = (self._meta_map.get(sid) or {}).get("name") or hub_res["name"]
+
+            # Safety-net fallback to legacy direct fetchers if DataHub could not resolve an exotic code
+            if not bars and iv in ("1d", "1w", "1M"):
                 lbars, lnm, lsrc = self._kline_local_quant_store(sid, iv, lim)
                 if lbars:
                     bars = lbars
                     source = lsrc
                     if not name and lnm:
                         resolved_name = (self._meta_map.get(sid) or {}).get("name") or lnm
-            mode = str(self.cfg.data.get("market_source_mode") or "auto").strip().lower()
-            if not bars and sid.startswith("CBR."):
-                bars, cname, source = self._kline_cbr(sid, lim)
-                resolved_name = name or cname
-                if not bars:
-                    bars, yf_nm, yf_src = self._kline_yfinance(sid, iv, lim)
-                    if bars:
-                        source = yf_src
-                        resolved_name = name or yf_nm or resolved_name
-            else:
-                if mode == "yfinance":
-                    chain = ["yfinance", "tushare", "coingecko" if sid.startswith("CG.") else "em", "tencent"]
-                elif mode == "tushare":
-                    chain = ["tushare", "yfinance", "coingecko" if sid.startswith("CG.") else "em", "tencent"]
+            if not bars:
+                if sid.startswith("CBR."):
+                    bars, cname, source = self._kline_cbr(sid, lim)
+                    if not name and cname:
+                        resolved_name = cname
+                elif sid.startswith("CG."):
+                    bars, cname, source = self._kline_coingecko(sid[3:], lim)
+                    if not name and cname:
+                        resolved_name = cname
                 else:
-                    # auto: CN -> Tushare primary; Global & Crypto -> YahooFinance primary
-                    if _is_cn_secid(sid):
-                        chain = ["tushare", "yfinance", "em", "tencent"]
-                    elif sid.startswith("CG."):
-                        chain = ["yfinance", "coingecko"]
-                    else:
-                        chain = ["yfinance", "tushare", "em", "tencent"]
-
-                for prov in chain:
-                    if bars:
-                        break
-                    if prov == "yfinance":
-                        bars, nm_p, src_p = self._kline_yfinance(sid, iv, lim)
-                        if bars:
-                            source = src_p
-                            if not name and nm_p:
-                                resolved_name = (self._meta_map.get(sid) or {}).get("name") or nm_p
-                    elif prov == "tushare" and iv in ("1d", "1w", "1M"):
-                        bars, nm_p, src_p = self._kline_tushare(sid, iv, lim)
-                        if bars:
-                            source = src_p
-                            if not name and nm_p:
-                                resolved_name = (self._meta_map.get(sid) or {}).get("name") or nm_p
-                    elif prov == "coingecko" and sid.startswith("CG."):
-                        bars, nm_p, src_p = self._kline_coingecko(sid[3:], lim)
-                        if bars:
-                            source = src_p
-                            resolved_name = name or nm_p or resolved_name
-                    elif prov == "em":
-                        bars, nm_p, src_p = self._kline_em_fallback(sid, iv, lim)
-                        if bars:
-                            source = src_p
-                            if not name and nm_p:
-                                resolved_name = (self._meta_map.get(sid) or {}).get("name") or nm_p
-                    elif prov == "tencent" and iv in ("1d", "1w", "1M"):
-                        bars, src_p = self._kline_tencent_fallback(sid, iv, lim)
-                        if bars:
-                            source = src_p
+                    cand_bars, nm_p, src_p = self._kline_em_fallback(sid, iv, lim)
+                    if cand_bars:
+                        bars, source = cand_bars, src_p
+                        if not name and nm_p:
+                            resolved_name = (self._meta_map.get(sid) or {}).get("name") or nm_p
 
             if not bars:
                 stale = self.store.cache_get(ck, allow_stale=True)
                 if stale:
                     data = stale
                 else:
-                    return {"ok": False, "error": f"暂无 {sid} 行情K线数据", "secid": sid}
+                    return {"ok": False, "error": f"暂无 {raw_sid} ({iv}) 行情K线数据", "secid": sid, "symbol": csym}
             else:
                 ind = _calc_indicators(bars)
                 last_b = bars[-1]
@@ -2167,8 +2534,10 @@ class MarketManager:
                 data = {
                     "ok": True,
                     "secid": sid,
+                    "symbol": csym or sid,
                     "name": resolved_name,
                     "interval": iv,
+                    "adj": adj_norm,
                     "source": source,
                     "price": last_b["close"],
                     "chg": chg,
@@ -2176,13 +2545,15 @@ class MarketManager:
                     "bars": bars,
                     "indicators": ind,
                 }
-                self.store.cache_set(ck, data, ttl=120)
-                if iv == "1d" and source and source != "本地统一数据库":
-                    tgt_ts = _resolve_tushare_target(sid)
-                    sym_store = tgt_ts[1] if tgt_ts else (_resolve_yf_symbol(sid) or sid)
-                    mkt_store = "CN_STOCK" if _is_cn_secid(sid) else ("HK_STOCK" if sid.startswith("116.") else ("US_STOCK" if sid[:4] in ("105.", "106.", "107.") else "GLOBAL"))
+                ttl = 45 if iv in ("5m", "15m", "30m", "60m") else 120
+                self.store.cache_set(ck, data, ttl=ttl)
+                if iv == "1d" and source and source not in ("本地统一数据库", "local_warehouse"):
+                    sym_store = csym or sid
+                    mkt_store = cmkt or ("CN_STOCK" if _is_cn_secid(sid) else "GLOBAL")
                     self.store.save_bars(sid, sym_store, resolved_name, mkt_store, "1d", bars, source)
 
+        if not include_news:
+            return {**data, "markers": [], "news_events": []}
         markers, events = self._news_markers_for_bars(sid, data.get("name") or name or sid, data.get("bars") or [])
         return {**data, "markers": markers, "news_events": events}
 
@@ -2341,7 +2712,11 @@ class MarketManager:
                 return cached
 
         now_ts = int(time.time())
-        today_iso = datetime.date.today().isoformat()
+        today_dt = datetime.date.today()
+        eff_dt = today_dt
+        while eff_dt.weekday() >= 5:
+            eff_dt -= datetime.timedelta(days=1)
+        today_iso = eff_dt.isoformat()
         now_hm = datetime.datetime.now().strftime("%H:%M")
 
         # Priority 1: Live real-time EastMoney 31 Shenwan Level-1 industries (mutually exclusive + real net inflow)
@@ -2353,16 +2728,75 @@ class MarketManager:
                     "items": em_items[:lim],
                     "source": "申万一级",
                     "taxonomy": "sw_l1",
-                    "is_live": True,
+                    "is_live": today_dt.weekday() < 5,
                     "trade_date": today_iso,
                     "quote_time": now_hm,
                     "updated_at": now_ts,
                 }
                 self.store.cache_set(ck, out, ttl=45)
-                self.store.save_sector_snapshots(today_iso, "sw_l1", em_items[:lim], "EastMoney·申万一级", True)
+                self.store.save_sector_snapshots(today_iso, "sw_l1", em_items[:lim], "EastMoney·申万一级", today_dt.weekday() < 5)
                 return out
         except Exception:
             pass
+
+        # Priority 1.5 (Non-trading hours / Weekend / Holiday): Last open trading day's saved sw_l1 snapshot with full net_inflow
+        now_dt = datetime.datetime.now()
+        cn_live_window = (now_dt.weekday() < 5) and (920 <= now_dt.hour * 100 + now_dt.minute <= 1515)
+        if not cn_live_window:
+            try:
+                with self.store.con() as c:
+                    row_td = c.execute(
+                        """SELECT trade_date FROM sector_snapshots
+                           WHERE taxonomy='sw_l1' AND ABS(COALESCE(net_inflow, 0)) > 100000
+                           ORDER BY trade_date DESC, updated_at DESC LIMIT 1"""
+                    ).fetchone()
+                    if row_td:
+                        snap_td = str(row_td[0])
+                        rows = c.execute(
+                            """SELECT sector_code, sector_name, price, pct, chg, mkt_cap, amount,
+                                      net_inflow, up_count, down_count, stock_count, lead_stock, lead_pct
+                               FROM sector_snapshots
+                               WHERE taxonomy='sw_l1' AND trade_date=?
+                               ORDER BY amount DESC LIMIT ?""",
+                            (snap_td, lim),
+                        ).fetchall()
+                        if rows:
+                            try:
+                                d_s = datetime.date.fromisoformat(snap_td[:10])
+                                while d_s.weekday() >= 5:
+                                    d_s -= datetime.timedelta(days=1)
+                                snap_td = d_s.isoformat()
+                            except Exception:
+                                pass
+                            snap_items = [{
+                                "code": r[0] or "",
+                                "name": r[1] or "",
+                                "price": float(r[2] or 0.0),
+                                "pct": float(r[3] or 0.0),
+                                "chg": float(r[4] or 0.0),
+                                "mkt_cap": float(r[5] or 0.0),
+                                "amount": float(r[6] or 0.0),
+                                "net_inflow": float(r[7] or 0.0),
+                                "up_count": int(r[8] or 0),
+                                "down_count": int(r[9] or 0),
+                                "stock_count": int(r[10] or 0),
+                                "lead_stock": r[11] or "",
+                                "lead_pct": float(r[12] or 0.0),
+                            } for r in rows]
+                            out = {
+                                "ok": True,
+                                "items": snap_items,
+                                "source": f"申万一级 · {snap_td[5:10]}",
+                                "taxonomy": "sw_l1",
+                                "is_live": False,
+                                "trade_date": snap_td,
+                                "quote_time": "收盘",
+                                "updated_at": now_ts,
+                            }
+                            self.store.cache_set(ck, out, ttl=120)
+                            return out
+            except Exception:
+                pass
 
         # Priority 2: Live real-time Sina Finance industry boards
         try:
@@ -2476,7 +2910,25 @@ class MarketManager:
             if cached:
                 return cached
 
-        # Primary: Tushare daily(trade_date=latest) + stock_basic
+        # Priority 1: Live built-in free multi-source movers via DataProviderManager (zero Tushare dependency)
+        try:
+            hub_mv, mv_src = self.hub_mgr.fetch_movers(limit=lim)
+            if any(hub_mv.values()):
+                out = {
+                    "ok": True,
+                    "gainers": hub_mv.get("gainers") or [],
+                    "losers": hub_mv.get("losers") or [],
+                    "active": hub_mv.get("active") or [],
+                    "source": mv_src or "eastmoney",
+                    "updated_at": int(time.time()),
+                }
+                self.store.cache_set(f"movers:{lim}", out, ttl=60)
+                self.store.save_movers_snapshots(datetime.date.today().isoformat(), out, mv_src or "EastMoney")
+                return out
+        except Exception:
+            pass
+
+        # Priority 2: Optional external Tushare EOD fallback (only when configured)
         td = self._ts_latest_trade_date()
         if td:
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
@@ -2512,7 +2964,7 @@ class MarketManager:
                         "gainers": sorted(norm, key=lambda x: x["pct"], reverse=True)[:lim],
                         "losers": sorted(norm, key=lambda x: x["pct"])[:lim],
                         "active": sorted(norm, key=lambda x: x["amount"], reverse=True)[:lim],
-                        "source": "Tushare山西网关",
+                        "source": "ext:tushare (EOD)",
                         "trade_date": td,
                         "updated_at": int(time.time()),
                     }
@@ -2520,61 +2972,10 @@ class MarketManager:
                     self.store.save_movers_snapshots(_iso_date(td), out, "Tushare")
                     return out
 
-        # Fallback: EastMoney
-        def _q(fid: str, po: str) -> list[dict]:
-            url = (
-                "https://push2.eastmoney.com/api/qt/clist/get?"
-                + urllib.parse.urlencode({
-                    "pn": "1",
-                    "pz": str(lim),
-                    "po": po,
-                    "np": "1",
-                    "fltt": "2",
-                    "invt": "2",
-                    "fid": fid,
-                    "fs": "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23",
-                    "fields": "f2,f3,f4,f6,f12,f13,f14",
-                })
-            )
-            res = _http_json(url, headers=EM_HEADERS, timeout=8.0)
-            diffs = ((res or {}).get("data") or {}).get("diff") or []
-            out = []
-            for d in diffs:
-                p = _num(d.get("f2"))
-                if p is None:
-                    continue
-                out.append({
-                    "secid": f"{d.get('f13')}.{d.get('f12')}",
-                    "symbol": str(d.get("f12") or ""),
-                    "name": str(d.get("f14") or ""),
-                    "price": p,
-                    "pct": round(_num(d.get("f3"), 0.0) or 0.0, 2),
-                    "chg": round(_num(d.get("f4"), 0.0) or 0.0, 2),
-                    "amount": _num(d.get("f6"), 0.0) or 0.0,
-                })
-            return out
-
-        try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-                fg = ex.submit(_q, "f3", "1")
-                fl = ex.submit(_q, "f3", "0")
-                fa = ex.submit(_q, "f6", "1")
-                out = {
-                    "ok": True,
-                    "gainers": fg.result(),
-                    "losers": fl.result(),
-                    "active": fa.result(),
-                    "source": "EastMoney",
-                    "updated_at": int(time.time()),
-                }
-            self.store.cache_set(f"movers:{lim}", out, ttl=120)
-            self.store.save_movers_snapshots(datetime.date.today().isoformat(), out, "EastMoney")
-            return out
-        except Exception as e:
-            stale = self.store.cache_get(f"movers:{lim}", allow_stale=True)
-            if stale:
-                return stale
-            return {"ok": False, "error": str(e), "gainers": [], "losers": [], "active": []}
+        stale = self.store.cache_get(f"movers:{lim}", allow_stale=True)
+        if stale:
+            return stale
+        return {"ok": False, "error": "暂无法获取涨跌异动榜", "gainers": [], "losers": [], "active": []}
 
     def macro(self, force: bool = False) -> dict:
         if not force:
@@ -2583,28 +2984,67 @@ class MarketManager:
                 return cached
 
         def _treasury() -> dict:
+            # 1) Constant-maturity US Treasury yields (2Y/5Y/10Y/30Y) via EastMoney daily curve
+            cm_items: list[dict] = []
+            cm_date = ""
+            try:
+                em_u = (
+                    "https://datacenter-web.eastmoney.com/api/data/v1/get?"
+                    "reportName=RPTA_WEB_TREASURYYIELD&"
+                    "columns=SOLAR_DATE,EMG00001306,EMG00001308,EMG00001310,EMG00001312&"
+                    "pageNumber=1&pageSize=10&sortColumns=SOLAR_DATE&sortTypes=-1"
+                )
+                em_res = _http_json(em_u, timeout=8.0)
+                em_rows = ((em_res or {}).get("result") or {}).get("data") or []
+                for row in em_rows:
+                    r2 = _num(row.get("EMG00001306"))
+                    r5 = _num(row.get("EMG00001308"))
+                    r10 = _num(row.get("EMG00001310"))
+                    r30 = _num(row.get("EMG00001312"))
+                    if r10 is not None or r2 is not None:
+                        cm_date = str(row.get("SOLAR_DATE") or "")[:10]
+                        for tenor, lbl, val in (
+                            ("2Y", "US 2Y", r2),
+                            ("5Y", "US 5Y", r5),
+                            ("10Y", "US 10Y", r10),
+                            ("30Y", "US 30Y", r30),
+                        ):
+                            if val is not None:
+                                cm_items.append({"tenor": tenor, "label": lbl, "rate": round(val, 3), "date": cm_date})
+                        break
+            except Exception:
+                pass
+
+            # 2) US Treasury Fiscal Data avg interest rates (adds 3M T-Bills proxy or serves as fallback)
+            fd_items: list[dict] = []
+            fd_date = ""
+            tbill_rate = None
             try:
                 res = _http_json(
                     "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/avg_interest_rates?sort=-record_date&page[size]=25",
                     timeout=9.0,
                 )
                 rows = (res or {}).get("data") or []
-                latest_date = rows[0].get("record_date", "") if rows else ""
-                items = []
+                fd_date = rows[0].get("record_date", "") if rows else ""
                 for r in rows:
-                    if r.get("record_date") != latest_date:
+                    if r.get("record_date") != fd_date:
                         continue
-                    items.append({
-                        "label": str(r.get("security_desc") or ""),
-                        "rate": _num(r.get("avg_interest_rate_amt"), 0.0),
-                        "date": latest_date,
-                    })
+                    desc = str(r.get("security_desc") or "")
+                    rate = _num(r.get("avg_interest_rate_amt"), 0.0)
+                    if desc == "Treasury Bills" and rate:
+                        tbill_rate = round(rate, 3)
+                    fd_items.append({"label": desc, "rate": rate, "date": fd_date})
                 order_pref = ["Treasury Bills", "Treasury Notes", "Treasury Bonds", "Treasury Inflation-Protected Securities (TIPS)", "Treasury Floating Rate Notes (FRN)", "Total Marketable"]
                 rank = {k: i for i, k in enumerate(order_pref)}
-                items.sort(key=lambda x: rank.get(x["label"], 99))
-                return {"date": latest_date, "rates": items[:8], "source": "TreasuryFiscalData"}
+                fd_items.sort(key=lambda x: rank.get(x["label"], 99))
             except Exception:
-                return {"date": "", "rates": [], "source": "TreasuryFiscalData"}
+                pass
+
+            if cm_items:
+                if tbill_rate is not None:
+                    cm_items.insert(0, {"tenor": "3M", "label": "US 3M", "rate": tbill_rate, "date": fd_date or cm_date})
+                return {"date": cm_date, "rates": cm_items, "source": "EastMoney+TreasuryFiscalData" if tbill_rate is not None else "EastMoney"}
+            return {"date": fd_date, "rates": fd_items[:8], "source": "TreasuryFiscalData"}
 
         def _frankfurter() -> dict:
             try:
@@ -2630,9 +3070,8 @@ class MarketManager:
                 ("RRPONTSYD", "隔夜逆回购RRP(十亿$)"),
                 ("CPIAUCSL", "美国CPI"),
             ]
-            out = []
-            raw_map: dict[str, float] = {}
-            for sid, lbl in series:
+            def _fetch_one_fred(item: tuple[str, str]):
+                sid, lbl = item
                 try:
                     u = (
                         "https://api.stlouisfed.org/fred/series/observations?"
@@ -2641,12 +3080,19 @@ class MarketManager:
                     r = _http_json(u, timeout=7.0)
                     obs = [o for o in ((r or {}).get("observations") or []) if o.get("value") not in (None, ".")]
                     if obs:
-                        out.append({"id": sid, "label": lbl, "value": obs[0]["value"], "date": obs[0]["date"]})
-                        fv = _num(obs[0]["value"])
-                        if fv is not None:
-                            raw_map[sid] = fv
+                        return {"id": sid, "label": lbl, "value": obs[0]["value"], "date": obs[0]["date"]}, _num(obs[0]["value"])
                 except Exception:
-                    continue
+                    pass
+                return None, None
+
+            out = []
+            raw_map: dict[str, float] = {}
+            with concurrent.futures.ThreadPoolExecutor(max_workers=5) as fex:
+                for rec, fv in fex.map(_fetch_one_fred, series):
+                    if rec:
+                        out.append(rec)
+                        if fv is not None:
+                            raw_map[rec["id"]] = fv
             if "WALCL" in raw_map and "WTREGEN" in raw_map:
                 rrp_mn = (raw_map.get("RRPONTSYD") or 0.0) * 1000.0
                 net_liq_tn = (raw_map["WALCL"] - raw_map["WTREGEN"] - rrp_mn) / 1e6
@@ -2671,15 +3117,26 @@ class MarketManager:
                 "fred": fd.result(),
                 "updated_at": int(time.time()),
             }
-        self.store.cache_set("macro", out, ttl=1800)
+        self.store.cache_set("macro", out, ttl=300)
         self.store.save_macro_indicators(out)
         return out
 
     def geopolitics(self, force: bool = False) -> dict:
         if not force:
             cached = self.store.cache_get("geopolitics")
-            if cached:
+            if cached and all(isinstance(e, dict) and "outcomes" in e for e in (cached.get("events") or [])):
                 return cached
+
+        def _parse_json_list(val) -> list:
+            if isinstance(val, list):
+                return val
+            if isinstance(val, str) and val.strip():
+                try:
+                    p = json.loads(val)
+                    return p if isinstance(p, list) else []
+                except Exception:
+                    return []
+            return []
 
         def _poly(tag: str) -> list[dict]:
             try:
@@ -2698,22 +3155,70 @@ class MarketManager:
                 items = []
                 for ev in (events or []):
                     mkts = ev.get("markets") or []
+                    open_mkts = [m for m in mkts if isinstance(m, dict) and not m.get("closed") and not m.get("archived")]
+                    cand_mkts = open_mkts if open_mkts else [m for m in mkts if isinstance(m, dict)]
+
+                    is_binary = False
+                    outcomes: list[dict] = []
                     yes_pct = None
-                    if mkts:
-                        m0 = mkts[0]
-                        raw_op = m0.get("outcomePrices")
-                        try:
-                            op = json.loads(raw_op) if isinstance(raw_op, str) else raw_op
-                            if isinstance(op, list) and op:
-                                yes_pct = round(float(op[0]) * 100.0, 1)
-                        except Exception:
-                            yes_pct = None
+                    top_outcome = ""
+
+                    if len(cand_mkts) == 1 and not str(cand_mkts[0].get("groupItemTitle") or "").strip():
+                        m0 = cand_mkts[0]
+                        op = _parse_json_list(m0.get("outcomePrices"))
+                        ol = _parse_json_list(m0.get("outcomes"))
+                        if op:
+                            try:
+                                p0 = round(float(op[0]) * 100.0, 1)
+                            except Exception:
+                                p0 = None
+                            if p0 is not None:
+                                is_binary = True
+                                yes_pct = p0
+                                lbl0 = str(ol[0]) if len(ol) > 0 else "Yes"
+                                lbl1 = str(ol[1]) if len(ol) > 1 else "No"
+                                outcomes = [
+                                    {"label": lbl0, "label_orig": lbl0, "pct": p0},
+                                    {"label": lbl1, "label_orig": lbl1, "pct": round(max(0.0, 100.0 - p0), 1)},
+                                ]
+                                top_outcome = lbl0
+                    else:
+                        parsed_opts: list[dict] = []
+                        for m in cand_mkts:
+                            op = _parse_json_list(m.get("outcomePrices"))
+                            if not op:
+                                continue
+                            try:
+                                p0 = round(float(op[0]) * 100.0, 1)
+                            except Exception:
+                                continue
+                            raw_lbl = str(m.get("groupItemTitle") or "").strip()
+                            if not raw_lbl:
+                                raw_lbl = str(m.get("question") or "").strip()
+                            if not raw_lbl:
+                                continue
+                            parsed_opts.append({
+                                "label": raw_lbl,
+                                "label_orig": raw_lbl,
+                                "pct": p0,
+                                "volume24h": round(_num(m.get("volume24hr"), 0.0) or 0.0, 0),
+                            })
+                        parsed_opts.sort(key=lambda x: (x["pct"], x["volume24h"]), reverse=True)
+                        outcomes = parsed_opts[:5]
+                        if outcomes:
+                            yes_pct = outcomes[0]["pct"]
+                            top_outcome = outcomes[0]["label"]
+
                     slug = ev.get("slug") or ""
                     items.append({
                         "id": str(ev.get("id") or slug),
                         "tag": tag,
                         "title": str(ev.get("title") or ""),
+                        "is_binary": is_binary,
+                        "top_outcome": top_outcome,
                         "yes_pct": yes_pct,
+                        "outcomes": outcomes,
+                        "total_outcomes": len(cand_mkts) if not is_binary else 2,
                         "volume24h": round(_num(ev.get("volume24hr"), 0.0) or 0.0, 0),
                         "url": f"https://polymarket.com/event/{slug}" if slug else "",
                     })
@@ -2764,16 +3269,154 @@ class MarketManager:
                 seen_id.add(it["id"])
                 merged.append(it)
         merged.sort(key=lambda x: x.get("volume24h") or 0.0, reverse=True)
+        top_events = merged[:14]
+        self._translate_geo_events(top_events)
 
         out = {
             "ok": True,
-            "events": merged[:14],
+            "events": top_events,
             "chokepoints": ports[:8],
             "updated_at": int(time.time()),
         }
-        self.store.cache_set("geopolitics", out, ttl=600)
+        self.store.cache_set("geopolitics", out, ttl=180)
         self.store.save_geo_events(out["events"], out["chokepoints"])
         return out
+
+    def _translate_geo_events(self, events: list[dict]) -> None:
+        if not events:
+            return
+        zh_cache = self.store.cache_get("geo_title_zh_map", allow_stale=True)
+        if not isinstance(zh_cache, dict):
+            zh_cache = {}
+
+        _STATIC_OPT_ZH = {
+            "yes": "是",
+            "no": "否",
+            "no change": "维持不变",
+            "25 bps decrease": "降息25bp",
+            "50+ bps decrease": "降息50bp+",
+            "50 bps decrease": "降息50bp",
+            "25 bps increase": "加息25bp",
+            "25+ bps increase": "加息25bp+",
+            "50+ bps increase": "加息50bp+",
+            "50 bps increase": "加息50bp",
+            "other": "其他",
+            "none": "无",
+        }
+        _MONTH_MAP = {
+            "january": "1月", "february": "2月", "march": "3月", "april": "4月",
+            "may": "5月", "june": "6月", "july": "7月", "august": "8月",
+            "september": "9月", "october": "10月", "november": "11月", "december": "12月",
+            "jan": "1月", "feb": "2月", "mar": "3月", "apr": "4月",
+            "jun": "6月", "jul": "7月", "aug": "8月", "sep": "9月",
+            "oct": "10月", "nov": "11月", "dec": "12月",
+        }
+
+        def _fast_opt_zh(s: str) -> str:
+            low = s.strip().lower()
+            if low in _STATIC_OPT_ZH:
+                return _STATIC_OPT_ZH[low]
+            m = re.match(r"^(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\s+(\d{1,2})(?:,?\s*(\d{4}))?$", low)
+            if m:
+                mon = _MONTH_MAP.get(m.group(1), m.group(1))
+                day = m.group(2)
+                yr = f"{m.group(3)}年" if m.group(3) else ""
+                return f"{yr}{mon}{day}日"
+            m2 = re.match(r"^by\s+(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\s+(\d{1,2})(?:,?\s*(\d{4}))?$", low)
+            if m2:
+                mon = _MONTH_MAP.get(m2.group(1), m2.group(1))
+                day = m2.group(2)
+                yr = f"{m2.group(3)}年" if m2.group(3) else ""
+                return f"{yr}{mon}{day}日前"
+            return ""
+
+        ui_lang = str((self.cfg.data or {}).get("ui_language") or "").strip().lower()
+        is_en_ui = ui_lang.startswith("en")
+        missing_map: dict[str, str] = {}
+        for ev in events:
+            orig = str(ev.get("title") or "").strip()
+            if orig:
+                ev["title_orig"] = orig
+                if orig in zh_cache and zh_cache[orig]:
+                    ev["title_zh"] = zh_cache[orig]
+                    if not is_en_ui:
+                        ev["title"] = zh_cache[orig]
+                elif not is_en_ui:
+                    missing_map[f"t:{ev['id']}"] = orig
+
+            outs = ev.get("outcomes") or []
+            for idx, o in enumerate(outs[:4]):
+                ol = str(o.get("label_orig") or o.get("label") or "").strip()
+                if not ol:
+                    continue
+                o["label_orig"] = ol
+                fast = _fast_opt_zh(ol)
+                if fast:
+                    o["label_zh"] = fast
+                    if not is_en_ui:
+                        o["label"] = fast
+                elif ol in zh_cache and zh_cache[ol]:
+                    o["label_zh"] = zh_cache[ol]
+                    if not is_en_ui:
+                        o["label"] = zh_cache[ol]
+                elif not is_en_ui:
+                    if len(ol) > 1 or not ol.isascii():
+                        missing_map[f"o:{ev['id']}:{idx}"] = ol
+            if outs:
+                ev["top_outcome_orig"] = outs[0].get("label_orig") or ev.get("top_outcome") or ""
+                ev["top_outcome_zh"] = outs[0].get("label_zh") or ev.get("top_outcome") or ""
+                ev["top_outcome"] = outs[0].get("label") or ev.get("top_outcome") or ""
+
+        if not missing_map or is_en_ui:
+            return
+        try:
+            import news as news_mod
+            ch = news_mod.resolve_news_llm(self.cfg.data)
+            if not ch:
+                return
+            sys_p = (
+                "你是金融与地缘预测市场翻译官。将以下 Polymarket 英文事件标题和选项标签精准译为简洁自然的简体中文"
+                "（知名公司如 NVIDIA/Apple/Microsoft 可译为英伟达/苹果/微软或保留常用中文简称，选项尽量简短直观）。"
+                "仅返回严格 JSON 对象，键与输入一致，值为中文，禁止任何解释。"
+            )
+            raw = news_mod._call_llm(
+                ch,
+                sys_p,
+                json.dumps(missing_map, ensure_ascii=False),
+                timeout=25.0,
+                usage_db=self.store.db_path,
+                usage_source="geo_translate",
+            )
+            parsed = news_mod._extract_json_payload(raw)
+            if isinstance(parsed, dict):
+                updated = False
+                for ev in events:
+                    orig = ev.get("title_orig") or ""
+                    zh = str(parsed.get(f"t:{ev['id']}") or "").strip()
+                    if zh and orig:
+                        zh_cache[orig] = zh
+                        ev["title_zh"] = zh
+                        ev["title"] = zh
+                        updated = True
+                    outs = ev.get("outcomes") or []
+                    for idx, o in enumerate(outs[:4]):
+                        ol = str(o.get("label_orig") or "").strip()
+                        ozh = str(parsed.get(f"o:{ev['id']}:{idx}") or "").strip()
+                        if ozh and ol:
+                            zh_cache[ol] = ozh
+                            o["label_zh"] = ozh
+                            o["label"] = ozh
+                            updated = True
+                    if outs:
+                        ev["top_outcome_orig"] = outs[0].get("label_orig") or ev.get("top_outcome") or ""
+                        ev["top_outcome_zh"] = outs[0].get("label_zh") or ev.get("top_outcome") or ""
+                        ev["top_outcome"] = outs[0].get("label") or ev.get("top_outcome") or ""
+                if updated:
+                    if len(zh_cache) > 600:
+                        zh_cache = dict(list(zh_cache.items())[-450:])
+                    self.store.cache_set("geo_title_zh_map", zh_cache, ttl=7 * 86400)
+        except Exception:
+            pass
 
     def search_symbols(self, q: str) -> dict:
         qs = (q or "").strip()
@@ -2791,27 +3434,58 @@ class MarketManager:
                     "name": meta["name"],
                     "market": meta["group"],
                 })
-        # Primary: cached Tushare stock_basic (5581 A-shares)
-        sb = self._ts_stock_basic()
-        for tc, info in sb.items():
-            if len(hits) >= 18:
-                break
-            if "." not in tc:
-                continue
-            code, suf = tc.split(".", 1)
-            if suf not in ("SH", "SZ"):
-                continue
-            sid = f"{'1' if suf == 'SH' else '0'}.{code}"
-            if sid in seen:
-                continue
-            if ql in tc.lower() or ql in (info.get("name") or "").lower() or ql in code.lower():
+        # Priority 1: Unified local instruments + instrument_aliases (works offline without Tushare)
+        try:
+            like = f"%{qs}%"
+            with self.store.con() as con:
+                rows = con.execute(
+                    """SELECT DISTINCT i.symbol, i.secid, i.name, i.market, i.industry
+                       FROM instruments i
+                       LEFT JOIN instrument_aliases a ON a.symbol = i.symbol
+                       WHERE i.symbol LIKE ? OR i.name LIKE ? OR i.secid LIKE ? OR a.external_code LIKE ?
+                       ORDER BY i.is_active DESC, i.symbol ASC
+                       LIMIT 24""",
+                    (like, like, like, like),
+                ).fetchall()
+            for r in rows:
+                if len(hits) >= 18:
+                    break
+                sym = str(r["symbol"] or "")
+                sid = str(r["secid"] or to_eastmoney_secid(sym) or sym)
+                if not sid or sid in seen:
+                    continue
                 seen.add(sid)
                 hits.append({
                     "secid": sid,
-                    "symbol": tc,
-                    "name": info["name"],
-                    "market": info.get("industry") or info.get("market") or "A股",
+                    "symbol": sym,
+                    "name": str(r["name"] or sym),
+                    "market": str(r["industry"] or r["market"] or "LOCAL"),
                 })
+        except Exception:
+            pass
+
+        # Priority 2: Optional cached Tushare stock_basic (when configured)
+        if len(hits) < 12:
+            sb = self._ts_stock_basic()
+            for tc, info in sb.items():
+                if len(hits) >= 18:
+                    break
+                if "." not in tc:
+                    continue
+                code, suf = tc.split(".", 1)
+                if suf not in ("SH", "SZ"):
+                    continue
+                sid = f"{'1' if suf == 'SH' else '0'}.{code}"
+                if sid in seen:
+                    continue
+                if ql in tc.lower() or ql in (info.get("name") or "").lower() or ql in code.lower():
+                    seen.add(sid)
+                    hits.append({
+                        "secid": sid,
+                        "symbol": tc,
+                        "name": info["name"],
+                        "market": info.get("industry") or info.get("market") or "A股",
+                    })
         # Supplement via EastMoney suggest when < 8 hits (HK/US/ETF)
         if len(hits) < 8:
             try:
@@ -2854,7 +3528,7 @@ class MarketManager:
                     return cached
 
             def _pull(sid: str):
-                return sid, self.kline(sid, interval="1d", limit=limit, force=False)
+                return sid, self.kline(sid, interval="1d", limit=limit, force=False, include_news=False)
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, max(1, len(sids)))) as ex:
                 fetched = dict(ex.map(lambda s: _pull(s), sids))
@@ -2915,24 +3589,52 @@ class MarketManager:
                     return cached
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-                fa = ex.submit(self.kline, sid_a, "1d", 240, "", False)
-                fb = ex.submit(self.kline, sid_b, "1d", 240, "", False)
+                fa = ex.submit(self.kline, sid_a, "1d", 240, "", force, False)
+                fb = ex.submit(self.kline, sid_b, "1d", 240, "", force, False)
                 kla, klb = fa.result(), fb.result()
+
+            # Retry with force=True if a cached stub had too few bars
+            if not force:
+                if len(kla.get("bars") or []) < 10:
+                    kla = self.kline(sid_a, "1d", 240, "", True, False)
+                if len(klb.get("bars") or []) < 10:
+                    klb = self.kline(sid_b, "1d", 240, "", True, False)
 
             mpa = {b["time"]: float(b["close"]) for b in (kla.get("bars") or []) if b.get("close")}
             mpb = {b["time"]: float(b["close"]) for b in (klb.get("bars") or []) if b.get("close")}
             common = sorted(set(mpa.keys()) & set(mpb.keys()))
             dates, vals = [], []
-            for d in common:
-                va, vb = mpa[d], mpb[d]
-                if op == "spread":
-                    v = (va - vb) * scale
-                else:
-                    if abs(vb) < 1e-9:
+            if len(common) >= 5:
+                for d in common:
+                    va, vb = mpa[d], mpb[d]
+                    if op == "spread":
+                        v = (va - vb) * scale
+                    else:
+                        if abs(vb) < 1e-9:
+                            continue
+                        v = (va / vb) * scale
+                    dates.append(d)
+                    vals.append(round(v, 4))
+            elif mpa and mpb:
+                # Cross-market holiday/timezone fallback: forward-fill each series over shared date range
+                all_dates = sorted(set(mpa.keys()) | set(mpb.keys()))
+                start_d = max(min(mpa.keys()), min(mpb.keys()))
+                last_a, last_b = None, None
+                for d in all_dates:
+                    if d in mpa:
+                        last_a = mpa[d]
+                    if d in mpb:
+                        last_b = mpb[d]
+                    if d < start_d or last_a is None or last_b is None:
                         continue
-                    v = (va / vb) * scale
-                dates.append(d)
-                vals.append(round(v, 4))
+                    if op == "spread":
+                        v = (last_a - last_b) * scale
+                    else:
+                        if abs(last_b) < 1e-9:
+                            continue
+                        v = (last_a / last_b) * scale
+                    dates.append(d)
+                    vals.append(round(v, 4))
 
             if not vals:
                 return {"ok": False, "error": "缺少重叠历史K线数据", "dates": [], "values": []}
@@ -2998,7 +3700,7 @@ class MarketManager:
             def _calc_one(item):
                 sid, nm, cat = item
                 try:
-                    kl = self.kline(sid, "1d", 200, nm if nm != sid else "", False)
+                    kl = self.kline(sid, "1d", 200, nm if nm != sid else "", False, include_news=False)
                     bars = kl.get("bars") or []
                     closes = [float(b["close"]) for b in bars if b.get("close") is not None]
                     if len(closes) < 15:
@@ -3060,7 +3762,7 @@ class MarketManager:
                 if cached:
                     return cached
 
-            kl = self.kline(sid, "1d", 500, "", False)
+            kl = self.kline(sid, "1d", 500, "", False, include_news=False)
             bars = kl.get("bars") or []
             if len(bars) < win * 2 + fwd + 5:
                 return {"ok": False, "error": "历史K线样本不足以匹配历史剧本（需至少 90 根日线）"}
@@ -3155,7 +3857,7 @@ class MarketManager:
                 "liquidity_impulse": ("放量异动脉冲因子包", "单日成交量 > 20日均量1.7倍且单日涨幅 > 1.8%，追踪增量资金点火"),
             }
             p_title, p_desc = PACK_META.get(pack, PACK_META["oversold_reversal"])
-            kl = self.kline(sid, "1d", 420, "", False)
+            kl = self.kline(sid, "1d", 420, "", False, include_news=False)
             bars = kl.get("bars") or []
             if len(bars) < 45:
                 return {"ok": False, "error": "历史K线不足以回测该事件因子包"}
@@ -3275,7 +3977,7 @@ class MarketManager:
             def _pull_m(item):
                 sid, nm = item
                 try:
-                    kl = self.kline(sid, "1d", 90, nm, False)
+                    kl = self.kline(sid, "1d", 90, nm, False, include_news=False)
                     bars = kl.get("bars") or []
                     closes = [float(b["close"]) for b in bars if b.get("close")]
                     if len(closes) < 22:
@@ -3373,7 +4075,7 @@ class MarketManager:
 
             def _pull_c(sid: str):
                 try:
-                    kl = self.kline(sid, "1d", limit + 15, "", False)
+                    kl = self.kline(sid, "1d", limit + 28, "", False, include_news=False)
                     bars = kl.get("bars") or []
                     rets = {}
                     for i in range(1, len(bars)):
@@ -3451,7 +4153,7 @@ class MarketManager:
                 if cached:
                     return cached
 
-            kl = self.kline(sid, "1d", limit, "", False)
+            kl = self.kline(sid, "1d", limit, "", False, include_news=False)
             bars = kl.get("bars") or []
             if len(bars) < 25:
                 return {"ok": False, "error": "历史 K 线不足，无法计算波动率与回撤指标"}
@@ -3474,12 +4176,14 @@ class MarketManager:
                     max_dd = dd_r
                     max_dd_date = dt
 
+            ann_days = 365.0 if sid.startswith("CG.") else 252.0
+
             def _ann_vol(arr: list[float]) -> float:
                 if len(arr) < 5:
                     return 0.0
                 m = sum(arr) / len(arr)
                 var = sum((x - m) ** 2 for x in arr) / max(1, len(arr) - 1)
-                return round((var ** 0.5) * (252.0 ** 0.5) * 100.0, 1)
+                return round((var ** 0.5) * (ann_days ** 0.5) * 100.0, 1)
 
             vol_20 = _ann_vol(rets[-20:])
             vol_60 = _ann_vol(rets[-60:])
@@ -3489,9 +4193,9 @@ class MarketManager:
             var_95 = round(sorted_rets[var95_idx] * 100.0, 2) if sorted_rets else 0.0
 
             total_ret = round((closes[-1] / closes[0] - 1.0) * 100.0, 2) if closes[0] > 0 else 0.0
-            ann_ret = ((closes[-1] / closes[0]) ** (252.0 / max(1, len(rets))) - 1.0) * 100.0 if closes[0] > 0 else 0.0
+            ann_ret = ((closes[-1] / closes[0]) ** (ann_days / max(1, len(rets))) - 1.0) * 100.0 if closes[0] > 0 else 0.0
             sharpe = round((ann_ret - 2.0) / vol_all, 2) if vol_all > 0.1 else 0.0
-            calmar = round(ann_ret / abs(max_dd), 2) if abs(max_dd) > 0.5 else 0.0
+            calmar = round(max(-20.0, min(20.0, ann_ret / abs(max_dd))), 2) if abs(max_dd) > 0.5 else 0.0
             win_days = round(sum(1 for x in rets if x > 0) / max(1, len(rets)) * 100.0, 1)
 
             out = {
@@ -3537,7 +4241,7 @@ class MarketManager:
             def _pull_s(item):
                 sid, style_lbl, nm = item
                 try:
-                    kl = self.kline(sid, "1d", 80, nm, False)
+                    kl = self.kline(sid, "1d", 80, nm, False, include_news=False)
                     bars = kl.get("bars") or []
                     closes = [float(b["close"]) for b in bars if b.get("close")]
                     if len(closes) < 8:
@@ -3573,62 +4277,9 @@ class MarketManager:
             self.store.cache_set(ckey, out, ttl=300)
             return out
 
-        # Default: divergence radar
-        ov = self.overview(force=False)
-        secs = (self.sectors(limit=30, force=False).get("items") or [])
-        quote_map = {}
-        for p in (ov.get("panels") or []):
-            for it in (p.get("items") or []):
-                quote_map[it["secid"]] = it
-
-        alerts: list[dict] = []
-        gc = quote_map.get("101.GC00Y")
-        dxy = quote_map.get("100.UDI")
-        if gc and dxy and (gc.get("pct") or 0) > 0.4 and (dxy.get("pct") or 0) > 0.25:
-            alerts.append({
-                "level": "high",
-                "tag": "宏观背离",
-                "title": f"黄金 ({gc['pct']:+.2f}%) 与美元指数 ({dxy['pct']:+.2f}%) 同向走强",
-                "detail": "避险买盘压倒美元计价压制，常见于地缘摩擦或信用风险升温阶段。",
-                "secid": "101.GC00Y",
-            })
-        brent = quote_map.get("112.B00Y")
-        spx = quote_map.get("100.SPX")
-        if brent and spx and abs((brent.get("pct") or 0) - (spx.get("pct") or 0)) >= 2.2:
-            alerts.append({
-                "level": "medium",
-                "tag": "跨资产分化",
-                "title": f"布油 ({brent['pct']:+.2f}%) 与标普500 ({spx['pct']:+.2f}%) 日内走阔",
-                "detail": "能源价格与权益市场走势显著分化，建议关注通胀预期与风险偏好切换。",
-                "secid": "112.B00Y",
-            })
-        for s in secs:
-            pct = float(s.get("pct") or 0.0)
-            inf_yi = float(s.get("net_inflow") or 0.0) / 1e8
-            if pct >= 1.2 and inf_yi <= -1.5:
-                alerts.append({
-                    "level": "warn",
-                    "tag": "量价背离·诱多",
-                    "title": f"{s['name']} 指数涨 {pct:+.2f}% 但主力净流出 {inf_yi:.2f}亿",
-                    "detail": "板块账面飘红但大单资金净撤离，警惕冲高回落。",
-                    "secid": "",
-                })
-            elif pct <= -0.5 and inf_yi >= 1.5:
-                alerts.append({
-                    "level": "ok",
-                    "tag": "潜伏吸筹",
-                    "title": f"{s['name']} 跌 {pct:+.2f}% 但主力逆势净流入 +{inf_yi:.2f}亿",
-                    "detail": "回调过程中出现大单逆势承接，具备左侧潜伏观察价值。",
-                    "secid": "",
-                })
-        if not alerts:
-            for s in secs[:4]:
-                inf_yi = float(s.get("net_inflow") or 0.0) / 1e8
-                alerts.append({
-                    "level": "info",
-                    "tag": "资金焦点",
-                    "title": f"{s['name']} ({float(s.get('pct') or 0):+.2f}%) · 主力净流 {inf_yi:+.2f}亿",
-                    "detail": "当前盘面量价方向一致，未触发显著跨市场背离阈值。",
-                    "secid": "",
-                })
-        return {"ok": True, "alerts": alerts[:10], "updated_at": int(time.time())}
+        # Default: 4-Layer Institutional Cross-Market Risk Warning Engine
+        # (Mahalanobis Turbulence + PCA Absorption Ratio + 5 Leading Chains + Hysteresis)
+        sens = (qs.get("sensitivity") or ["standard"])[0].strip().lower()
+        force_flag = (qs.get("force") or ["0"])[0].strip() in ("1", "true", "yes")
+        from risk_radar import compute_cross_market_risk
+        return compute_cross_market_risk(self, sensitivity=sens, force=force_flag)

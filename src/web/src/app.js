@@ -1,14 +1,20 @@
 import { createApp, reactive, ref, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue/dist/vue.esm-bundler.js'
 import Antd, { Modal, theme as antdTheme } from 'ant-design-vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
+import enUS from 'ant-design-vue/es/locale/en_US'
+import { i18nStore, isEn, L, newsTitle, newsSummary, newsContent, entityName, geoTitle, geoOutcome, geoTopOutcome, translateTextToEn, setUiLanguage, detectUserLang, readSavedLocalLang, installDomI18n, sweepDomLanguage } from './i18n.js'
 import { Marked } from 'marked'
 import markedKatex from 'marked-katex-extension'
 import katex from 'katex'
-import { createChart, ColorType, CrosshairMode } from 'lightweight-charts'
+import { createChart, ColorType, CrosshairMode, CandlestickSeries, HistogramSeries, LineSeries, createSeriesMarkers } from 'lightweight-charts'
 import * as echarts from 'echarts/core'
-import { BUILTIN_GALLERY_CATALOG, GALLERY_MAP, SymbolPicker, O2Echarts, QuantWidget, WidgetConfigDrawer, LazyChatVisual, WidgetGalleryModal } from './widgets_hub.js'
+import { KlineDrawBar, createKlineDrawingController, klineDrawingBus, normLwcTimeKey } from './kline_drawing.js'
+import { BUILTIN_GALLERY_CATALOG, GALLERY_MAP, SymbolPicker, O2Echarts, QuantWidget, WidgetConfigDrawer, LazyChatVisual, WidgetGalleryModal, saveLiveWidgetThumb, captureSvgElementToPng, liveWidgetThumbStore } from './widgets_hub.js'
 import { EntityGeoAtlas } from './geo_atlas.js'
-import { BacktestLab, quantSyncStore, hydrateActiveSync } from './backtest_lab.js'
+import { BacktestLab, quantSyncStore, marketColorStore, hydrateActiveSync } from './backtest_lab.js'
+import { ensureTerminalStyles } from './terminal_styles.js'
+
+ensureTerminalStyles()
 import {
   AnimateUIProvider,
   ReducedMotionConfig,
@@ -29,6 +35,11 @@ import {
   auiMessage as message,
   registerAuiComponents,
 } from './aui_components.js'
+import {
+  pushUndoToast,
+  clipUndoLabel,
+  postKeepalive,
+} from './undo_toast.js'
 
 const api = {
   async get(path) {
@@ -100,6 +111,7 @@ const ICO = {
   panelRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>',
   arrowUp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>',
   arrowDown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+  scrollDown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m18 13-6 6-6-6"/></svg>',
   robot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M12 2v6"/><circle cx="12" cy="2" r="1"/><path d="M8 13h.01"/><path d="M16 13h.01"/><path d="M9 17h6"/></svg>',
   brief: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>',
   lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
@@ -107,6 +119,7 @@ const ICO = {
   maximize: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
   minimize: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  widgetAdd: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="8" rx="1.3"/><rect x="14" y="3" width="7" height="5" rx="1.3"/><rect x="3" y="15" width="7" height="6" rx="1.3"/><path d="M17.5 12.5v8"/><path d="M13.5 16.5h8"/></svg>',
 }
 
 const DOC_TYPE_SPECS = [
@@ -151,20 +164,20 @@ const App = {
 <animate-ui-provider :tempo="uiTempo">
 <reduced-motion-config>
 <aui-tooltip-provider :open-delay="220" :close-delay="260">
-<a-config-provider :theme="theme" :locale="zhCN">
+<a-config-provider :theme="theme" :locale="antdLocale">
 <div class="shell" :class="cfg.ui_density ? ('density-' + cfg.ui_density) : 'density-default'">
   <!-- 布局一：顶部标签页 -->
   <header v-if="cfg.ui_density === 'topbar'" class="app-top-tabbar">
     <div class="att-left" role="navigation" aria-label="主导航">
       <button v-for="n in navs" :key="n.key" type="button"
-              :class="['att-nav-btn', tab === n.key ? 'on' : '']"
-              :aria-current="tab === n.key ? 'page' : undefined"
-              @click="tab = n.key">
+              :class="['att-nav-btn', navTab === n.key ? 'on' : '']"
+              :aria-current="navTab === n.key ? 'page' : undefined"
+              @click="switchNavTab(n.key)">
         <span class="nav-ico" v-html="n.icon"></span>
         <span>{{ n.label }}</span>
-        <span v-if="n.key === 'backtest' && quantSyncStore.isRunning" class="nav-sync-badge ft-mono" :title="quantSyncStore.stage || '后台同步中'">
-          <i class="nav-sync-dot"></i>{{ quantSyncStore.progress }}%
-        </span>
+        <span v-if="n.key === 'backtest'" class="nav-beta-tag">Beta</span>
+        <span v-if="n.key === 'backtest' && quantSyncStore.isRunning" class="nav-sync-pct ft-mono">{{ quantSyncStore.progress }}%</span>
+        <span v-if="n.key === 'catalog' && ingest.batchMode && ingest.batchRunning" class="nav-sync-pct ft-mono">{{ ingest.percent }}%</span>
       </button>
       <span class="att-divider"></span>
       <button type="button" class="att-nav-btn" title="管理会话" aria-label="管理会话" @click="openHistBrowse">
@@ -187,19 +200,12 @@ const App = {
       </button>
     </div>
     <div class="att-right">
-      <aui-theme-toggler :theme="cfg.ui_theme" :resolved-theme="cfg.ui_theme"
-                         :set-theme="(t) => { cfg.ui_theme = t }"
-                         :direction="cfg.ui_theme === 'dark' ? 'rtl' : 'ltr'"
-                         v-slot="{ toggleTheme: runWipe }">
-        <button type="button" class="att-nav-btn"
-                :title="cfg.ui_theme === 'dark' ? '切换浅色外观' : '切换深色外观'"
-                aria-label="切换外观主题"
-                @click="runWipe(cfg.ui_theme === 'dark' ? 'light' : 'dark')">
-          <span class="nav-ico">
-            <aui-icon-swap :icon-key="cfg.ui_theme === 'dark' ? 'sun' : 'moon'" :html="cfg.ui_theme === 'dark' ? ICO.sun : ICO.moon" />
-          </span>
-        </button>
-      </aui-theme-toggler>
+      <button type="button" class="att-nav-btn"
+              :title="cfg.ui_theme === 'dark' ? '切换浅色外观' : '切换深色外观'"
+              aria-label="切换外观主题"
+              @click="toggleTheme()">
+        <span class="nav-ico" v-html="cfg.ui_theme === 'dark' ? ICO.sun : ICO.moon"></span>
+      </button>
       <button type="button" :class="['att-nav-btn', tab === 'settings' ? 'on' : '']"
               @click="tab = tab === 'settings' ? (lastAppTab || 'ask') : 'settings'">
         <span class="nav-ico" v-html="ICO.settings"></span>
@@ -252,29 +258,17 @@ const App = {
       </div>
     </div>
     <nav v-else class="nav" aria-label="主导航">
-      <aui-highlight class="aui-hl-surface" mode="parent" container-class-name="nav-switch"
-                     :model-value="tab" :controlled-items="true" :click="false">
-        <aui-highlight-item v-for="n in navs" :key="n.key" :value="n.key" as-child>
-          <button type="button"
-                  :class="['nav-item', tab === n.key ? 'on' : '']"
-                  :aria-current="tab === n.key ? 'page' : undefined"
-                  @click="tab = n.key">
-            <span class="nav-ico" v-html="n.icon"></span>
-            <span>{{ n.label }}</span>
-            <span v-if="n.key === 'backtest' && quantSyncStore.isRunning" class="nav-sync-badge ft-mono" :title="quantSyncStore.stage || '后台同步中'">
-              <i class="nav-sync-dot"></i>{{ quantSyncStore.progress }}%
-            </span>
-          </button>
-        </aui-highlight-item>
-      </aui-highlight>
-
-      <!-- 收件箱顶部快捷操作：搜索会话 -->
-      <div v-if="cfg.ui_density === 'compact'" class="sider-quick-actions">
-        <div class="sider-search-row">
-          <span class="sider-search-ico" v-html="ICO.search"></span>
-          <input v-model="histSearchQuery" type="text" class="sider-search-input" aria-label="搜索会话" placeholder="搜索会话…" />
-          <button v-if="histSearchQuery" type="button" class="sider-search-clear" aria-label="清空搜索" @click="histSearchQuery = ''">×</button>
-        </div>
+      <div class="nav-switch">
+        <button v-for="n in navs" :key="n.key" type="button"
+                :class="['nav-item', navTab === n.key ? 'on' : '']"
+                :aria-current="navTab === n.key ? 'page' : undefined"
+                @click="switchNavTab(n.key)">
+          <span class="nav-ico" v-html="n.icon"></span>
+          <span>{{ n.label }}</span>
+          <span v-if="n.key === 'backtest'" class="nav-beta-tag">Beta</span>
+          <span v-if="n.key === 'backtest' && quantSyncStore.isRunning" class="nav-sync-pct ft-mono">{{ quantSyncStore.progress }}%</span>
+          <span v-if="n.key === 'catalog' && ingest.batchMode && ingest.batchRunning" class="nav-sync-pct ft-mono">{{ ingest.percent }}%</span>
+        </button>
       </div>
 
       <button type="button" class="nav-item nav-history" @click="openHistBrowse">
@@ -283,6 +277,14 @@ const App = {
       </button>
 
       <section class="hist">
+        <!-- 收件箱搜索会话：置于分割线下方 -->
+        <div v-if="cfg.ui_density === 'compact'" class="sider-quick-actions">
+          <div class="sider-search-row">
+            <span class="sider-search-ico" v-html="ICO.search"></span>
+            <input v-model="histSearchQuery" type="text" class="sider-search-input" aria-label="搜索会话" placeholder="搜索会话…" />
+            <button v-if="histSearchQuery" type="button" class="sider-search-clear" aria-label="清空搜索" @click="histSearchQuery = ''">×</button>
+          </div>
+        </div>
         <div class="hist-head">
           <span class="hist-head-label">{{ cfg.ui_density === 'compact' ? '最近' : '会话' }}</span>
           <span class="hist-head-actions">
@@ -312,9 +314,12 @@ const App = {
                     <div class="inbox-item-top">
                       <span class="inbox-item-title">{{ c.title || '新对话' }}</span>
                       <matrix-loader v-if="runningIds[c.id]" />
-                      <aui-pinned-trigger v-else as-child>
-                        <button type="button" class="hist-pin-btn on" title="取消置顶" aria-label="取消置顶" @click.stop v-html="ICO.pin"></button>
-                      </aui-pinned-trigger>
+                      <span v-else class="hist-item-acts">
+                        <aui-pinned-trigger as-child>
+                          <button type="button" class="hist-pin-btn on" title="取消置顶" aria-label="取消置顶" @click.stop v-html="ICO.pin"></button>
+                        </aui-pinned-trigger>
+                        <button type="button" class="hist-del-btn" title="删除对话" aria-label="删除对话" @click.stop="deleteSessionById(c.id)" v-html="ICO.trash"></button>
+                      </span>
                     </div>
                     <div class="inbox-item-sub">
                       <span class="inbox-item-proj">{{ convTurnCount(c) }} 轮对话</span>
@@ -333,9 +338,12 @@ const App = {
                     <div class="inbox-item-top">
                       <span class="inbox-item-title">{{ c.title || '新对话' }}</span>
                       <matrix-loader v-if="runningIds[c.id]" />
-                      <aui-pinned-trigger v-else as-child>
-                        <button type="button" class="hist-pin-btn" title="置顶会话" aria-label="置顶会话" @click.stop v-html="ICO.pin"></button>
-                      </aui-pinned-trigger>
+                      <span v-else class="hist-item-acts">
+                        <aui-pinned-trigger as-child>
+                          <button type="button" class="hist-pin-btn" title="置顶会话" aria-label="置顶会话" @click.stop v-html="ICO.pin"></button>
+                        </aui-pinned-trigger>
+                        <button type="button" class="hist-del-btn" title="删除对话" aria-label="删除对话" @click.stop="deleteSessionById(c.id)" v-html="ICO.trash"></button>
+                      </span>
                     </div>
                     <div class="inbox-item-sub">
                       <span class="inbox-item-proj">{{ convTurnCount(c) }} 轮对话</span>
@@ -360,9 +368,12 @@ const App = {
                        :title="c.title" @click="openHistChat(c)" @keydown.enter.prevent="openHistChat(c)">
                     <span class="hist-title">{{ c.title || '新对话' }}</span>
                     <matrix-loader v-if="runningIds[c.id]" />
-                    <aui-pinned-trigger v-else as-child>
-                      <button type="button" class="hist-pin-btn on" title="取消置顶" aria-label="取消置顶" @click.stop v-html="ICO.pin"></button>
-                    </aui-pinned-trigger>
+                    <span v-else class="hist-item-acts">
+                      <aui-pinned-trigger as-child>
+                        <button type="button" class="hist-pin-btn on" title="取消置顶" aria-label="取消置顶" @click.stop v-html="ICO.pin"></button>
+                      </aui-pinned-trigger>
+                      <button type="button" class="hist-del-btn" title="删除对话" aria-label="删除对话" @click.stop="deleteSessionById(c.id)" v-html="ICO.trash"></button>
+                    </span>
                   </div>
                 </aui-pinned-item>
               </aui-pinned-items>
@@ -375,9 +386,12 @@ const App = {
                        :title="c.title" @click="openHistChat(c)" @keydown.enter.prevent="openHistChat(c)">
                     <span class="hist-title">{{ c.title || '新对话' }}</span>
                     <matrix-loader v-if="runningIds[c.id]" />
-                    <aui-pinned-trigger v-else as-child>
-                      <button type="button" class="hist-pin-btn" title="置顶会话" aria-label="置顶会话" @click.stop v-html="ICO.pin"></button>
-                    </aui-pinned-trigger>
+                    <span v-else class="hist-item-acts">
+                      <aui-pinned-trigger as-child>
+                        <button type="button" class="hist-pin-btn" title="置顶会话" aria-label="置顶会话" @click.stop v-html="ICO.pin"></button>
+                      </aui-pinned-trigger>
+                      <button type="button" class="hist-del-btn" title="删除对话" aria-label="删除对话" @click.stop="deleteSessionById(c.id)" v-html="ICO.trash"></button>
+                    </span>
                   </div>
                 </aui-pinned-item>
               </aui-pinned-items>
@@ -562,77 +576,65 @@ const App = {
 
           <aui-sheet :open="!!(cfg.news_enabled && askNewsOpen)"
                      side="right"
-                     :floating="askNewsMode === 'float'"
-                     :sheet-class="['ask-news-float', askNewsMode === 'float' ? 'mode-float' : 'mode-dock']"
-                     :sheet-style="askNewsMode === 'float' ? askNewsFloatStyle : null">
-            <div class="anf-head" @pointerdown="onAskNewsDragStart">
-              <div class="anf-title">
-                <span class="nav-ico" v-html="ICO.rss"></span>
+                     :floating="true"
+                     sheet-class="ask-news-float anf-float-v2"
+                     :sheet-style="askNewsFloatStyle">
+            <div class="anf-head anf-head-v2" @pointerdown="onAskNewsDragStart">
+              <div class="anf-title-v2">
+                <span class="anf-drag-grip" aria-hidden="true">⋮⋮</span>
                 <span>快讯引用</span>
-                <span v-if="newsFetching || newsStatus.fetching || newsStatus.translating" class="ft-sync-pill" aria-live="polite">
-                  <span class="ft-sync-dot"></span>同步中
-                </span>
+                <span v-if="newsItems.length" class="anf-cnt ft-mono">{{ newsItems.length }}</span>
               </div>
-              <div style="display:flex;align-items:center;gap:4px" @pointerdown.stop>
-                <aui-tooltip :title="askNewsMode === 'float' ? '右侧停靠' : '自由悬浮'">
-                  <button type="button" class="bw-btn" aria-label="切换窗口停靠模式" @click="askNewsMode = askNewsMode === 'float' ? 'dock' : 'float'" v-html="ICO.pinWindow"></button>
-                </aui-tooltip>
-                <aui-tooltip title="刷新">
-                  <button type="button" class="bw-btn" aria-label="刷新快讯" @click="fetchNewsNow()" v-html="ICO.reload"></button>
-                </aui-tooltip>
-                <aui-tooltip title="关闭">
-                  <button type="button" class="bw-btn" aria-label="关闭快讯窗口" @click="askNewsOpen = false" v-html="ICO.close"></button>
-                </aui-tooltip>
+              <div style="display:flex;align-items:center;gap:2px" @pointerdown.stop>
+                <button type="button" class="ft-icon-btn" style="width:24px;height:24px" title="刷新快讯" aria-label="刷新快讯" @click="fetchNewsNow()" v-html="ICO.reload"></button>
+                <button type="button" class="ft-icon-btn" style="width:24px;height:24px" title="关闭" aria-label="关闭快讯窗口" @click="askNewsOpen = false" v-html="ICO.close"></button>
               </div>
             </div>
-            <div class="anf-tools">
-              <div style="display:flex;align-items:center;gap:6px">
-                <aui-highlight class="aui-hl-pill-surface" mode="parent" container-class-name="news-lang-pills"
-                               :model-value="newsFilters.lang" :controlled-items="true" :click="false">
-                  <aui-highlight-item v-for="lg in [{id:'all',l:'全'},{id:'zh',l:'中'},{id:'en',l:'英'},{id:'ru',l:'俄'},{id:'ja',l:'日'}]" :key="lg.id" :value="lg.id" as-child>
-                    <button type="button" :class="['news-pill-btn', newsFilters.lang === lg.id ? 'on' : '']"
-                            @click="newsFilters.lang = lg.id; runNewsSearch(true)">{{ lg.l }}</button>
-                  </aui-highlight-item>
-                </aui-highlight>
-                <button type="button" :class="['ft-btn', newsSearchMode === 'semantic' ? 'on' : '']"
+            <div class="anf-tools-v2">
+              <div class="anf-search-wrap">
+                <span class="news-search-ico" v-html="ICO.search"></span>
+                <input v-model="newsFilters.q" type="text" class="news-search-inp" placeholder="搜索快讯…"
+                       @keydown.enter.prevent="runNewsSearch(true)" />
+                <button v-if="newsFilters.q" type="button" class="news-search-clr" aria-label="清空"
+                        @click="newsFilters.q = ''; runNewsSearch(true)">×</button>
+                <button type="button" :class="['news-sem-btn', newsSearchMode === 'semantic' ? 'on' : '']"
                         :aria-pressed="newsSearchMode === 'semantic'"
-                        title="切换语义检索"
+                        title="切换语义向量检索"
                         @click="newsSearchMode = newsSearchMode === 'semantic' ? 'keyword' : 'semantic'; if ((newsFilters.q || '').trim()) runNewsSearch(true)">
                   语义
                 </button>
-                <a-input v-model:value="newsFilters.q" size="small" allow-clear placeholder="搜索快讯…"
-                         @pressEnter="runNewsSearch(true)" />
+              </div>
+              <div class="o2-text-tabs">
+                <button v-for="lg in [{id:'all',l:L('All','全部')},{id:'zh',l:L('ZH','中')},{id:'en',l:L('EN','英')},{id:'ru',l:L('RU','俄')},{id:'ja',l:L('JA','日')}]" :key="lg.id"
+                        type="button" :class="['o2-text-tab', newsFilters.lang === lg.id ? 'on' : '']"
+                        @click="newsFilters.lang = lg.id; runNewsSearch(true)">{{ lg.l }}</button>
               </div>
             </div>
-            <div class="anf-list">
+            <div class="anf-list anf-list-v2">
               <o2-empty v-if="!newsItems.length" description="暂无快讯" />
               <div v-for="it in newsItems" :key="it.id"
-                   :class="['anf-item', askNewsPicked[it.id] ? 'picked' : '']"
+                   :class="['anf-row-v2', askNewsPicked[it.id] ? 'picked' : '']"
                    @click="toggleAskNewsPick(it)">
-                <a-checkbox :checked="!!askNewsPicked[it.id]" style="margin-top:2px" />
-                <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:3px">
-                  <div class="news-card-meta">
-                    <span :class="['news-lang-badge', it.lang]">{{ it.lang }}</span>
-                    <span v-if="it.sentiment" :class="['news-sent', it.sentiment]">{{ sentimentLabel(it.sentiment) }}</span>
-                    <span>{{ it.feed_name }}</span>
-                    <span style="margin-left:auto" class="ft-mono">{{ formatNewsTime(it.published_at) }}</span>
+                <span class="anf-pick-bar" aria-hidden="true"></span>
+                <div class="anf-row-body">
+                  <div class="anf-row-meta">
+                    <span class="anf-row-src">{{ it.feed_name }}</span>
+                    <span class="anf-row-time ft-mono">{{ formatNewsTime(it.published_at) }}</span>
                   </div>
-                  <div style="font-size:12.5px;font-weight:600;line-height:1.38;color:var(--foreground)">
-                    {{ it.title_zh || it.title_orig }}
-                  </div>
-                  <div v-if="it.entities && it.entities.length" style="display:flex;gap:4px;flex-wrap:wrap" @click.stop>
-                    <span v-for="e in it.entities.slice(0, 3)" :key="e.name" class="ft-ent-pill"
-                          @click="openEntityDossier(e.name)">{{ e.name }}</span>
+                  <div class="anf-row-title" data-i18n-skip>{{ newsTitle(it) }}</div>
+                  <div v-if="it.entities && it.entities.length" class="anf-row-ents" @click.stop>
+                    <span v-for="e in it.entities.slice(0, 3)" :key="e.name" class="fin-ent-link"
+                          @click="openEntityDossier(e.name)">{{ entityName(e) }}</span>
                   </div>
                 </div>
               </div>
             </div>
-            <div class="anf-foot">
-              <span class="hint">已选 {{ askNewsPickedCount }} 条</span>
-              <div style="display:flex;gap:6px">
-                <a-button size="small" :disabled="!askNewsPickedCount" @click="askNewsPicked = {}">清空</a-button>
-                <a-button size="small" :disabled="!askNewsPickedCount" @click="citeSelectedNewsToAsk(false)">引用</a-button>
-                <a-button size="small" type="primary" :disabled="!askNewsPickedCount" @click="citeSelectedNewsToAsk(true)">分析</a-button>
+            <div class="anf-foot-v2">
+              <span class="hint ft-mono" style="font-size:11px">已选 {{ askNewsPickedCount }} 条</span>
+              <div class="anf-foot-acts">
+                <button type="button" class="anf-act-btn" :disabled="!askNewsPickedCount" @click="askNewsPicked = {}">清空</button>
+                <button type="button" class="anf-act-btn" :disabled="!askNewsPickedCount" @click="citeSelectedNewsToAsk(false)">引用</button>
+                <button type="button" class="anf-act-btn primary" :disabled="!askNewsPickedCount" @click="citeSelectedNewsToAsk(true)">立即分析</button>
               </div>
             </div>
           </aui-sheet>
@@ -642,8 +644,13 @@ const App = {
               <pre v-if="!messages.length" class="chat-ascii" aria-hidden="true">{{ chatAscii }}</pre>
             </transition>
             <aui-scroll-fade as-child :size="24" :blur="0" :shrink="0">
-              <div class="chatlog aui-scroll-fade" ref="chatlog" @scroll.passive="onChatlogScroll">
-            <div v-for="(m, i) in messages" :key="m.id || ('i' + i)" :class="['msg', m.role]" :style="msgDelay(i, messages.length)">
+              <div class="chatlog aui-scroll-fade" ref="chatlog"
+                   @scroll.passive="onChatlogScroll"
+                   @wheel.passive="onChatlogWheel"
+                   @touchstart.passive="onChatlogTouchStart"
+                   @touchmove.passive="onChatlogTouchMove"
+                   @touchend.passive="onChatlogTouchEnd">
+            <div v-for="(m, i) in messages" :key="m.id || ('i' + i)" :class="['msg', m.role, m.streaming ? 'is-streaming' : '']" :style="msgDelay(i, messages.length)">
               <div class="bubble">
                 <div v-if="m.files && m.files.length" class="msg-files">
                   <span v-for="(f, fi) in m.files" :key="fi" class="msg-file">{{ f.name }}</span>
@@ -653,18 +660,19 @@ const App = {
                     <div class="sbf-track" :style="{ transform: 'translateY(' + sbfOffset(m) + 'px)' }">
                       <div v-for="(t, j) in m.tools" :key="j" :class="['sbf-item', sbfItemClass(m, j)]">
                         <span class="tool-dot" :class="toolDotClass(t)"></span>
-                        <span class="tool-q">{{ toolLabel(t) }}</span>
+                        <span class="tool-q" :title="toolLabel(t)">{{ toolLabel(t) }}</span>
                         <span v-if="toolMeta(t)" class="tool-n">{{ toolMeta(t) }}</span>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div v-if="m.error" class="chat-error">{{ m.error }}</div>
-                <div v-if="m.role === 'assistant' && m.streaming && !m.ask"
+                <div v-if="m.role === 'assistant' && !m.ask && (m.streaming || m.content)"
                      class="answer-text"
                      :ref="(el) => bindAnswer(m, el)"
                      @click="onAnswerClick($event, m)"></div>
-                <div v-else-if="m.content" class="answer-text" v-html="renderAnswer(m.content, m)"
+                <div v-else-if="m.content" class="answer-text"
+                     v-html="renderAnswer(m.content, m)"
                      @click="onAnswerClick($event, m)"></div>
                 <div v-else-if="m.stopped && !m.streaming && !m.ask" class="hint">已停止</div>
                 <div v-if="m.visuals && m.visuals.length" class="chat-vis-list">
@@ -675,55 +683,54 @@ const App = {
                                     :overview="marketOverview" :macro="macroData" :geo="geoData"
                                     :movers="marketMovers" :news-status="newsStatus" :news-items="newsItems"
                                     @save-library="onSaveVisualToLibrary"
+                                    @unsave-library="onUnsaveVisualFromLibrary"
                                     @pin-dashboard="onPinVisualToDashboard"
+                                    @unpin-dashboard="onUnpinVisualFromDashboard"
+                                    @open-settings="onOpenVisualSettings"
                                     @create-topic-board="onCreateTopicBoard"
+                                    @edit-with-ai="onEditVisualWithAi"
+                                    @visual-updated="onChatVisualUpdated"
                                     @pick-symbol="openMarketDetail"
                                     @toggle-watchlist="toggleWatchlistSymbol" />
                 </div>
                 <div v-if="m.ask && m.ask.questions && m.ask.questions.length" class="ask-card">
                   <div class="ask-card-head">
-                    <span>{{ m.ask.intent === 'recommend' ? '推荐' : '请补充关键条件' }}</span>
+                    <span>{{ m.ask.intent === 'recommend' ? L('Recommended', '推荐') : L('Clarification Needed', '请补充关键条件') }}</span>
                     <span v-if="m.ask.questions.length > 1" class="ask-step">{{ (m.ask.step || 0) + 1 }} / {{ m.ask.questions.length }}</span>
                   </div>
                   <aui-step-swap :step-key="m.ask.step || 0" :direction="m.ask._dir || 1">
                     <div v-for="q in askCurrentQs(m)" :key="q.id" class="ask-q">
-                      <div class="ask-q-prompt">{{ q.prompt }}</div>
+                      <div class="ask-q-prompt" data-i18n-skip>{{ q.prompt }}</div>
                       <div class="ask-opts">
                         <button type="button" v-for="o in q.options" :key="o.id"
                                 :class="['ask-opt', askPicked(m, q, o.id) ? 'on' : '']"
                                 :disabled="m.ask.submitted"
                                 @click="toggleAskOpt(m, q, o)">
-                          <span>{{ o.label }}</span>
-                          <span v-if="o.recommended" class="ask-rec">建议</span>
+                          <span data-i18n-skip>{{ o.label }}</span>
+                          <span v-if="o.recommended" class="ask-rec">{{ L('Suggested', '建议') }}</span>
                         </button>
                         <button type="button" v-if="q.allow_other !== false"
                                 :class="['ask-opt', askOtherOn(m, q) ? 'on' : '']"
                                 :disabled="m.ask.submitted"
-                                @click="pickAskOther(m, q)">其他</button>
+                                @click="pickAskOther(m, q)">{{ L('Other', '其他') }}</button>
                       </div>
                       <a-input v-if="askOtherOn(m, q)"
                                v-model:value="m.ask.otherText[q.id]"
-                               size="large"
-                               placeholder="请输入具体情况"
+                               class="ask-other-input"
+                               :placeholder="L('Enter details…', '请输入具体情况')"
                                :disabled="m.ask.submitted"
                                @pressEnter="nextAsk(m)" />
                     </div>
                   </aui-step-swap>
                   <div v-if="!m.ask.submitted" class="ask-nav">
-                    <a-button v-if="m.ask.questions.length > 1" :disabled="!(m.ask.step > 0)" @click="prevAsk(m)">上一题</a-button>
-                    <a-button type="primary" :disabled="!askStepDone(m) || asking" @click="nextAsk(m)">{{ askLastStep(m) ? '提交' : '下一题' }}</a-button>
+                    <a-button v-if="m.ask.questions.length > 1" :disabled="!(m.ask.step > 0)" @click="prevAsk(m)">{{ L('Previous', '上一项') }}</a-button>
+                    <a-button type="primary" :disabled="!askStepDone(m) || asking" @click="nextAsk(m)">{{ askLastStep(m) ? L('Submit', '提交') : L('Next', '下一项') }}</a-button>
                   </div>
-                  <div v-else class="hint ask-done">已提交</div>
+                  <div v-else class="hint ask-done">{{ L('Submitted', '已提交') }}</div>
                 </div>
                 <div v-if="displaySources(m).length" class="srcs">
-                  <div class="srcs-head" role="button" tabindex="0" :aria-expanded="!!m.showSrc"
-                       @click="toggleSrc(m)" @keydown.enter.prevent="toggleSrc(m)">
-                    <span :class="['srcs-chev', m.showSrc ? 'open' : '']" v-html="ICO.chevron"></span>
-                    <span>依据 {{ displaySources(m).length }} 条</span>
-                    <span class="hint">{{ m.showSrc ? '收起' : '展开' }}</span>
-                  </div>
                   <aui-disclosure :open="!!m.showSrc">
-                    <div style="padding-top:6px">
+                    <div style="padding-bottom:6px">
                       <div v-for="s in displaySources(m)" :key="s.n" class="src" role="button" tabindex="0"
                            @click="openDoc(s.doc_id, s.chunk_id)" @keydown.enter.prevent="openDoc(s.doc_id, s.chunk_id)">
                         <span class="src-n">〔{{ s.n }}〕</span>
@@ -737,17 +744,16 @@ const App = {
                       </div>
                     </div>
                   </aui-disclosure>
+                  <div class="srcs-head" role="button" tabindex="0" :aria-expanded="!!m.showSrc"
+                       @click="toggleSrc(m)" @keydown.enter.prevent="toggleSrc(m)">
+                    <span :class="['srcs-chev', m.showSrc ? 'open' : '']" v-html="ICO.chevron"></span>
+                    <span>依据 {{ displaySources(m).length }} 条</span>
+                    <span class="hint">{{ m.showSrc ? '收起' : '展开' }}</span>
+                  </div>
                 </div>
                 <div v-if="m.webSources && m.webSources.length" class="srcs web-srcs">
-                  <div class="srcs-head" role="button" tabindex="0" :aria-expanded="!!m.showWebSrc"
-                       @click="toggleWebSrc(m)" @keydown.enter.prevent="toggleWebSrc(m)">
-                    <span :class="['srcs-chev', m.showWebSrc ? 'open' : '']" v-html="ICO.chevron"></span>
-                    <span>联网来源 {{ m.webSources.length }} 条</span>
-                    <span v-if="citedWebCount(m)" class="web-src-cited-pill">引用 {{ citedWebCount(m) }}</span>
-                    <span class="hint">{{ m.showWebSrc ? '收起' : '展开' }}</span>
-                  </div>
                   <aui-disclosure :open="!!m.showWebSrc">
-                    <div style="padding-top:6px">
+                    <div style="padding-bottom:6px">
                       <div v-for="(ws, wi) in sortedWebSources(m)" :key="ws.url || ('ws-' + wi)"
                            :class="['src', 'web-src', ws.cited ? 'is-cited' : '']"
                            role="button" tabindex="0"
@@ -766,6 +772,13 @@ const App = {
                       </div>
                     </div>
                   </aui-disclosure>
+                  <div class="srcs-head" role="button" tabindex="0" :aria-expanded="!!m.showWebSrc"
+                       @click="toggleWebSrc(m)" @keydown.enter.prevent="toggleWebSrc(m)">
+                    <span :class="['srcs-chev', m.showWebSrc ? 'open' : '']" v-html="ICO.chevron"></span>
+                    <span>联网来源 {{ m.webSources.length }} 条</span>
+                    <span v-if="citedWebCount(m)" class="web-src-cited-pill">引用 {{ citedWebCount(m) }}</span>
+                    <span class="hint">{{ m.showWebSrc ? '收起' : '展开' }}</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -780,17 +793,66 @@ const App = {
                  @dragleave.prevent="onAttachLeave"
                  @drop.prevent="onAttachDrop"
                  @paste="onAttachPaste">
-              <div v-if="currentQueued.length" class="queued-bar">
-                <span>排队中 {{ currentQueued.length }}：</span>
-                <span v-for="(qf, idx) in currentQueued" :key="qf.id" class="queued-pill" :title="qf.text">
-                  <span class="queued-pill-text">{{ qf.text || '附件引用' }}</span>
-                  <button type="button" title="移除" aria-label="移除排队项" @click="removeQueuedFollowup(idx)">×</button>
-                </span>
+              <transition name="scroll-btm-fade">
+                <button v-if="showScrollBottom"
+                        type="button"
+                        :class="['chat-scroll-bottom-btn', asking ? 'is-streaming' : '']"
+                        title="回到底部"
+                        aria-label="回到底部"
+                        @click="scrollChatToBottom">
+                  <span class="chat-scroll-bottom-ico" v-html="ICO.scrollDown" aria-hidden="true"></span>
+                </button>
+              </transition>
+              <button v-if="canContinueChat"
+                      type="button"
+                      class="composer-continue-btn"
+                      aria-label="继续生成"
+                      @click="continueInterruptedChat">
+                <span>Continue</span>
+              </button>
+              <div v-if="currentQueued.length" class="qf-dock" :aria-label="L('Waiting Queue', '等待队列')">
+                <div class="qf-head">
+                  <div class="qf-head-left">
+                    <span class="qf-dot" aria-hidden="true"></span>
+                    <span class="qf-title">{{ L('Queued', '等待队列') }}</span>
+                    <span class="qf-count ft-mono">{{ currentQueued.length }}</span>
+                  </div>
+                  <button v-if="currentQueued.length > 1" type="button" class="qf-clear-btn"
+                          @click="clearQueuedFollowups">{{ L('Clear all', '清空') }}</button>
+                </div>
+                <div class="qf-list">
+                  <div v-for="(qf, idx) in currentQueued" :key="qf.id" class="qf-row">
+                    <span class="qf-idx ft-mono">{{ idx + 1 }}</span>
+                    <span class="qf-text" :title="qf.text" data-i18n-skip>{{ qf.text || L('Attachment / citation', '附件或引用') }}</span>
+                    <span v-if="(qf.attachments && qf.attachments.length) || (qf.citedNews && qf.citedNews.length)" class="qf-meta ft-mono">
+                      +{{ (qf.attachments ? qf.attachments.length : 0) + (qf.citedNews ? qf.citedNews.length : 0) }}
+                    </span>
+                    <div class="qf-acts">
+                      <button type="button" class="qf-act-btn is-steer"
+                              :title="L('Send now (interrupt current)', '立即发送（打断当前）')"
+                              :aria-label="L('Send now', '立即发送')"
+                              @click="steerQueuedFollowup(idx)">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.5V3.5"/><path d="M4.2 7.2L8 3.4l3.8 3.8"/></svg>
+                      </button>
+                      <button type="button" class="qf-act-btn"
+                              :title="L('Edit in composer', '移回输入框编辑')"
+                              :aria-label="L('Edit queued message', '编辑排队消息')"
+                              @click="editQueuedFollowup(idx)">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.8 12.4 2.5 13.5l1.1-3.3 7.7-7.5z"/></svg>
+                      </button>
+                      <button type="button" class="qf-act-btn is-del"
+                              :title="L('Remove', '移除')"
+                              :aria-label="L('Remove queued item', '移除排队项')"
+                              @click="removeQueuedFollowup(idx)">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
               <div v-if="citedNews.length" class="cited-news-bar">
-                <div v-for="cn in citedNews" :key="cn.id" class="cited-news-chip" :title="cn.title_zh || cn.title_orig">
-                  <span :class="['news-lang-badge', cn.lang]">{{ cn.lang }}</span>
-                  <span class="cited-news-chip-title">{{ cn.title_zh || cn.title_orig }}</span>
+                <div v-for="cn in citedNews" :key="cn.id" class="cited-news-chip" :title="newsTitle(cn)">
+                  <span class="cited-news-chip-title" data-i18n-skip>{{ newsTitle(cn) }}</span>
                   <button type="button" aria-label="移除引用" @click="removeCitedNews(cn.id)">×</button>
                 </div>
               </div>
@@ -854,13 +916,13 @@ const App = {
                     <button v-if="effortOptions.length" type="button"
                             :class="['mp-row', menuPanel === 'effort' ? 'on' : '']"
                             @click="openPanel('effort')">
-                      <span>思考深度</span>
+                      <span>{{ L('Reasoning', '思考深度') }}</span>
                       <span class="mp-val">{{ effortLabel }}<span class="mp-chev" v-html="ICO.chevron"></span></span>
                     </button>
                     <button v-if="contextLabel" type="button"
                             :class="['mp-row', menuPanel === 'context' ? 'on' : '']"
                             @click="contextOptions.length > 1 && openPanel('context')">
-                      <span>上下文</span>
+                      <span>{{ L('Context', '上下文') }}</span>
                       <span class="mp-val">
                         {{ contextLabel }}
                         <span v-if="contextOptions.length > 1" class="mp-chev" v-html="ICO.chevron"></span>
@@ -869,7 +931,7 @@ const App = {
                     <div class="mp-hr" v-if="effortOptions.length || contextLabel"></div>
                     <button type="button" :class="['mp-row', menuPanel === 'model' ? 'on' : '']"
                             @click="openPanel('model')">
-                      <span>模型</span>
+                      <span>{{ L('Model', '模型') }}</span>
                       <span class="mp-val">
                         <span class="mp-val-text">{{ modelLabel }}</span>
                         <span class="mp-chev" v-html="ICO.chevron"></span>
@@ -879,7 +941,7 @@ const App = {
                       <button type="button" v-for="e in effortOptions" :key="e.id"
                               :class="['mp-item', cfg.effort === e.id ? 'picked' : '']"
                               @click="setEffort(e.id)">
-                        <span>{{ e.label }}</span>
+                        <span>{{ formatEffortLabel(e.id, e.label) }}</span>
                         <span v-if="cfg.effort === e.id" class="mp-check" v-html="ICO.check"></span>
                       </button>
                     </aui-menu-pop>
@@ -894,7 +956,7 @@ const App = {
                     <aui-menu-pop :open="menuPanel === 'model'" origin="right bottom" :slide-x="6" panel-class="model-sub model-sub-wide">
                       <div class="mp-search">
                         <span class="mp-search-ico" v-html="ICO.search"></span>
-                        <input v-model="modelQuery" placeholder="搜索模型" />
+                        <input v-model="modelQuery" :placeholder="L('Search models…', '搜索模型')" />
                       </div>
                       <div class="model-sub-scroll">
                         <template v-for="g in groupedModels" :key="g.id">
@@ -910,11 +972,6 @@ const App = {
                     </aui-menu-pop>
                   </aui-menu-pop>
                 </div>
-                <aui-tooltip title="清空对话">
-                  <a-button type="text" class="icon-btn" aria-label="清空对话" :disabled="asking" @click="clearChat">
-                    <template #icon><span class="icon-svg" v-html="ICO.trash"></span></template>
-                  </a-button>
-                </aui-tooltip>
                 <aui-tooltip :title="asking ? '停止' : '发送'">
                   <a-button type="primary" class="icon-btn send-btn" :aria-label="asking ? '停止生成' : '发送消息'" @click="asking ? stopAsk() : send()">
                     <template #icon>
@@ -981,31 +1038,27 @@ const App = {
         </div>
       </template>
 
-      <!-- 终端看板 -->
-      <template v-if="tab === 'dashboard'">
-        <div class="dash-shell">
-          <!-- Row 1: 单行极简指令带（可横滑工作区 Tab · 双击重命名 · 悬浮删除 · 零滑钮） -->
+      <!-- 终端看板（含内嵌行情独立页） -->
+      <div v-if="dashboardAlive" v-show="tab === 'dashboard'" class="dash-shell">
           <div class="ft-cmdbar">
-            <span class="ft-brand-pill">
-              <span>O2</span>
-            </span>
             <symbol-picker
               mode="add"
               :watchlist="marketOverview.watchlist"
               compact
               width="148px"
-              placeholder="搜股票/加自选…"
-              @pick="onDashboardQuickPickSymbol"
+              :placeholder="L('Search ticker or name…', '搜索代码或名称…')"
+              @pick="(it) => dashMarketsMode ? selectMarketSymbol(it) : onDashboardQuickPickSymbol(it)"
               @toggle-watchlist="toggleWatchlistSymbol"
             />
             <span class="ft-sep"></span>
-            <div class="ws-tab-strip" role="tablist" aria-label="看板工作区">
+            <div class="ws-tab-strip" role="tablist" :aria-label="L('Dashboard Pages', '看板工作区')" @wheel.prevent="$event.currentTarget.scrollLeft += $event.deltaY">
               <div v-for="ws in (dashboardLayout.workspaces || [])" :key="ws.id"
-                   role="tab" tabindex="0" :aria-selected="dashboardLayout.activeWorkspace === ws.id"
-                   :class="['ws-tab', dashboardLayout.activeWorkspace === ws.id ? 'on' : '']"
-                   title="双击重命名"
+                   role="tab" tabindex="0" :aria-selected="!dashMarketsMode && dashboardLayout.activeWorkspace === ws.id"
+                   :title="ws.name"
+                   :class="['ws-tab', 'ws-tab-with-ico', !dashMarketsMode && dashboardLayout.activeWorkspace === ws.id ? 'on' : '']"
                    @click="switchDashboardWorkspace(ws.id)"
                    @keydown.enter.prevent="switchDashboardWorkspace(ws.id)">
+                <span class="ws-tab-ico" v-html="ICO.dashboard"></span>
                 <input v-if="editingWsKey === 'dash:' + ws.id"
                        v-model="editingWsName"
                        class="ws-tab-input"
@@ -1019,189 +1072,213 @@ const App = {
                         type="button" class="ws-tab-del" title="删除工作区" aria-label="删除工作区"
                         @click.stop="deleteDashboardWorkspaceById(ws.id)">×</button>
               </div>
-              <button type="button" class="ft-icon-btn" style="width:24px;height:24px" title="新建工作区" aria-label="新建工作区"
-                      @click="createDashboardWorkspace()" v-html="ICO.plus"></button>
+              <!-- 内置独立行情页 -->
+              <div role="tab" tabindex="0" :aria-selected="dashMarketsMode"
+                   :title="L('Markets', '行情')"
+                   :class="['ws-tab', 'ws-tab-markets', dashMarketsMode ? 'on' : '']"
+                   @click="openDashboardMarketsPage()"
+                   @keydown.enter.prevent="openDashboardMarketsPage()">
+                <span class="ws-tab-ico" v-html="ICO.chart"></span>
+                <span class="ws-tab-lbl">{{ L('Markets', '行情') }}</span>
+              </div>
             </div>
-            <span class="ft-sep"></span>
+            <div class="ws-strip-actions">
+              <a-dropdown :trigger="['hover', 'click']" placement="bottomRight">
+                <button type="button" class="ft-icon-btn ws-picker-btn"
+                        :title="L('All Pages (' + ((dashboardLayout.workspaces || []).length + 1) + ')', '全部工作区 (' + ((dashboardLayout.workspaces || []).length + 1) + ')')"
+                        aria-label="切换工作区">
+                  <span v-html="ICO.caret" style="display:inline-flex"></span>
+                  <span v-if="(dashboardLayout.workspaces || []).length > 1" class="ws-count ft-mono">{{ (dashboardLayout.workspaces || []).length + 1 }}</span>
+                </button>
+                <template #overlay>
+                  <div class="ws-drop-menu">
+                    <div class="ws-drop-head">{{ L('Dashboard Pages', '看板工作区') }} ({{ (dashboardLayout.workspaces || []).length + 1 }})</div>
+                    <div class="ws-drop-list">
+                      <div v-for="ws in (dashboardLayout.workspaces || [])" :key="'dwm-' + ws.id"
+                           :class="['ws-drop-item', !dashMarketsMode && dashboardLayout.activeWorkspace === ws.id ? 'on' : '']"
+                           @click="switchDashboardWorkspace(ws.id)">
+                        <span class="ws-drop-check" v-html="!dashMarketsMode && dashboardLayout.activeWorkspace === ws.id ? ICO.check : ''"></span>
+                        <span class="ws-drop-name">{{ ws.name }}</span>
+                        <button v-if="(dashboardLayout.workspaces || []).length > 1" type="button"
+                                class="ws-drop-del" title="删除" @click.stop="deleteDashboardWorkspaceById(ws.id)">×</button>
+                      </div>
+                      <div :class="['ws-drop-item', dashMarketsMode ? 'on' : '']"
+                           @click="openDashboardMarketsPage()">
+                        <span class="ws-drop-check" v-html="dashMarketsMode ? ICO.check : ''"></span>
+                        <span class="ws-drop-name">{{ L('Markets', '行情') }}</span>
+                      </div>
+                    </div>
+                    <button type="button" class="ws-drop-add" @click="dashMarketsMode ? createMarketWorkspace() : createDashboardWorkspace()">
+                      <span v-html="ICO.plus" style="display:inline-flex;width:12px;height:12px"></span>
+                      <span>{{ dashMarketsMode ? L('New Market View', '新建行情视图') : L('New Page', '新建工作区') }}</span>
+                    </button>
+                  </div>
+                </template>
+              </a-dropdown>
+              <button type="button" class="ft-icon-btn" style="width:24px;height:24px"
+                      :title="dashMarketsMode ? L('New Market View', '新建行情视图') : L('New Page', '新建工作区')"
+                      :aria-label="dashMarketsMode ? L('New Market View', '新建行情视图') : L('New Page', '新建工作区')"
+                      @click="dashMarketsMode ? createMarketWorkspace() : createDashboardWorkspace()" v-html="ICO.plus"></button>
+            </div>
+
             <div class="ft-tools-group">
-              <button type="button" class="ft-badge-mini primary" title="打开模块库 / 自定义模块" aria-label="打开模块库"
-                      @click="openWidgetGallery('dashboard')">
-                <span v-html="ICO.plus" style="display:inline-flex"></span>
-                <span>模块库</span>
-              </button>
-              <button type="button"
-                      :class="['ft-badge-mini', !dashboardLayout.locked ? 'warn' : '']"
+              <button type="button" class="ft-icon-btn"
+                      :title="L('Add Widget', '添加模块')" :aria-label="L('Add Widget', '添加模块')"
+                      @click="openWidgetGallery(dashMarketsMode ? 'markets' : 'dashboard')"
+                      v-html="ICO.widgetAdd"></button>
+              <button v-if="!dashMarketsMode" type="button"
+                      :class="['ft-icon-btn', !dashboardLayout.locked ? 'warn-on' : '']"
                       :aria-pressed="!dashboardLayout.locked"
-                      :title="dashboardLayout.locked ? '解锁编辑布局' : '完成并锁定布局'"
-                      @click="toggleDashboardLock()">
-                <span v-html="dashboardLayout.locked ? ICO.lock : ICO.unlock" style="display:inline-flex"></span>
-                <span>{{ dashboardLayout.locked ? '编辑' : '完成' }}</span>
-              </button>
-              <button type="button" :class="['ft-icon-btn', dashCompact ? 'on' : '']"
-                      :aria-pressed="dashCompact" title="紧凑间距" aria-label="切换紧凑间距"
+                      :title="dashboardLayout.locked ? L('Layout locked — click to unlock', '已锁定布局，点击解锁编辑') : L('Editing — click to lock layout', '编辑中，点击锁定布局')"
+                      :aria-label="dashboardLayout.locked ? L('Unlock Layout', '解锁布局') : L('Lock Layout', '锁定布局')"
+                      @click="toggleDashboardLock()"
+                      v-html="dashboardLayout.locked ? ICO.lock : ICO.unlock"></button>
+              <button v-else type="button"
+                      :class="['ft-icon-btn', !marketLayout.locked ? 'warn-on' : '']"
+                      :aria-pressed="!marketLayout.locked"
+                      :title="marketLayout.locked ? L('Layout locked — click to unlock', '已锁定布局，点击解锁编辑') : L('Editing — click to lock layout', '编辑中，点击锁定布局')"
+                      :aria-label="marketLayout.locked ? L('Unlock Layout', '解锁布局') : L('Lock Layout', '锁定布局')"
+                      @click="toggleMarketLock()"
+                      v-html="marketLayout.locked ? ICO.lock : ICO.unlock"></button>
+              <button v-if="!dashMarketsMode" type="button" :class="['ft-icon-btn', dashCompact ? 'on' : '']"
+                      :aria-pressed="dashCompact" :title="L('Compact Layout', '紧凑布局')" :aria-label="L('Compact Layout', '紧凑布局')"
                       @click="dashCompact = !dashCompact" v-html="ICO.compact"></button>
-              <button type="button" :class="['ft-icon-btn', dashPulseOpen ? 'on' : '']"
-                      :aria-pressed="dashPulseOpen" title="态势侧栏" aria-label="切换态势侧栏"
+              <button v-else type="button" :class="['ft-icon-btn', mktCompact ? 'on' : '']"
+                      :aria-pressed="mktCompact" :title="L('Compact Layout', '紧凑布局')" :aria-label="L('Compact Layout', '紧凑布局')"
+                      @click="mktCompact = !mktCompact" v-html="ICO.compact"></button>
+              <button v-if="!dashMarketsMode" type="button" :class="['ft-icon-btn', dashPulseOpen ? 'on' : '']"
+                      :aria-pressed="dashPulseOpen" :title="L('Inspector', '检查器')" :aria-label="L('Toggle Inspector', '切换检查器')"
                       @click="dashPulseOpen = !dashPulseOpen" v-html="ICO.panelRight"></button>
+              <button v-else type="button" :class="['ft-icon-btn', mktDetailOpen ? 'on' : '']"
+                      :aria-pressed="mktDetailOpen" :title="L('Symbol Inspector', '检查器')" :aria-label="L('Toggle Symbol Inspector', '切换详情检查器')"
+                      @click="mktDetailOpen = !mktDetailOpen" v-html="ICO.panelRight"></button>
               <span class="ft-sep"></span>
               <button type="button" :class="['ft-icon-btn', (newsFetching || marketLoading) ? 'on' : '']"
-                      title="刷新数据" aria-label="刷新数据" @click="refreshDashboardAll()" v-html="ICO.reload"></button>
-              <button type="button" class="ft-icon-btn" title="布局管理" aria-label="布局管理"
-                      @click="dashCustomizeOpen = true" v-html="ICO.layers"></button>
-              <aui-theme-toggler :theme="cfg.ui_theme" :resolved-theme="cfg.ui_theme"
-                                 :set-theme="(t) => { cfg.ui_theme = t }"
-                                 :direction="cfg.ui_theme === 'dark' ? 'rtl' : 'ltr'"
-                                 v-slot="{ toggleTheme: runWipe }">
-                <button type="button" class="ft-icon-btn"
-                        :title="cfg.ui_theme === 'dark' ? '浅色外观' : '深色外观'" aria-label="切换外观"
-                        @click="runWipe(cfg.ui_theme === 'dark' ? 'light' : 'dark')">
-                  <aui-icon-swap :icon-key="cfg.ui_theme === 'dark' ? 'sun' : 'moon'" :html="cfg.ui_theme === 'dark' ? ICO.sun : ICO.moon" />
-                </button>
-              </aui-theme-toggler>
+                      :title="L('Refresh', '刷新')" :aria-label="L('Refresh', '刷新')"
+                      @click="dashMarketsMode ? refreshMarketAll() : refreshDashboardAll()" v-html="ICO.reload"></button>
+              <button type="button" class="ft-icon-btn"
+                      :title="cfg.ui_theme === 'dark' ? L('Light Theme', '浅色外观') : L('Dark Theme', '深色外观')" :aria-label="L('Toggle Theme', '切换外观')"
+                      @click="toggleTheme()"
+                      v-html="cfg.ui_theme === 'dark' ? ICO.sun : ICO.moon"></button>
             </div>
           </div>
 
-          <!-- Row 2: 行情 / 快讯 实时滚动带 -->
+          <template v-if="!dashMarketsMode">
+
+          <!-- 行情与快讯联合滚动带 -->
           <div class="ft-ticker">
-            <aui-highlight class="aui-hl-pill-surface" mode="parent" container-class-name="news-lang-pills"
-                           style="padding:1px 2px" :model-value="dashTickerMode" :controlled-items="true" :click="false">
-              <aui-highlight-item value="mkt" as-child>
-                <button type="button" :class="['news-pill-btn', dashTickerMode === 'mkt' ? 'on' : '']"
-                        style="padding:1px 7px;font-size:10px" @click="dashTickerMode = 'mkt'">行情</button>
-              </aui-highlight-item>
-              <aui-highlight-item value="wire" as-child>
-                <button type="button" :class="['news-pill-btn', dashTickerMode === 'wire' ? 'on' : '']"
-                        style="padding:1px 7px;font-size:10px" @click="dashTickerMode = 'wire'">快讯</button>
-              </aui-highlight-item>
-            </aui-highlight>
             <div class="dash-ticker-track">
-              <template v-if="dashTickerMode === 'mkt'">
-                <span v-for="tk in (marketOverview.ribbon || [])" :key="'mtk-' + tk.secid"
-                      class="dash-ticker-item ft-mono" @click="openMarketDetail(tk)">
-                  <span style="font-weight:700">{{ tk.symbol }}</span>
-                  <span>{{ fmtPrice(tk.price) }}</span>
-                  <span :style="{ color: (tk.pct || 0) > 0 ? 'var(--up)' : ((tk.pct || 0) < 0 ? 'var(--down)' : 'var(--muted-foreground)') }">
-                    {{ fmtPct(tk.pct) }}
+              <div v-if="(marketOverview.ribbon || []).length || newsItems.length" class="dash-ticker-marquee slow">
+                <div v-for="dup in 2" :key="'mix-g-' + dup" class="dash-ticker-group" :aria-hidden="dup === 2 ? 'true' : undefined">
+                  <span v-for="tk in (marketOverview.ribbon || [])" :key="'mtk-' + dup + '-' + tk.secid"
+                        class="dash-ticker-item ft-mono" @click="openMarketDetail(tk)">
+                    <span style="font-weight:600">{{ tk.symbol }}</span>
+                    <span>{{ fmtPrice(tk.price) }}</span>
+                    <span :style="{ color: (tk.pct || 0) > 0 ? 'var(--up)' : ((tk.pct || 0) < 0 ? 'var(--down)' : 'var(--muted-foreground)') }">
+                      {{ fmtPct(tk.pct) }}
+                    </span>
                   </span>
-                </span>
-              </template>
-              <template v-else>
-                <span v-for="tk in newsItems.slice(0, 8)" :key="'tk-' + tk.id"
-                      class="dash-ticker-item" @click="tab = 'news'; selectNewsItem(tk)">
-                  <span :class="['news-lang-badge', tk.lang]">{{ tk.lang }}</span>
-                  <span class="ft-mono hint">{{ formatNewsTime(tk.published_at) }}</span>
-                  <span>{{ (tk.title_zh || tk.title_orig).slice(0, 44) }}</span>
-                </span>
-              </template>
+                  <span v-for="tk in newsItems.slice(0, 10)" :key="'tk-' + dup + '-' + tk.id"
+                        class="dash-ticker-item" @click="tab = 'news'; selectNewsItem(tk)">
+                    <span class="ft-mono hint">{{ formatNewsTime(tk.published_at) }}</span>
+                    <span data-i18n-skip>{{ newsTitle(tk).slice(0, isEn ? 68 : 44) }}</span>
+                  </span>
+                </div>
+              </div>
             </div>
-            <span v-if="newsFetching || marketLoading || newsStatus.translating || newsStatus.embedding" class="ft-sync-pill" aria-live="polite">
-              <span class="ft-sync-dot"></span>同步中
-            </span>
           </div>
 
-          <!-- 主体：24列自由拖拽 & 无级缩放工作台 + 分栏拖拽条 + 右侧可折叠态势栏 -->
           <div class="ft-dash-body">
             <div class="ft-dash-main" :class="{ compact: dashCompact }">
               <free-grid
                 :items="activeDashboardWidgets"
                 :cols="24"
                 :row-height="dashCompact ? 22 : 26"
-                :gap="dashCompact ? 4 : 6"
+                :gap="dashCompact ? 4 : 8"
                 :locked="!!dashboardLayout.locked"
                 v-model:maximized-id="dashMaximizedId"
                 @layout-commit="saveDashboardLayoutDebounced"
               >
                 <template #item="{ widget: w, isMaximized, toggleMaximize, startDrag }">
-                  <div class="ft-panel-head"
-                       :title="dashboardLayout.locked ? '双击放大' : '拖动调整位置，双击放大'"
+                  <div class="ft-panel-head" :data-wtype="w.type"
                        @pointerdown="startDrag($event)"
                        @dblclick="toggleMaximize()">
                     <div class="ft-panel-title">
-                      <span class="ft-badge-sq">{{ (widgetMeta(w.type) && widgetMeta(w.type).badge) || 'W' }}</span>
-                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ w.title }}</span>
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ displayWidgetTitle(w) }}</span>
                     </div>
                     <div style="display:flex;align-items:center;gap:3px;flex:none" @dblclick.stop>
                       <template v-if="w.type === 'watchlist_slot'">
-                        <div class="wl-head-extra" style="display:inline-flex;gap:2px;margin-right:2px">
-                          <button v-for="iv in ['1d','1w','1M']" :key="'wiv-' + w.id + '-' + iv" type="button"
-                                  :class="['ft-btn', getDashWlInterval(w) === iv ? 'on' : '']"
-                                  style="height:18px;padding:0 5px;font-size:10px"
-                                  @click.stop="setDashWlInterval(w, iv)">{{ iv.toUpperCase() }}</button>
+                        <div class="wl-head-extra o2-text-tabs" style="margin-right:4px">
+                          <button v-for="iv in ['5m','15m','60m','1d','1w','1M']" :key="'wiv-' + w.id + '-' + iv" type="button"
+                                  :class="['o2-text-tab', getDashWlInterval(w) === iv ? 'on' : '']"
+                                  @click.stop="setDashWlInterval(w, iv)">{{ iv === '1M' ? '1M' : iv.toUpperCase() }}</button>
                         </div>
-                        <button type="button" class="ft-ico-btn" title="AI 研判" aria-label="AI 研判" @click.stop="askAiAboutSymbol(getDashKlineData(w) || getDashWlSelected(w))" v-html="ICO.robot"></button>
-                        <button type="button" class="ft-ico-btn wl-head-extra" title="打开行情" aria-label="打开行情" @click.stop="tab = 'markets'" v-html="ICO.chart"></button>
+                        <button type="button" class="ft-ico-btn" title="AI 研判" aria-label="AI 研判" @click.stop="askAiAboutSymbol(getDashKlineData(w) || getDashWlSelected(w))" v-html="ICO.sparkle"></button>
+                        <button type="button" class="ft-ico-btn wl-head-extra" :title="L('Open Markets', '打开行情')" :aria-label="L('Open Markets', '打开行情')" @click.stop="openDashboardMarketsPage()" v-html="ICO.chart"></button>
                         <button type="button"
                                 :class="['ft-ico-btn', panelRefreshing['wl_' + w.id] ? 'is-spinning' : (panelJustRefreshed['wl_' + w.id] ? 'is-done' : '')]"
                                 :disabled="!!panelRefreshing['wl_' + w.id]"
-                                :title="panelRefreshing['wl_' + w.id] ? '正在刷新…' : ('刷新自选与K线' + (panelRefreshedAt['wl_' + w.id] ? '（上次 ' + panelRefreshedAt['wl_' + w.id] + '）' : ''))"
-                                aria-label="刷新"
-                                @click.stop="refreshPanel('wl_' + w.id, () => Promise.all([loadMarketOverview(true), loadDashKlineFor(w, true)]), { successText: '自选与 K 线已刷新' })"
+                                title="刷新" aria-label="刷新"
+                                @click.stop="refreshPanel('wl_' + w.id, () => refreshDashWatchlistPanel(w), { successText: '已刷新' })"
                                 v-html="panelJustRefreshed['wl_' + w.id] ? ICO.check : ICO.reload"></button>
                       </template>
                       <template v-else-if="w.type === 'sector_heatmap'">
-                        <button type="button" class="ft-ico-btn" title="热力图工作区" aria-label="热力图工作区" @click.stop="switchMarketWorkspace('mkt_heatmap'); tab = 'markets'" v-html="ICO.heatmap"></button>
                         <button type="button"
                                 :class="['ft-ico-btn', panelRefreshing.sector_heatmap ? 'is-spinning' : (panelJustRefreshed.sector_heatmap ? 'is-done' : '')]"
                                 :disabled="!!panelRefreshing.sector_heatmap"
-                                :title="panelRefreshing.sector_heatmap ? '正在刷新…' : ('刷新板块' + (panelRefreshedAt.sector_heatmap ? '（上次 ' + panelRefreshedAt.sector_heatmap + '）' : ''))"
-                                aria-label="刷新板块"
-                                @click.stop="refreshPanel('sector_heatmap', () => loadMarketSectors(true), { successText: '板块热力图已刷新' })"
+                                title="刷新" aria-label="刷新"
+                                @click.stop="refreshPanel('sector_heatmap', () => loadMarketSectors(true), { successText: '已刷新' })"
                                 v-html="panelJustRefreshed.sector_heatmap ? ICO.check : ICO.reload"></button>
                       </template>
                       <template v-else-if="w.type === 'macro_curve'">
-                        <button type="button" class="ft-ico-btn" title="AI 研判" aria-label="AI 宏观研判" @click.stop="askAiMacro()" v-html="ICO.robot"></button>
+                        <button type="button" class="ft-ico-btn" title="AI 研判" aria-label="AI 研判" @click.stop="askAiMacro()" v-html="ICO.sparkle"></button>
                         <button type="button"
                                 :class="['ft-ico-btn', panelRefreshing.macro_curve ? 'is-spinning' : (panelJustRefreshed.macro_curve ? 'is-done' : '')]"
                                 :disabled="!!panelRefreshing.macro_curve"
-                                :title="panelRefreshing.macro_curve ? '正在刷新…' : ('刷新宏观' + (panelRefreshedAt.macro_curve ? '（上次 ' + panelRefreshedAt.macro_curve + '）' : ''))"
-                                aria-label="刷新宏观"
-                                @click.stop="refreshPanel('macro_curve', () => loadMacroData(true), { successText: '宏观利率与汇率已刷新' })"
+                                title="刷新" aria-label="刷新"
+                                @click.stop="refreshPanel('macro_curve', () => loadMacroData(true), { successText: '已刷新' })"
                                 v-html="panelJustRefreshed.macro_curve ? ICO.check : ICO.reload"></button>
                       </template>
                       <template v-else-if="w.type === 'geo_odds'">
-                        <button type="button" class="ft-ico-btn" title="AI 研判" aria-label="AI 地缘研判" @click.stop="askAiGeo()" v-html="ICO.robot"></button>
+                        <button type="button" class="ft-ico-btn" title="AI 研判" aria-label="AI 研判" @click.stop="askAiGeo()" v-html="ICO.sparkle"></button>
                         <button type="button"
                                 :class="['ft-ico-btn', panelRefreshing.geo_odds ? 'is-spinning' : (panelJustRefreshed.geo_odds ? 'is-done' : '')]"
                                 :disabled="!!panelRefreshing.geo_odds"
-                                :title="panelRefreshing.geo_odds ? '正在刷新…' : ('刷新地缘' + (panelRefreshedAt.geo_odds ? '（上次 ' + panelRefreshedAt.geo_odds + '）' : ''))"
-                                aria-label="刷新地缘"
-                                @click.stop="refreshPanel('geo_odds', () => loadGeoData(true), { successText: '地缘预期概率已刷新' })"
+                                title="刷新" aria-label="刷新"
+                                @click.stop="refreshPanel('geo_odds', () => loadGeoData(true), { successText: '已刷新' })"
                                 v-html="panelJustRefreshed.geo_odds ? ICO.check : ICO.reload"></button>
                       </template>
                       <template v-else-if="w.type === 'desk_note'">
-                        <button type="button" class="ft-ico-btn" title="AI 深度追问简报" aria-label="AI 深度追问"
-                                @click.stop="onAskAiFromWidget('请基于最新 24 小时全球情报简报，提炼今日最核心的 3 条交易主线与潜在黑天鹅风控点')" v-html="ICO.robot"></button>
+                        <button type="button" class="ft-ico-btn" title="AI 研判" aria-label="AI 研判"
+                                @click.stop="onAskAiFromWidget('请基于最新 24 小时全球情报简报，提炼今日最核心的 3 条交易主线与潜在黑天鹅风控点')" v-html="ICO.sparkle"></button>
                         <button type="button"
                                 :class="['ft-ico-btn', newsBriefLoading ? 'is-spinning' : '']"
                                 :disabled="newsBriefLoading"
-                                title="重新生成" aria-label="重新生成简报"
+                                title="刷新简报" aria-label="刷新简报"
                                 @click.stop="loadNewsBrief(true)" v-html="ICO.reload"></button>
                       </template>
                       <template v-else-if="w.type === 'entity_pulse'">
-                        <span v-if="panelRefreshing.entity_pulse" class="ft-panel-status is-spinning">刷新中…</span>
-                        <span v-else-if="panelJustRefreshed.entity_pulse" class="ft-panel-status is-done">已更新</span>
-                        <span v-else-if="panelRefreshedAt.entity_pulse" class="ft-panel-status ft-mono"
-                              :title="'上次刷新时间 ' + panelRefreshedAt.entity_pulse">{{ panelRefreshedAt.entity_pulse }}</span>
                         <button type="button"
                                 :class="['ft-ico-btn', panelRefreshing.entity_pulse ? 'is-spinning' : (panelJustRefreshed.entity_pulse ? 'is-done' : '')]"
                                 :disabled="!!panelRefreshing.entity_pulse"
-                                :title="panelRefreshing.entity_pulse ? '正在刷新实体网络…' : ('刷新实体网络' + (panelRefreshedAt.entity_pulse ? '（上次 ' + panelRefreshedAt.entity_pulse + '）' : ''))"
-                                aria-label="刷新实体"
+                                title="刷新" aria-label="刷新"
                                 @click.stop="refreshEntityPulse()"
                                 v-html="panelJustRefreshed.entity_pulse ? ICO.check : ICO.reload"></button>
                       </template>
+                      <button v-else-if="w.type === 'style_factor'" type="button" class="ft-ico-btn" title="AI 研判" aria-label="AI 研判"
+                              @click.stop="onAskAiFromWidget('请结合当前市场风格轮动（5日/20日/60日领跑与落后风格）分析风格切换趋势与配置建议')" v-html="ICO.sparkle"></button>
                       <button v-else-if="w.type === 'live_wire'" type="button" class="ft-ico-btn" title="打开新闻流" aria-label="打开新闻流" @click.stop="tab = 'news'" v-html="ICO.external"></button>
                       <button v-else-if="w.type === 'connector_hub'" type="button" class="ft-ico-btn" title="连接器设置" aria-label="连接器设置" @click.stop="jumpToConnectorSettings('')" v-html="ICO.settings"></button>
-                      <button v-if="w.type !== 'connector_hub'" type="button" class="ft-ico-btn" title="自定义模块与叠层" aria-label="自定义模块与叠层"
+                      <button v-if="w.type !== 'connector_hub'" type="button" class="ft-ico-btn" title="模块设置" aria-label="模块设置"
                               @click.stop="openWidgetConfig('dashboard', w)" v-html="ICO.settings"></button>
                       <button type="button" class="ft-ico-btn" :title="isMaximized ? '还原' : '放大'" :aria-label="isMaximized ? '还原' : '放大'"
                               @click.stop="toggleMaximize()" v-html="isMaximized ? ICO.minimize : ICO.maximize"></button>
-                      <button v-if="!dashboardLayout.locked" type="button" class="ft-ico-btn danger" title="移除模块" aria-label="移除模块"
+                      <button v-if="!dashboardLayout.locked" type="button" class="ft-ico-btn danger" title="移除" aria-label="移除"
                               @click.stop="removeDashboardWidget(w.id)" v-html="ICO.close"></button>
                     </div>
                   </div>
 
-                  <!-- Watchlist + Live K-Line with News Markers (支持卡内搜股/置顶/移出 & 单卡独立叠层与预警线) -->
+                  <!-- Watchlist + Live K-Line -->
                   <div v-if="w.type === 'watchlist_slot'" class="ft-panel-body" style="padding:6px 8px;overflow:hidden">
                     <div class="wl-split">
                       <div class="wl-list" :style="{ width: dashWatchlistWidth + 'px' }">
@@ -1210,7 +1287,7 @@ const App = {
                             mode="add"
                             :watchlist="marketOverview.watchlist"
                             compact
-                            placeholder="+ 搜股票加自选…"
+                            placeholder="添加自选…"
                             @pick="(it) => addSymbolToWatchlistAndPick(it, w)"
                             @toggle-watchlist="toggleWatchlistSymbol"
                           />
@@ -1229,7 +1306,7 @@ const App = {
                           <span class="wl-row-acts">
                             <button type="button" class="wl-pin-btn" title="置顶" aria-label="置顶"
                                     @click.stop="pinWatchlistSymbol(item)">↑</button>
-                            <button type="button" class="wl-del-btn" title="移出自选" aria-label="移出自选"
+                            <button type="button" class="wl-del-btn" title="移除" aria-label="移除"
                                     @click.stop="toggleWatchlistSymbol(item)">×</button>
                           </span>
                         </div>
@@ -1245,10 +1322,10 @@ const App = {
                           </span>
                           <span class="spacer"></span>
                           <div style="display:inline-flex;align-items:center;gap:3px">
-                            <button type="button" :class="['ft-chip', (w.config && w.config.showMa !== false) ? 'on' : '']" title="均线" @click="onUpdateWidgetConfig('dashboard', w.id, { showMa: w.config && w.config.showMa === false })">均线</button>
-                            <button type="button" :class="['ft-chip', (w.config && w.config.showBoll) ? 'on' : '']" title="布林带" @click="onUpdateWidgetConfig('dashboard', w.id, { showBoll: !(w.config && w.config.showBoll) })">BOLL</button>
-                            <button type="button" :class="['ft-chip', (w.config && w.config.showVol !== false) ? 'on' : '']" title="成交量" @click="onUpdateWidgetConfig('dashboard', w.id, { showVol: w.config && w.config.showVol === false })">量能</button>
-                            <button type="button" :class="['ft-chip', (w.config && w.config.showMarkers !== false) ? 'on' : '']" title="快讯事件打点" @click="onUpdateWidgetConfig('dashboard', w.id, { showMarkers: w.config && w.config.showMarkers === false })">事件</button>
+                            <button type="button" :class="['ft-chip', (w.config && w.config.showMa !== false) ? 'on' : '']" @click="onUpdateWidgetConfig('dashboard', w.id, { showMa: w.config && w.config.showMa === false })">均线</button>
+                            <button type="button" :class="['ft-chip', (w.config && w.config.showBoll) ? 'on' : '']" @click="onUpdateWidgetConfig('dashboard', w.id, { showBoll: !(w.config && w.config.showBoll) })">BOLL</button>
+                            <button type="button" :class="['ft-chip', (w.config && w.config.showVol !== false) ? 'on' : '']" @click="onUpdateWidgetConfig('dashboard', w.id, { showVol: w.config && w.config.showVol === false })">量能</button>
+                            <button type="button" :class="['ft-chip', (w.config && w.config.showMarkers !== false) ? 'on' : '']" @click="onUpdateWidgetConfig('dashboard', w.id, { showMarkers: w.config && w.config.showMarkers === false })">事件</button>
                           </div>
                         </div>
                         <div style="flex:1;min-height:0;position:relative">
@@ -1265,126 +1342,156 @@ const App = {
                   </div>
 
                   <!-- Sector Heatmap -->
-                  <div v-else-if="w.type === 'sector_heatmap'" class="ft-panel-body" style="padding:4px 6px;gap:4px;overflow:hidden">
-                    <div v-if="marketSectors.length" style="display:flex;align-items:center;gap:8px;font-size:10.5px;flex:none;padding:0 2px">
-                      <span class="ft-mono" style="color:var(--up);font-weight:700">涨 {{ marketSectors.filter(s => (s.pct || 0) > 0).length }}</span>
-                      <span class="ft-mono" style="color:var(--down);font-weight:700">跌 {{ marketSectors.filter(s => (s.pct || 0) < 0).length }}</span>
-                      <span v-if="marketSectorsMeta.source" class="hint ft-mono" style="font-size:10px">
-                        {{ marketSectorsMeta.source }}<template v-if="marketSectorsMeta.is_live && marketSectorsMeta.quote_time"> · 实时 {{ marketSectorsMeta.quote_time }}</template>
+                  <div v-else-if="w.type === 'sector_heatmap'" class="ft-panel-body" style="padding:6px 8px;gap:6px;overflow:hidden">
+                    <div v-if="marketSectors.length && (!w.config || w.config.showSummary !== false)" class="sh-meta-bar">
+                      <div class="sh-breadth-grp">
+                        <span class="ft-mono sh-up">↑ {{ marketSectors.filter(s => (s.pct || 0) > 0).length }}</span>
+                        <span class="sh-mini-bar">
+                          <span :style="{ width: Math.round((marketSectors.filter(s => (s.pct || 0) > 0).length / Math.max(1, marketSectors.length)) * 100) + '%', background: 'var(--up)' }"></span>
+                          <span :style="{ width: Math.round((marketSectors.filter(s => (s.pct || 0) < 0).length / Math.max(1, marketSectors.length)) * 100) + '%', background: 'var(--down)' }"></span>
+                        </span>
+                        <span class="ft-mono sh-dn">↓ {{ marketSectors.filter(s => (s.pct || 0) < 0).length }}</span>
+                      </div>
+                      <span v-if="marketSectorsMeta.source" class="sh-src ft-mono">
+                        {{ marketSectorsMeta.source }}<template v-if="marketSectorsMeta.is_live && marketSectorsMeta.quote_time"> · {{ marketSectorsMeta.quote_time }}</template>
                       </span>
-                      <span class="hint ft-mono" style="margin-left:auto">
-                        均幅 {{ ((marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length)).toFixed(2) }}%
+                      <span class="sh-avg ft-mono">
+                        <span class="hint">均幅</span>
+                        <b :style="{ color: (marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length) >= 0 ? 'var(--up)' : 'var(--down)' }">
+                          {{ (marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length) >= 0 ? '+' : '' }}{{ (marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length).toFixed(2) }}%
+                        </b>
                       </span>
                     </div>
                     <div v-if="marketSectors.length" style="flex:1;min-height:0;display:flex;position:relative">
-                      <sector-treemap :items="marketSectors" :theme="cfg.ui_theme" height="100%" @pick="onPickSector" />
+                      <sector-treemap :items="marketSectors" :config="w.config || {}" :theme="cfg.ui_theme" height="100%" @pick="onPickSector" />
                     </div>
-                    <div v-else class="hint" style="padding:18px;text-align:center">加载板块中…</div>
+                    <div v-else class="hint" style="padding:18px;text-align:center">加载中…</div>
                   </div>
 
                   <!-- Macro Yields & FX Matrix -->
-                  <div v-else-if="w.type === 'macro_curve'" class="ft-panel-body" style="padding:4px 8px;overflow-y:auto">
-                    <div v-if="macroSpreadSummary" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex:none;font-size:10.5px">
-                      <span class="ft-mono">
-                        <span class="hint">10Y-2Y: </span>
-                        <b :style="{ color: macroSpreadSummary.s10_2 < 0 ? 'var(--down)' : 'var(--up)' }">{{ macroSpreadSummary.s10_2 >= 0 ? '+' : '' }}{{ macroSpreadSummary.s10_2 }}bp</b>
-                      </span>
-                      <span :class="['div-tag', macroSpreadSummary.s10_2 < 0 ? 'high' : (macroSpreadSummary.s10_2 < 25 ? 'warn' : 'ok')]">
-                        {{ macroSpreadSummary.s10_2 < 0 ? '曲线倒挂' : (macroSpreadSummary.s10_2 < 25 ? '平坦' : '正常陡峭') }}
+                  <div v-else-if="w.type === 'macro_curve'" class="ft-panel-body" style="padding:6px 8px;gap:6px;overflow-y:auto">
+                    <div v-if="macroSpreadSummary" class="mc-spread-bar">
+                      <div class="mc-spread-kpi">
+                        <span class="mc-spread-lbl">10Y−2Y</span>
+                        <b class="ft-mono mc-spread-val" :style="{ color: macroSpreadSummary.s10_2 < 0 ? 'var(--down)' : 'var(--up)' }">
+                          {{ macroSpreadSummary.s10_2 >= 0 ? '+' : '' }}{{ macroSpreadSummary.s10_2 }}<span class="mc-spread-unit">bp</span>
+                        </b>
+                      </div>
+                      <span :class="['mc-spread-state', macroSpreadSummary.s10_2 < 0 ? 'high' : (macroSpreadSummary.s10_2 < 25 ? 'warn' : 'ok')]">
+                        {{ macroSpreadSummary.s10_2 < 0 ? '曲线倒挂' : (macroSpreadSummary.s10_2 < 25 ? '曲线平坦' : '正常陡峭') }}
                       </span>
                     </div>
                     <div v-if="macroData.treasury && macroData.treasury.rates && macroData.treasury.rates.length"
                          style="flex:1 1 110px;min-height:96px;display:flex;position:relative">
                       <yield-chart :rates="macroData.treasury.rates" :theme="cfg.ui_theme" height="100%" />
                     </div>
-                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:4px;flex:none">
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:5px;flex:none">
                       <div v-for="fx in macroFxGrid" :key="fx.pair"
-                           style="padding:4px 6px;border:1px solid var(--border);border-radius:3px;background:var(--background);min-width:0">
-                        <div class="ft-mono hint" style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="fx.pair">{{ fx.pair }}</div>
+                           style="padding:5px 7px;border:1px solid var(--fin-border);border-radius:6px;background:var(--fin-card-subtle);min-width:0">
+                        <div class="ft-mono hint" style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ fx.pair }}</div>
                         <div class="ft-mono" style="font-size:12px;font-weight:700;color:var(--foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ fx.val }}</div>
                       </div>
                     </div>
                   </div>
 
-                  <!-- Geopolitics Polymarket + PortWatch -->
-                  <div v-else-if="w.type === 'geo_odds'" class="ft-panel-body" style="padding:4px 8px;gap:5px">
-                    <div style="display:flex;align-items:center;gap:4px;flex:none;padding-bottom:3px;border-bottom:1px solid var(--border)">
-                      <button v-for="tg in [{id:'all',l:'全'},{id:'geopolitics',l:'地缘'},{id:'economy',l:'宏观'}]" :key="tg.id"
-                              type="button" :class="['ft-chip', ((w.config && w.config.tag) || 'all') === tg.id ? 'on' : '']"
-                              @click="onUpdateWidgetConfig('dashboard', w.id, { tag: tg.id })">{{ tg.l }}</button>
-                      <span class="hint ft-mono" style="margin-left:auto;font-size:10px">Polymarket</span>
+                  <!-- Geopolitics Polymarket -->
+                  <div v-else-if="w.type === 'geo_odds'" class="ft-panel-body pm-body">
+                    <div class="pm-bar">
+                      <div class="o2-text-tabs">
+                        <button v-for="tg in [{id:'all',l:'全部'},{id:'geopolitics',l:'地缘'},{id:'economy',l:'宏观'}]" :key="tg.id"
+                                type="button" :class="['o2-text-tab', ((w.config && w.config.tag) || 'all') === tg.id ? 'on' : '']"
+                                @click="onUpdateWidgetConfig('dashboard', w.id, { tag: tg.id })">{{ tg.l }}</button>
+                      </div>
+                      <span class="pm-src">Polymarket</span>
                     </div>
-                    <div style="flex:1;min-height:0;overflow-y:auto">
-                      <div v-for="ev in (geoData.events || []).filter(e => !w.config || !w.config.tag || w.config.tag === 'all' || e.tag === w.config.tag).slice(0, (w.config && Number(w.config.limit)) || 12)" :key="ev.id"
-                           style="display:flex;flex-direction:column;gap:3px;padding:4px 0;border-bottom:1px solid var(--border);cursor:pointer"
-                           @click="openNewsInBrowser(ev.url)">
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px">
-                          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--foreground)" :title="ev.title">{{ ev.title }}</span>
-                          <span class="ft-mono" style="font-weight:700;flex:none"
-                                :style="{ color: (ev.yes_pct || 0) >= 70 ? 'var(--down)' : ((ev.yes_pct || 0) >= 40 ? 'var(--warn)' : 'var(--primary)') }">
-                            {{ ev.yes_pct != null ? (ev.yes_pct + '%') : '-' }}
-                          </span>
+                    <div class="pm-list">
+                      <div v-for="ev in (geoData.events || []).filter(e => !w.config || !w.config.tag || w.config.tag === 'all' || e.tag === w.config.tag).slice(0, (w.config && Number(w.config.limit)) || 12)"
+                           :key="ev.id" class="pm-item">
+                        <div class="pm-head" @click="openNewsInBrowser(ev.url)" :title="geoTitle(ev)">
+                          <span class="pm-title">{{ geoTitle(ev) }}</span>
+                          <span class="pm-vol ft-mono">\${{ fmtCompact(ev.volume24h) }}</span>
                         </div>
-                        <div style="display:flex;align-items:center;gap:6px">
-                          <div style="flex:1;height:4px;background:var(--muted);border-radius:2px;overflow:hidden">
-                            <div :style="{ width: Math.min(100, ev.yes_pct || 0) + '%', height: '100%', background: (ev.yes_pct || 0) >= 70 ? '#ef4444' : ((ev.yes_pct || 0) >= 40 ? '#f59e0b' : 'var(--primary)') }"></div>
+                        <!-- Multi-outcome event: show explicit option labels + probability bars -->
+                        <div v-if="!ev.is_binary && ev.outcomes && ev.outcomes.length" class="pm-opts">
+                          <div v-for="(opt, oIdx) in ev.outcomes.slice(0, geoExpandedIds[ev.id] ? 5 : (isMaximized ? 3 : 2))"
+                               :key="ev.id + '-o-' + oIdx" class="pm-opt-row" @click="openNewsInBrowser(ev.url)">
+                            <div class="pm-opt-top">
+                              <span class="pm-opt-lbl" :title="opt.label_orig || opt.label">{{ geoOutcome(opt) }}</span>
+                              <span class="pm-opt-pct ft-mono"
+                                    :style="{ color: oIdx === 0 ? (opt.pct >= 65 ? 'var(--up)' : 'var(--fin-tint)') : 'var(--muted-foreground)' }">
+                                {{ opt.pct }}%
+                              </span>
+                            </div>
+                            <div class="pm-bar-track">
+                              <div class="pm-bar-fill"
+                                   :style="{ width: Math.max(1.5, Math.min(100, opt.pct || 0)) + '%', background: oIdx === 0 ? (opt.pct >= 65 ? 'var(--up)' : 'var(--fin-tint)') : 'var(--muted-foreground)', opacity: oIdx === 0 ? 0.85 : 0.35 }"></div>
+                            </div>
                           </div>
-                          <span class="ft-mono hint" style="font-size:10px">\${{ fmtCompact(ev.volume24h) }}</span>
+                          <button v-if="(ev.outcomes.length > (isMaximized ? 3 : 2)) || (ev.total_outcomes > ev.outcomes.length)"
+                                  type="button" class="pm-more-btn"
+                                  @click.stop="toggleGeoExpand(ev.id)">
+                            {{ geoExpandedIds[ev.id] ? '收起选项' : ('展开更多 · 共 ' + (ev.total_outcomes || ev.outcomes.length) + ' 项') }}
+                          </button>
+                        </div>
+                        <!-- Binary Yes/No event or legacy fallback -->
+                        <div v-else class="pm-opts">
+                          <div class="pm-opt-row" @click="openNewsInBrowser(ev.url)">
+                            <div class="pm-opt-top">
+                              <span class="pm-opt-lbl pm-bin-tag"
+                                    :title="ev.is_binary === true ? L('Binary: Yes', '二元预测：是') : L('Restart backend to load options', '需重启后端服务以加载多选项详情')">
+                                {{ ev.is_binary === true ? L('Yes', '是 (Yes)') : (geoTopOutcome(ev) || L('Leading Prob', '领先概率')) }}
+                              </span>
+                              <span class="pm-opt-pct ft-mono"
+                                    :style="{ color: (ev.yes_pct || 0) >= 65 ? 'var(--up)' : ((ev.yes_pct || 0) >= 35 ? '#d97706' : 'var(--fin-tint)') }">
+                                {{ ev.yes_pct != null ? (ev.yes_pct + '%') : '-' }}
+                              </span>
+                            </div>
+                            <div class="pm-bar-track">
+                              <div class="pm-bar-fill"
+                                   :style="{ width: Math.max(1.5, Math.min(100, ev.yes_pct || 0)) + '%', background: (ev.yes_pct || 0) >= 65 ? 'var(--up)' : ((ev.yes_pct || 0) >= 35 ? '#f59e0b' : 'var(--fin-tint)') }"></div>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>
                   </div>
 
-                  <!-- Panel A: 核心数据源与市场连接器紧凑表 -->
-                  <div v-else-if="w.type === 'connector_hub'" class="ft-panel-body" style="padding:3px 6px;gap:4px">
-                    <div style="display:flex;align-items:center;justify-content:space-between;font-size:10.5px;padding:2px 2px 4px;border-bottom:1px solid var(--border);flex:none">
-                      <span class="hint">连接器就绪</span>
-                      <span class="ft-mono" style="font-weight:700;color:var(--ok)">{{ readyConnectorCount }} / {{ (cfg.api_connectors || []).length }}</span>
+                  <!-- Connector Hub -->
+                  <div v-else-if="w.type === 'connector_hub'" class="ft-panel-body ch-body">
+                    <div class="ch-summary">
+                      <span class="ch-summary-lbl">数据连接器</span>
+                      <span class="ch-summary-val ft-mono">{{ readyConnectorCount }} / {{ (cfg.api_connectors || []).length }} 就绪</span>
                     </div>
-                    <div style="flex:1;min-height:0;overflow-y:auto">
-                      <table class="ft-table fixed">
-                        <thead>
-                          <tr><th style="width:46%">连接器</th><th style="width:28%">分类</th><th style="width:26%">状态</th></tr>
-                        </thead>
-                        <tbody>
-                          <tr v-for="c in (cfg.api_connectors || []).slice(0, 18)" :key="'dc-' + c.id"
-                              @click="jumpToConnectorSettings(c.id)">
-                            <td :title="c.name"><b>{{ c.name }}</b></td>
-                            <td style="color:var(--muted-foreground)" :title="c.category || 'other'">{{ c.category || 'other' }}</td>
-                            <td class="ft-mono">
-                              <span v-if="c.auth_type === 'none'" style="color:var(--ok)">● 免Key</span>
-                              <span v-else-if="c.api_key_set || c.api_secret_set" style="color:var(--ok)">● 已配</span>
-                              <span v-else style="color:var(--warn)">○ 待配</span>
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
+                    <div class="ch-list">
+                      <div v-for="c in (cfg.api_connectors || []).slice(0, 24)" :key="'dc-' + c.id"
+                           class="ch-row"
+                           @click="jumpToConnectorSettings(c.id)">
+                        <div class="ch-main">
+                          <span class="ch-name" :title="c.name">{{ c.name }}</span>
+                          <span class="ch-cat">{{ c.category || 'other' }}</span>
+                        </div>
+                        <span v-if="c.auth_type === 'none'" class="ch-status ok">直连</span>
+                        <span v-else-if="c.api_key_set || c.api_secret_set" class="ch-status blue">已配置</span>
+                        <span v-else class="ch-status muted">待配置</span>
+                      </div>
                     </div>
                   </div>
 
-                  <!-- Panel B: 实体热度与交互式共现网络 -->
+                  <!-- Entity Pulse -->
                   <div v-else-if="w.type === 'entity_pulse'" class="ft-panel-body ep-body">
                     <div class="ep-toolbar">
-                      <aui-highlight class="aui-hl-card-surface" mode="parent" container-class-name="ep-pills"
-                                     role="group" aria-label="统计时间窗"
-                                     :model-value="String(entityPulseHours)" :controlled-items="true" :click="false">
-                        <aui-highlight-item v-for="opt in [{ h: 24, l: '24h' }, { h: 168, l: '7天' }, { h: 720, l: '30天' }]"
-                                            :key="'eph-' + opt.h" :value="String(opt.h)" as-child>
-                          <button type="button"
-                                  :class="['ep-pill', entityPulseHours === opt.h ? 'on' : '']"
-                                  @click="setEntityPulseHours(opt.h)">{{ opt.l }}</button>
-                        </aui-highlight-item>
-                      </aui-highlight>
-                      <div class="ep-legend" title="节点与资产颜色代表利多/中性/利空，底图着色代表地缘冲突烈度">
-                        <span class="ep-leg-item"><span class="ep-dot" style="background:#059669"></span>利多</span>
-                        <span class="ep-leg-item"><span class="ep-dot" style="background:#2563eb"></span>中性</span>
-                        <span class="ep-leg-item"><span class="ep-dot" style="background:#dc2626"></span>利空/冲突</span>
+                      <div class="ep-pills" role="group" aria-label="统计时间窗">
+                        <button v-for="opt in [{ h: 24, l: '24H' }, { h: 168, l: '7D' }, { h: 720, l: '30D' }]"
+                                :key="'eph-' + opt.h" type="button"
+                                :class="['ep-pill', entityPulseHours === opt.h ? 'on' : '']"
+                                @click="setEntityPulseHours(opt.h)">{{ opt.l }}</button>
                       </div>
+                      <span class="hint ft-mono" style="font-size:10.5px">{{ newsEntities.length }} 实体</span>
                     </div>
 
                     <div v-if="!newsEntities.length && !(entityGraph.nodes && entityGraph.nodes.length)"
                          class="hint" style="flex:1;display:flex;align-items:center;justify-content:center;padding:18px 8px;text-align:center">
-                      {{ panelRefreshing.entity_pulse ? '正在加载全球情报态势图…' : '当前时间窗暂无实体数据' }}
+                      {{ panelRefreshing.entity_pulse ? '加载中…' : '暂无实体数据' }}
                     </div>
                     <div v-else :class="['ep-main', { 'is-max': isMaximized }]">
                       <div class="ep-graph-wrap">
@@ -1407,14 +1514,14 @@ const App = {
                         <table class="ep-table">
                           <colgroup>
                             <col />
-                            <col style="width:44px" />
-                            <col style="width:62px" />
-                            <col style="width:58px" />
+                            <col style="width:42px" />
+                            <col style="width:56px" />
+                            <col style="width:54px" />
                           </colgroup>
                           <thead>
                             <tr>
                               <th>实体</th>
-                              <th style="text-align:center">类型</th>
+                              <th style="text-align:center">类别</th>
                               <th style="text-align:right">提及</th>
                               <th style="text-align:right">情绪</th>
                             </tr>
@@ -1426,32 +1533,15 @@ const App = {
                                 @mouseleave="entityHoverId === ent.id && (entityHoverId = null)"
                                 @click="openEntityDossier(ent.canonical_name)">
                               <td>
-                                <div class="ep-name-cell" :title="ent.canonical_name">
-                                  <span class="ep-dot"
-                                        :style="{ background: ent.net_sentiment > 0.08 ? '#10b981' : (ent.net_sentiment < -0.08 ? '#ef4444' : '#3b82f6') }"></span>
-                                  <span class="ep-name-txt">{{ ent.canonical_name }}</span>
-                                </div>
+                                <span class="ep-name-txt" :title="entityName(ent)">{{ entityName(ent) }}</span>
                               </td>
                               <td style="text-align:center">
-                                <span :class="['ep-type-tag', entityTypeMeta(ent.entity_type).cls]"
-                                      :title="entityTypeMeta(ent.entity_type).title">{{ entityTypeMeta(ent.entity_type).label }}</span>
+                                <span class="ep-type-ico" :class="entityTypeMeta(ent.entity_type).cls" :title="entityTypeMeta(ent.entity_type).title" v-html="entityTypeMeta(ent.entity_type).icon"></span>
                               </td>
-                              <td class="ft-mono">
-                                <div class="ep-mentions-cell">
-                                  <span>{{ ent.mentions }}</span>
-                                  <div class="ep-heat-track">
-                                    <div class="ep-heat-fill"
-                                         :style="{
-                                           transform: 'translateX(' + (Math.max(8, Math.round((Number(ent.mentions) || 0) / entityMaxMentions * 100)) - 100) + '%)',
-                                           background: ent.net_sentiment > 0.08 ? '#10b981' : (ent.net_sentiment < -0.08 ? '#ef4444' : '#3b82f6'),
-                                         }"></div>
-                                  </div>
-                                </div>
-                              </td>
-                              <td class="ft-mono" style="text-align:right">
-                                <span :class="['ep-sent-pill', ent.net_sentiment > 0.08 ? 'up' : (ent.net_sentiment < -0.08 ? 'down' : 'flat')]">
-                                  {{ ent.net_sentiment > 0 ? '+' : '' }}{{ Number(ent.net_sentiment || 0).toFixed(2) }}
-                                </span>
+                              <td class="ft-mono" style="text-align:right">{{ ent.mentions }}</td>
+                              <td class="ft-mono" style="text-align:right;font-weight:600"
+                                  :style="{ color: ent.net_sentiment > 0.08 ? 'var(--up)' : (ent.net_sentiment < -0.08 ? 'var(--down)' : 'var(--muted-foreground)') }">
+                                {{ ent.net_sentiment > 0 ? '+' : '' }}{{ Number(ent.net_sentiment || 0).toFixed(2) }}
                               </td>
                             </tr>
                           </tbody>
@@ -1460,21 +1550,21 @@ const App = {
                     </div>
                   </div>
 
-                  <!-- Panel C: 情报情绪与风险温度计 -->
+                  <!-- Sentiment Gauge -->
                   <div v-else-if="w.type === 'sentiment_gauge'" class="ft-panel-body sg-layout">
                     <div class="sg-dial">
                       <svg viewBox="0 0 220 118" preserveAspectRatio="xMidYMid meet" style="width:min(100%, 210px);height:auto;max-height:122px">
-                        <path d="M 20 100 A 90 90 0 0 1 200 100" fill="none" stroke="var(--muted)" stroke-width="14" stroke-linecap="round" />
-                        <path d="M 20 100 A 90 90 0 0 1 200 100" fill="none" :stroke="sentimentGauge.color" stroke-width="14" stroke-linecap="round"
+                        <path d="M 20 100 A 90 90 0 0 1 200 100" fill="none" stroke="var(--fin-seg-bg)" stroke-width="13" stroke-linecap="round" />
+                        <path d="M 20 100 A 90 90 0 0 1 200 100" fill="none" :stroke="sentimentGauge.color" stroke-width="13" stroke-linecap="round"
                               :stroke-dasharray="sentimentGauge.dash" />
                         <text x="110" y="78" text-anchor="middle" font-size="24" font-weight="700" fill="var(--foreground)">{{ sentimentGauge.score }}</text>
-                        <text x="110" y="96" text-anchor="middle" font-size="10.5" font-weight="700" :fill="sentimentGauge.color">{{ sentimentGauge.label }}</text>
+                        <text x="110" y="96" text-anchor="middle" font-size="11" font-weight="600" :fill="sentimentGauge.color">{{ sentimentGauge.label }}</text>
                       </svg>
                     </div>
                     <div class="sg-bars">
                       <div v-for="row in sentimentSignals" :key="row.label" style="display:flex;align-items:center;gap:6px">
                         <span style="width:68px;flex:none;color:var(--muted-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ row.label }}</span>
-                        <div style="flex:1;min-width:0;height:6px;background:var(--muted);border-radius:2px;overflow:hidden">
+                        <div style="flex:1;min-width:0;height:5px;background:var(--fin-seg-bg);border-radius:2.5px;overflow:hidden">
                           <div :style="{ width: row.pct + '%', height: '100%', background: row.color }"></div>
                         </div>
                         <span class="ft-mono" style="width:38px;flex:none;text-align:right">{{ row.val }}</span>
@@ -1482,49 +1572,61 @@ const App = {
                     </div>
                   </div>
 
-                  <!-- Panel D: 实时多语种情报流（支持单卡独立语种与情绪过滤） -->
-                  <div v-else-if="w.type === 'live_wire'" class="ft-panel-body" style="padding:4px 6px;gap:4px">
-                    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-bottom:4px;border-bottom:1px solid var(--border);flex:none">
+                  <!-- Live Wire -->
+                  <div v-else-if="w.type === 'live_wire'" class="ft-panel-body" style="padding:5px 8px;gap:4px">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-bottom:5px;border-bottom:1px solid var(--fin-hairline);flex:none">
                       <div class="news-lang-pills">
-                        <button v-for="lg in [{id:'all',l:'全'},{id:'zh',l:'中'},{id:'en',l:'英'},{id:'ru',l:'俄'},{id:'ja',l:'日'}]" :key="lg.id"
+                        <button v-for="lg in [{id:'all',l:L('All','全部')},{id:'zh',l:L('ZH','中')},{id:'en',l:L('EN','英')},{id:'ru',l:L('RU','俄')},{id:'ja',l:L('JA','日')}]" :key="lg.id"
                                 type="button" :class="['news-pill-btn', liveWireLang(w) === lg.id ? 'on' : '']"
                                 @click="setLiveWireLang('dashboard', w, lg.id)">{{ lg.l }}</button>
                       </div>
                       <div class="news-lang-pills">
-                        <button v-for="st in [{id:'all',l:'全情'},{id:'bullish',l:'多'},{id:'bearish',l:'空'}]" :key="st.id"
+                        <button v-for="st in [{id:'all',l:'全部'},{id:'bullish',l:'利多'},{id:'bearish',l:'利空'}]" :key="st.id"
                                 type="button" :class="['news-pill-btn', ((w.config && w.config.sentiment) || 'all') === st.id ? 'on' : '']"
                                 @click="onUpdateWidgetConfig('dashboard', w.id, { sentiment: st.id })">{{ st.l }}</button>
                       </div>
                       <span class="spacer"></span>
-                      <span class="hint ft-mono">{{ liveWireItemsFor(w).length }} / {{ newsStatus.items_total || 0 }} 条</span>
+                      <span class="hint ft-mono">{{ liveWireItemsFor(w).length }} / {{ newsStatus.items_total || 0 }}</span>
                     </div>
                     <div style="flex:1;min-height:0;overflow-y:auto">
                       <o2-empty v-if="!liveWireItemsFor(w).length" description="暂无快讯" />
                       <div v-for="it in liveWireItemsFor(w)" :key="'dw-' + w.id + '-' + it.id"
-                           style="display:grid;grid-template-columns:46px 28px 16px minmax(0,1fr) auto;align-items:center;gap:6px;padding:4px 4px;border-bottom:1px solid var(--border);font-size:12px;cursor:pointer"
+                           style="display:grid;grid-template-columns:76px minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 2px;border-bottom:1px solid var(--fin-hairline);font-size:12px;cursor:pointer"
                            @click="tab = 'news'; selectNewsItem(it)">
                         <span class="ft-mono hint">{{ formatNewsTime(it.published_at) }}</span>
-                        <span :class="['news-lang-badge', it.lang]" style="text-align:center">{{ it.lang }}</span>
-                        <span :style="{ color: it.sentiment === 'bullish' ? 'var(--up)' : (it.sentiment === 'bearish' ? 'var(--down)' : 'var(--muted-foreground)') }">
-                          {{ it.sentiment === 'bullish' ? '▲' : (it.sentiment === 'bearish' ? '▼' : '•') }}
-                        </span>
-                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--foreground)">
-                          {{ it.title_zh || it.title_orig }}
+                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--foreground)"
+                              :style="{ fontWeight: !it.read ? 600 : 400 }">
+                          {{ newsTitle(it) }}
                         </span>
                         <span class="hint lw-row-src" style="font-size:10.5px;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ it.feed_name }}</span>
                       </div>
                     </div>
                   </div>
 
-                  <!-- Panel E: 24h 情报简报 -->
-                  <div v-else-if="w.type === 'desk_note'" class="ft-panel-body">
-                    <div v-if="newsBriefLoading" class="hint">生成中…</div>
-                    <div v-else-if="newsBriefText" class="answer-text" style="font-size:12px;line-height:1.55;overflow-wrap:anywhere"
-                         v-html="renderAnswer(newsBriefText, { sources: [] })"></div>
-                    <div v-else style="display:flex;align-items:center;justify-content:center;flex:1">
-                      <button type="button" class="ft-btn on" @click="loadNewsBrief(true)">
-                        <span class="nav-ico" v-html="ICO.brief" style="width:12px;height:12px"></span>
-                        <span>生成简报</span>
+                  <!-- 24h Desk Note -->
+                  <div v-else-if="w.type === 'desk_note'" class="ft-panel-body dn-body">
+                    <div v-if="newsBriefLoading" class="dn-skel">
+                      <div class="dn-skel-head">正在提炼 24H 全球情报主线…</div>
+                      <div class="dn-skel-line w-85"></div>
+                      <div class="dn-skel-line w-100"></div>
+                      <div class="dn-skel-line w-70"></div>
+                      <div class="dn-skel-sep"></div>
+                      <div class="dn-skel-line w-92"></div>
+                      <div class="dn-skel-line w-60"></div>
+                    </div>
+                    <div v-else-if="newsBriefText" class="dn-content-wrap">
+                      <div class="answer-text dn-prose"
+                           v-html="renderAnswer(newsBriefText, { sources: [], _noCite: true })"></div>
+                      <div v-if="newsBriefMeta && (newsBriefMeta.included_modules || []).length"
+                           class="dn-ctx-foot"
+                           :title="'已融合看板模块：' + newsBriefMeta.included_modules.join(' · ') + ' + 基础盘面/自选/24H快讯'">
+                        <span>已同步「{{ newsBriefMeta.workspace_name || '当前看板' }}」{{ newsBriefMeta.included_modules.length }} 个模块 + 基础盘面</span>
+                      </div>
+                    </div>
+                    <div v-else class="dn-empty">
+                      <div class="hint" style="font-size:12px">暂无 24H 全球交易简报</div>
+                      <button type="button" class="ft-btn on" style="height:28px;padding:0 14px" @click="loadNewsBrief(true)">
+                        <span>立即生成</span>
                       </button>
                     </div>
                   </div>
@@ -1536,6 +1638,7 @@ const App = {
                                   :overview="marketOverview" :macro="macroData" :geo="geoData"
                                   :movers="marketMovers" :news-status="newsStatus" :news-items="newsItems"
                                   @pick-symbol="openMarketDetail"
+                                  @pick-marker="onPickKlineNewsMarker"
                                   @ask-ai="onAskAiFromWidget"
                                   @update-thumb="onUpdateCustomThumb"
                                   @update-config="(patch) => onUpdateWidgetConfig('dashboard', w.id, patch)"
@@ -1543,25 +1646,24 @@ const App = {
                   </div>
 
                   <div v-else class="ft-panel-body" style="justify-content:center;align-items:center">
-                    <span class="hint">未识别的模块类型：{{ w.type }}</span>
+                    <span class="hint">{{ w.type }}</span>
                   </div>
                 </template>
               </free-grid>
             </div>
 
-            <!-- 可拖拽分栏条 + 右侧可折叠态势窄栏 -->
             <split-resizer v-if="dashPulseOpen" direction="v" :reverse="true"
                            v-model="dashPulseWidth" :min="196" :max="480"
                            @commit="saveDashboardLayoutDebounced" />
             <aside v-if="dashPulseOpen" class="ft-pulse-rail" :style="{ width: dashPulseWidth + 'px' }">
-              <div class="ft-pulse-sec" style="background:var(--muted)">
+              <div class="ft-pulse-sec" :title="'近 ' + (newsStatus.net_tone_window || '24h').toUpperCase() + ' 按事件重要性加权统计（有效样本 ' + (newsStatus.net_tone_samples || 0) + ' 条）'">
                 <div class="ft-pulse-lbl">
-                  <span>情绪指数</span>
-                  <span class="ft-mono">{{ sentimentGauge.label }}</span>
+                  <span>情绪指数 <span class="ft-mono" style="font-size:10px;opacity:.65;margin-left:3px">{{ (newsStatus.net_tone_window || '24h').toUpperCase() }}</span></span>
+                  <span :style="{ color: sentimentGauge.color }">{{ sentimentGauge.label }}</span>
                 </div>
                 <div style="display:flex;align-items:baseline;justify-content:space-between">
                   <span class="ft-mono" style="font-size:20px;font-weight:700;color:var(--foreground)">
-                    {{ sentimentGauge.score }}<span style="font-size:12px;color:var(--muted-foreground)">/100</span>
+                    {{ sentimentGauge.score }}<span style="font-size:12px;font-weight:400;color:var(--muted-foreground)"> / 100</span>
                   </span>
                   <span class="ft-mono hint">{{ newsStatus.net_tone >= 0 ? '+' : '' }}{{ newsStatus.net_tone || 0 }}</span>
                 </div>
@@ -1571,19 +1673,10 @@ const App = {
               </div>
 
               <div class="ft-pulse-sec">
-                <div class="ft-pulse-lbl"><span>语种分布</span><span class="ft-mono">{{ (newsStatus.by_lang && newsStatus.by_lang.zh) || 0 }}/{{ (newsStatus.by_lang && newsStatus.by_lang.en) || 0 }}/{{ (newsStatus.by_lang && newsStatus.by_lang.ru) || 0 }}</span></div>
-                <div class="ft-breadth-bar">
-                  <div :style="{ width: langPct('zh') + '%', background: '#3b82f6' }"></div>
-                  <div :style="{ width: langPct('en') + '%', background: '#10b981' }"></div>
-                  <div :style="{ width: langPct('ru') + '%', background: '#f59e0b' }"></div>
-                </div>
-              </div>
-
-              <div class="ft-pulse-sec">
                 <div class="ft-pulse-lbl"><span>热门实体</span><span class="ft-mono">{{ newsStatus.entities_total || 0 }}</span></div>
                 <div v-for="ent in newsEntities.slice(0, 6)" :key="'pe-' + ent.id"
                      class="ft-mkt-row" style="cursor:pointer" @click="openEntityDossier(ent.canonical_name)">
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--foreground)">{{ ent.canonical_name }}</span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--foreground)">{{ entityName(ent) }}</span>
                   <span class="ft-mono" :style="{ color: ent.net_sentiment > 0 ? 'var(--up)' : (ent.net_sentiment < 0 ? 'var(--down)' : 'var(--muted-foreground)') }">
                     {{ ent.mentions }}
                   </span>
@@ -1595,7 +1688,7 @@ const App = {
                 <div v-for="mk in marketHours" :key="mk.code" class="ft-mkt-row ft-mono">
                   <span style="font-weight:600;color:var(--foreground)">{{ mk.code }}</span>
                   <span :style="{ color: mk.open ? 'var(--up)' : 'var(--muted-foreground)' }">
-                    ● {{ mk.detail }}
+                    {{ mk.detail }}
                   </span>
                 </div>
               </div>
@@ -1603,31 +1696,19 @@ const App = {
           </div>
 
           <div class="ft-statusbar ft-mono">
-            <span>行情 {{ (marketOverview.stats && marketOverview.stats.total) || 0 }} · 订阅源 {{ newsStatus.feeds_enabled || 0 }}/{{ newsStatus.feeds_total || 0 }} · 未读 {{ newsStatus.unread || 0 }}</span>
-            <span>{{ dashboardLayout.locked ? '布局已锁定' : '自由编辑中' }}</span>
+            <span>{{ L('Quotes ', '行情 ') + ((marketOverview.stats && marketOverview.stats.total) || 0) + L(' · Feeds ', ' · 订阅源 ') + (newsStatus.feeds_enabled || 0) + '/' + (newsStatus.feeds_total || 0) + L(' · Unread ', ' · 未读 ') + (newsStatus.unread || 0) }}</span>
+            <span>{{ dashboardLayout.locked ? L('Locked', '锁定') : L('Editing', '编辑中') }}</span>
           </div>
-        </div>
-      </template>
+          </template>
 
-      <!-- 行情终端主页面：24列自由拖拽 & 无级缩放工作台 -->
-      <template v-if="tab === 'markets'">
-        <div class="mk-shell">
-          <div class="ft-cmdbar">
-            <symbol-picker
-              mode="add"
-              :watchlist="marketOverview.watchlist"
-              compact
-              width="176px"
-              placeholder="搜股票/代码/加自选…"
-              @pick="selectMarketSymbol"
-              @toggle-watchlist="toggleWatchlistSymbol"
-            />
-            <span class="ft-sep"></span>
-            <div class="ws-tab-strip" role="tablist" aria-label="行情工作区">
+          <!-- 内嵌行情页（作为看板独立一页，完整保留多市场视图与详情检查器） -->
+          <div v-else-if="marketsAlive" class="mk-embedded">
+          <div class="mk-subbar">
+            <div class="mk-subtabs" role="tablist" :aria-label="L('Market Views', '行情工作区')">
               <div v-for="ws in (marketLayout.workspaces || [])" :key="ws.id"
                    role="tab" tabindex="0" :aria-selected="marketLayout.activeWorkspace === ws.id"
-                   :class="['ws-tab', marketLayout.activeWorkspace === ws.id ? 'on' : '']"
-                   title="双击重命名"
+                   :title="ws.name"
+                   :class="['mk-subtab', marketLayout.activeWorkspace === ws.id ? 'on' : '']"
                    @click="switchMarketWorkspace(ws.id)"
                    @keydown.enter.prevent="switchMarketWorkspace(ws.id)">
                 <input v-if="editingWsKey === 'mkt:' + ws.id"
@@ -1643,47 +1724,26 @@ const App = {
                         type="button" class="ws-tab-del" title="删除工作区" aria-label="删除工作区"
                         @click.stop="deleteMarketWorkspaceById(ws.id)">×</button>
               </div>
-              <button type="button" class="ft-icon-btn" style="width:24px;height:24px" title="新建工作区" aria-label="新建工作区"
-                      @click="createMarketWorkspace()" v-html="ICO.plus"></button>
+              <button type="button" class="mk-subtab-add" :title="L('New Market View', '新建行情视图')" @click="createMarketWorkspace()">
+                <span v-html="ICO.plus"></span>
+              </button>
             </div>
-            <span class="ft-sep"></span>
-            <div class="ft-tools-group">
-              <button type="button" class="ft-badge-mini primary" title="打开模块库 / 自定义模块" aria-label="打开模块库"
-                      @click="openWidgetGallery('markets')">
-                <span v-html="ICO.plus" style="display:inline-flex"></span>
-                <span>模块库</span>
-              </button>
-              <button type="button"
-                      :class="['ft-badge-mini', !marketLayout.locked ? 'warn' : '']"
-                      :aria-pressed="!marketLayout.locked"
-                      :title="marketLayout.locked ? '解锁编辑布局' : '完成并锁定布局'"
-                      @click="toggleMarketLock()">
-                <span v-html="marketLayout.locked ? ICO.lock : ICO.unlock" style="display:inline-flex"></span>
-                <span>{{ marketLayout.locked ? '编辑' : '完成' }}</span>
-              </button>
-              <button type="button" :class="['ft-icon-btn', mktCompact ? 'on' : '']"
-                      :aria-pressed="mktCompact" title="紧凑间距" aria-label="切换紧凑间距"
-                      @click="mktCompact = !mktCompact" v-html="ICO.compact"></button>
-              <button type="button" :class="['ft-icon-btn', mktDetailOpen ? 'on' : '']"
-                      :aria-pressed="mktDetailOpen" title="详情侧栏" aria-label="切换详情侧栏"
-                      @click="mktDetailOpen = !mktDetailOpen" v-html="ICO.panelRight"></button>
-              <span class="ft-sep"></span>
-              <button type="button" class="ft-icon-btn" title="布局管理" aria-label="布局管理"
-                      @click="mktCustomizeOpen = true" v-html="ICO.layers"></button>
-              <button type="button" :class="['ft-icon-btn', marketLoading ? 'on' : '']" title="刷新行情" aria-label="刷新行情"
-                      @click="loadMarketOverview(true); loadMarketKline(mktSelectedSecid, true); loadMarketSectors(true); loadMarketMovers(true)" v-html="ICO.reload"></button>
+            <div class="mk-subbar-stats ft-mono">
+              <span>{{ L('Total', '共') }} {{ (marketOverview.stats && marketOverview.stats.total) || 0 }}</span>
+              <span style="color:var(--up)">▲ {{ (marketOverview.stats && marketOverview.stats.up) || 0 }}</span>
+              <span style="color:var(--down)">▼ {{ (marketOverview.stats && marketOverview.stats.down) || 0 }}</span>
             </div>
           </div>
 
-          <!-- KPI Ribbon (10 cards with 5D sparkline) -->
+          <!-- KPI Cards (Apple Stocks Ribbon) -->
           <div class="mk-ribbon">
             <div v-for="card in (marketOverview.ribbon || [])" :key="'rk-' + card.secid"
                  :class="['mk-kpi', mktSelectedSecid === card.secid ? 'on' : '']"
                  @click="selectMarketSymbol(card)">
               <div class="mk-kpi-top">
                 <span>{{ card.symbol }}</span>
-                <span :style="{ color: (card.pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">
-                  {{ (card.pct || 0) >= 0 ? '▲' : '▼' }} {{ fmtPct(card.pct) }}
+                <span class="ft-mono" :style="{ color: (card.pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">
+                  {{ fmtPct(card.pct) }}
                 </span>
               </div>
               <div class="mk-kpi-price ft-mono">
@@ -1702,57 +1762,51 @@ const App = {
                 :items="activeMarketWidgets"
                 :cols="24"
                 :row-height="mktCompact ? 22 : 26"
-                :gap="mktCompact ? 4 : 6"
+                :gap="mktCompact ? 4 : 8"
                 :locked="!!marketLayout.locked"
                 v-model:maximized-id="mktMaximizedId"
                 @layout-commit="saveMarketLayoutDebounced"
               >
                 <template #item="{ widget: w, isMaximized, toggleMaximize, startDrag }">
-                  <div class="ft-panel-head"
-                       :title="marketLayout.locked ? '双击放大' : '拖动调整位置，双击放大'"
+                  <div class="ft-panel-head" :data-wtype="w.type"
                        @pointerdown="startDrag($event)"
                        @dblclick="toggleMaximize()">
                     <div class="ft-panel-title">
-                      <span class="ft-badge-sq">{{ (mktWidgetMeta(w.type) && mktWidgetMeta(w.type).badge) || (w.title || 'M').slice(0, 1) }}</span>
-                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ w.title }}</span>
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ displayWidgetTitle(w) }}</span>
                     </div>
                     <div style="display:flex;align-items:center;gap:3px;flex:none" @dblclick.stop>
                       <template v-if="w.type === 'kline_main'">
-                        <div class="wl-head-extra" style="display:inline-flex;gap:2px;margin-right:2px">
-                          <button v-for="iv in ['1d','1w','1M']" :key="'mkwiv-' + w.id + '-' + iv" type="button"
-                                  :class="['ft-btn', getMktWidgetInterval(w) === iv ? 'on' : '']"
-                                  style="height:18px;padding:0 5px;font-size:10px"
-                                  @click.stop="setMktWidgetInterval(w, iv)">{{ iv.toUpperCase() }}</button>
+                        <div class="wl-head-extra o2-text-tabs" style="margin-right:4px">
+                          <button v-for="iv in ['5m','15m','60m','1d','1w','1M']" :key="'mkwiv-' + w.id + '-' + iv" type="button"
+                                  :class="['o2-text-tab', getMktWidgetInterval(w) === iv ? 'on' : '']"
+                                  @click.stop="setMktWidgetInterval(w, iv)">{{ iv === '1M' ? '1M' : iv.toUpperCase() }}</button>
                         </div>
                         <button type="button" class="ft-ico-btn" title="AI 研判" aria-label="AI 研判"
                                 @click.stop="askAiAboutSymbol(getMktKlineData(w) || { secid: (w.config && w.config.secid) || mktSelectedSecid, name: (w.config && w.config.secidName) || mktSelectedName })"
-                                v-html="ICO.robot"></button>
+                                v-html="ICO.sparkle"></button>
                       </template>
                       <template v-else-if="w.type === 'sector_heatmap'">
                         <button type="button"
                                 :class="['ft-ico-btn', panelRefreshing.mkt_sector_heatmap ? 'is-spinning' : (panelJustRefreshed.mkt_sector_heatmap ? 'is-done' : '')]"
                                 :disabled="!!panelRefreshing.mkt_sector_heatmap"
-                                :title="panelRefreshing.mkt_sector_heatmap ? '正在刷新…' : ('刷新板块' + (panelRefreshedAt.mkt_sector_heatmap ? '（上次 ' + panelRefreshedAt.mkt_sector_heatmap + '）' : ''))"
-                                aria-label="刷新板块"
-                                @click.stop="refreshPanel('mkt_sector_heatmap', () => loadMarketSectors(true), { successText: '板块热力图已刷新' })"
+                                title="刷新" aria-label="刷新"
+                                @click.stop="refreshPanel('mkt_sector_heatmap', () => loadMarketSectors(true), { successText: '已刷新' })"
                                 v-html="panelJustRefreshed.mkt_sector_heatmap ? ICO.check : ICO.reload"></button>
                       </template>
                       <template v-else-if="w.type === 'macro_curve'">
                         <button type="button"
                                 :class="['ft-ico-btn', panelRefreshing.mkt_macro_curve ? 'is-spinning' : (panelJustRefreshed.mkt_macro_curve ? 'is-done' : '')]"
                                 :disabled="!!panelRefreshing.mkt_macro_curve"
-                                :title="panelRefreshing.mkt_macro_curve ? '正在刷新…' : ('刷新宏观' + (panelRefreshedAt.mkt_macro_curve ? '（上次 ' + panelRefreshedAt.mkt_macro_curve + '）' : ''))"
-                                aria-label="刷新宏观"
-                                @click.stop="refreshPanel('mkt_macro_curve', () => loadMacroData(true), { successText: '宏观利率与汇率已刷新' })"
+                                title="刷新" aria-label="刷新"
+                                @click.stop="refreshPanel('mkt_macro_curve', () => loadMacroData(true), { successText: '已刷新' })"
                                 v-html="panelJustRefreshed.mkt_macro_curve ? ICO.check : ICO.reload"></button>
                       </template>
                       <template v-else-if="w.type === 'geo_odds'">
                         <button type="button"
                                 :class="['ft-ico-btn', panelRefreshing.mkt_geo_odds ? 'is-spinning' : (panelJustRefreshed.mkt_geo_odds ? 'is-done' : '')]"
                                 :disabled="!!panelRefreshing.mkt_geo_odds"
-                                :title="panelRefreshing.mkt_geo_odds ? '正在刷新…' : ('刷新地缘' + (panelRefreshedAt.mkt_geo_odds ? '（上次 ' + panelRefreshedAt.mkt_geo_odds + '）' : ''))"
-                                aria-label="刷新地缘"
-                                @click.stop="refreshPanel('mkt_geo_odds', () => loadGeoData(true), { successText: '地缘预期概率已刷新' })"
+                                title="刷新" aria-label="刷新"
+                                @click.stop="refreshPanel('mkt_geo_odds', () => loadGeoData(true), { successText: '已刷新' })"
                                 v-html="panelJustRefreshed.mkt_geo_odds ? ICO.check : ICO.reload"></button>
                       </template>
                       <template v-else-if="w.type === 'live_wire'">
@@ -1762,23 +1816,22 @@ const App = {
                         <button type="button"
                                 :class="['ft-ico-btn', panelRefreshing[w.type] ? 'is-spinning' : (panelJustRefreshed[w.type] ? 'is-done' : '')]"
                                 :disabled="!!panelRefreshing[w.type]"
-                                :title="panelRefreshing[w.type] ? '正在刷新…' : ('刷新异动' + (panelRefreshedAt[w.type] ? '（上次 ' + panelRefreshedAt[w.type] + '）' : ''))"
-                                aria-label="刷新异动"
-                                @click.stop="refreshPanel(w.type, () => loadMarketMovers(true), { successText: '涨跌异动已刷新' })"
+                                title="刷新" aria-label="刷新"
+                                @click.stop="refreshPanel(w.type, () => loadMarketMovers(true), { successText: '已刷新' })"
                                 v-html="panelJustRefreshed[w.type] ? ICO.check : ICO.reload"></button>
                       </template>
                       <span v-else-if="w.type === 'watchlist'" class="ft-mono hint" style="font-size:10.5px;margin-right:2px">{{ (marketOverview.watchlist || []).length }}</span>
                       <span v-else-if="w.type.startsWith('panel_')" class="ft-mono hint" style="font-size:10.5px;margin-right:2px">{{ (marketPanelItems(w) || []).length }}</span>
-                      <button type="button" class="ft-ico-btn" title="自定义模块与叠层" aria-label="自定义模块与叠层"
+                      <button type="button" class="ft-ico-btn" title="模块设置" aria-label="模块设置"
                               @click.stop="openWidgetConfig('markets', w)" v-html="ICO.settings"></button>
                       <button type="button" class="ft-ico-btn" :title="isMaximized ? '还原' : '放大'" :aria-label="isMaximized ? '还原' : '放大'"
                               @click.stop="toggleMaximize()" v-html="isMaximized ? ICO.minimize : ICO.maximize"></button>
-                      <button v-if="!marketLayout.locked" type="button" class="ft-ico-btn danger" title="移除模块" aria-label="移除模块"
+                      <button v-if="!marketLayout.locked" type="button" class="ft-ico-btn danger" title="移除" aria-label="移除"
                               @click.stop="removeMarketWidget(w.id)" v-html="ICO.close"></button>
                     </div>
                   </div>
 
-                  <!-- 内嵌 K-Line 自由模块（支持单卡独立搜股锁定标的、叠层与多条预警线） -->
+                  <!-- K-Line Main -->
                   <div v-if="w.type === 'kline_main'" class="ft-panel-body" style="padding:4px 8px;overflow:hidden">
                     <div class="wl-chart-head">
                       <symbol-picker
@@ -1790,7 +1843,7 @@ const App = {
                         @pick="(it) => setMktWidgetSymbol(w, it)"
                         @toggle-watchlist="toggleWatchlistSymbol"
                       />
-                      <button v-if="w.config && w.config.secid" type="button" class="ft-chip" title="恢复跟随当前点击标的"
+                      <button v-if="w.config && w.config.secid" type="button" class="ft-chip"
                               @click="clearMktWidgetSymbol(w)">跟随</button>
                       <span v-if="getMktKlineData(w) && getMktKlineData(w).price != null" class="ft-mono" style="font-weight:700">
                         {{ fmtPrice(getMktKlineData(w).price) }}
@@ -1798,10 +1851,10 @@ const App = {
                       </span>
                       <span class="spacer"></span>
                       <div style="display:inline-flex;align-items:center;gap:3px">
-                        <button type="button" :class="['ft-chip', !(w.config && w.config.showMa === false) ? 'on' : '']" title="均线" @click="onUpdateWidgetConfig('markets', w.id, { showMa: w.config && w.config.showMa === false })">均线</button>
-                        <button type="button" :class="['ft-chip', !!(w.config && w.config.showBoll) ? 'on' : '']" title="布林带" @click="onUpdateWidgetConfig('markets', w.id, { showBoll: !(w.config && w.config.showBoll) })">BOLL</button>
-                        <button type="button" :class="['ft-chip', !(w.config && w.config.showVol === false) ? 'on' : '']" title="成交量" @click="onUpdateWidgetConfig('markets', w.id, { showVol: w.config && w.config.showVol === false })">量能</button>
-                        <button type="button" :class="['ft-chip', !(w.config && w.config.showMarkers === false) ? 'on' : '']" title="快讯事件打点" @click="onUpdateWidgetConfig('markets', w.id, { showMarkers: w.config && w.config.showMarkers === false })">事件</button>
+                        <button type="button" :class="['ft-chip', !(w.config && w.config.showMa === false) ? 'on' : '']" @click="onUpdateWidgetConfig('markets', w.id, { showMa: w.config && w.config.showMa === false })">均线</button>
+                        <button type="button" :class="['ft-chip', !!(w.config && w.config.showBoll) ? 'on' : '']" @click="onUpdateWidgetConfig('markets', w.id, { showBoll: !(w.config && w.config.showBoll) })">BOLL</button>
+                        <button type="button" :class="['ft-chip', !(w.config && w.config.showVol === false) ? 'on' : '']" @click="onUpdateWidgetConfig('markets', w.id, { showVol: w.config && w.config.showVol === false })">量能</button>
+                        <button type="button" :class="['ft-chip', !(w.config && w.config.showMarkers === false) ? 'on' : '']" @click="onUpdateWidgetConfig('markets', w.id, { showMarkers: w.config && w.config.showMarkers === false })">事件</button>
                       </div>
                     </div>
                     <div style="flex:1;min-height:0;position:relative">
@@ -1815,131 +1868,173 @@ const App = {
                     </div>
                   </div>
 
-                  <!-- 板块热力图自由模块 -->
-                  <div v-else-if="w.type === 'sector_heatmap'" class="ft-panel-body" style="padding:4px 6px;gap:4px;overflow:hidden">
-                    <div v-if="marketSectors.length" style="display:flex;align-items:center;gap:8px;font-size:10.5px;flex:none;padding:0 2px">
-                      <span class="ft-mono" style="color:var(--up);font-weight:700">涨 {{ marketSectors.filter(s => (s.pct || 0) > 0).length }}</span>
-                      <span class="ft-mono" style="color:var(--down);font-weight:700">跌 {{ marketSectors.filter(s => (s.pct || 0) < 0).length }}</span>
-                      <span v-if="marketSectorsMeta.source" class="hint ft-mono" style="font-size:10px">
-                        {{ marketSectorsMeta.source }}<template v-if="marketSectorsMeta.is_live && marketSectorsMeta.quote_time"> · 实时 {{ marketSectorsMeta.quote_time }}</template>
+                  <!-- Sector Heatmap -->
+                  <div v-else-if="w.type === 'sector_heatmap'" class="ft-panel-body" style="padding:6px 8px;gap:6px;overflow:hidden">
+                    <div v-if="marketSectors.length && (!w.config || w.config.showSummary !== false)" class="sh-meta-bar">
+                      <div class="sh-breadth-grp">
+                        <span class="ft-mono sh-up">↑ {{ marketSectors.filter(s => (s.pct || 0) > 0).length }}</span>
+                        <span class="sh-mini-bar">
+                          <span :style="{ width: Math.round((marketSectors.filter(s => (s.pct || 0) > 0).length / Math.max(1, marketSectors.length)) * 100) + '%', background: 'var(--up)' }"></span>
+                          <span :style="{ width: Math.round((marketSectors.filter(s => (s.pct || 0) < 0).length / Math.max(1, marketSectors.length)) * 100) + '%', background: 'var(--down)' }"></span>
+                        </span>
+                        <span class="ft-mono sh-dn">↓ {{ marketSectors.filter(s => (s.pct || 0) < 0).length }}</span>
+                      </div>
+                      <span v-if="marketSectorsMeta.source" class="sh-src ft-mono">
+                        {{ marketSectorsMeta.source }}<template v-if="marketSectorsMeta.is_live && marketSectorsMeta.quote_time"> · {{ marketSectorsMeta.quote_time }}</template>
                       </span>
-                      <span class="hint ft-mono" style="margin-left:auto">
-                        均幅 {{ ((marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length)).toFixed(2) }}%
+                      <span class="sh-avg ft-mono">
+                        <span class="hint">均幅</span>
+                        <b :style="{ color: (marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length) >= 0 ? 'var(--up)' : 'var(--down)' }">
+                          {{ (marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length) >= 0 ? '+' : '' }}{{ (marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length).toFixed(2) }}%
+                        </b>
                       </span>
                     </div>
                     <div v-if="marketSectors.length" style="flex:1;min-height:0;display:flex;position:relative">
-                      <sector-treemap :items="marketSectors" :theme="cfg.ui_theme" height="100%" @pick="onPickSector" />
+                      <sector-treemap :items="marketSectors" :config="w.config || {}" :theme="cfg.ui_theme" height="100%" @pick="onPickSector" />
                     </div>
-                    <div v-else class="hint" style="padding:18px;text-align:center">加载板块中…</div>
+                    <div v-else class="hint" style="padding:18px;text-align:center">加载中…</div>
                   </div>
 
-                  <!-- 跨页兼容：宏观利率与汇率 / 地缘概率 / 实时快讯 -->
-                  <div v-else-if="w.type === 'macro_curve'" class="ft-panel-body" style="padding:4px 8px;overflow-y:auto">
-                    <div v-if="macroSpreadSummary" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex:none;font-size:10.5px">
-                      <span class="ft-mono">
-                        <span class="hint">10Y-2Y: </span>
-                        <b :style="{ color: macroSpreadSummary.s10_2 < 0 ? 'var(--down)' : 'var(--up)' }">{{ macroSpreadSummary.s10_2 >= 0 ? '+' : '' }}{{ macroSpreadSummary.s10_2 }}bp</b>
-                      </span>
-                      <span :class="['div-tag', macroSpreadSummary.s10_2 < 0 ? 'high' : (macroSpreadSummary.s10_2 < 25 ? 'warn' : 'ok')]">
-                        {{ macroSpreadSummary.s10_2 < 0 ? '曲线倒挂' : (macroSpreadSummary.s10_2 < 25 ? '平坦' : '正常陡峭') }}
+                  <!-- Macro Curve -->
+                  <div v-else-if="w.type === 'macro_curve'" class="ft-panel-body" style="padding:6px 8px;gap:6px;overflow-y:auto">
+                    <div v-if="macroSpreadSummary" class="mc-spread-bar">
+                      <div class="mc-spread-kpi">
+                        <span class="mc-spread-lbl">10Y−2Y</span>
+                        <b class="ft-mono mc-spread-val" :style="{ color: macroSpreadSummary.s10_2 < 0 ? 'var(--down)' : 'var(--up)' }">
+                          {{ macroSpreadSummary.s10_2 >= 0 ? '+' : '' }}{{ macroSpreadSummary.s10_2 }}<span class="mc-spread-unit">bp</span>
+                        </b>
+                      </div>
+                      <span :class="['mc-spread-state', macroSpreadSummary.s10_2 < 0 ? 'high' : (macroSpreadSummary.s10_2 < 25 ? 'warn' : 'ok')]">
+                        {{ macroSpreadSummary.s10_2 < 0 ? '曲线倒挂' : (macroSpreadSummary.s10_2 < 25 ? '曲线平坦' : '正常陡峭') }}
                       </span>
                     </div>
                     <div v-if="macroData.treasury && macroData.treasury.rates && macroData.treasury.rates.length"
                          style="flex:1 1 110px;min-height:96px;display:flex;position:relative">
                       <yield-chart :rates="macroData.treasury.rates" :theme="cfg.ui_theme" height="100%" />
                     </div>
-                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:4px;flex:none">
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:5px;flex:none">
                       <div v-for="fx in macroFxGrid" :key="fx.pair"
-                           style="padding:4px 6px;border:1px solid var(--border);border-radius:3px;background:var(--background);min-width:0">
+                           style="padding:5px 7px;border:1px solid var(--fin-border);border-radius:6px;background:var(--fin-card-subtle);min-width:0">
                         <div class="ft-mono hint" style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ fx.pair }}</div>
                         <div class="ft-mono" style="font-size:12px;font-weight:700;color:var(--foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ fx.val }}</div>
                       </div>
                     </div>
                   </div>
 
-                  <div v-else-if="w.type === 'geo_odds'" class="ft-panel-body" style="padding:4px 8px;gap:5px">
-                    <div style="display:flex;align-items:center;gap:4px;flex:none;padding-bottom:3px;border-bottom:1px solid var(--border)">
-                      <button v-for="tg in [{id:'all',l:'全'},{id:'geopolitics',l:'地缘'},{id:'economy',l:'宏观'}]" :key="tg.id"
-                              type="button" :class="['ft-chip', ((w.config && w.config.tag) || 'all') === tg.id ? 'on' : '']"
-                              @click="onUpdateWidgetConfig('markets', w.id, { tag: tg.id })">{{ tg.l }}</button>
-                      <span class="hint ft-mono" style="margin-left:auto;font-size:10px">Polymarket</span>
+                  <!-- Geo Odds -->
+                  <div v-else-if="w.type === 'geo_odds'" class="ft-panel-body pm-body">
+                    <div class="pm-bar">
+                      <div class="o2-text-tabs">
+                        <button v-for="tg in [{id:'all',l:'全部'},{id:'geopolitics',l:'地缘'},{id:'economy',l:'宏观'}]" :key="tg.id"
+                                type="button" :class="['o2-text-tab', ((w.config && w.config.tag) || 'all') === tg.id ? 'on' : '']"
+                                @click="onUpdateWidgetConfig('markets', w.id, { tag: tg.id })">{{ tg.l }}</button>
+                      </div>
+                      <span class="pm-src">Polymarket</span>
                     </div>
-                    <div style="flex:1;min-height:0;overflow-y:auto">
-                      <div v-for="ev in (geoData.events || []).filter(e => !w.config || !w.config.tag || w.config.tag === 'all' || e.tag === w.config.tag).slice(0, (w.config && Number(w.config.limit)) || 12)" :key="ev.id"
-                           style="display:flex;flex-direction:column;gap:3px;padding:4px 0;border-bottom:1px solid var(--border);cursor:pointer"
-                           @click="openNewsInBrowser(ev.url)">
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px">
-                          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--foreground)" :title="ev.title">{{ ev.title }}</span>
-                          <span class="ft-mono" style="font-weight:700;flex:none"
-                                :style="{ color: (ev.yes_pct || 0) >= 70 ? 'var(--down)' : ((ev.yes_pct || 0) >= 40 ? 'var(--warn)' : 'var(--primary)') }">
-                            {{ ev.yes_pct != null ? (ev.yes_pct + '%') : '-' }}
-                          </span>
+                    <div class="pm-list">
+                      <div v-for="ev in (geoData.events || []).filter(e => !w.config || !w.config.tag || w.config.tag === 'all' || e.tag === w.config.tag).slice(0, (w.config && Number(w.config.limit)) || 12)"
+                           :key="ev.id" class="pm-item">
+                        <div class="pm-head" @click="openNewsInBrowser(ev.url)" :title="geoTitle(ev)">
+                          <span class="pm-title">{{ geoTitle(ev) }}</span>
+                          <span class="pm-vol ft-mono">\${{ fmtCompact(ev.volume24h) }}</span>
                         </div>
-                        <div style="display:flex;align-items:center;gap:6px">
-                          <div style="flex:1;height:4px;background:var(--muted);border-radius:2px;overflow:hidden">
-                            <div :style="{ width: Math.min(100, ev.yes_pct || 0) + '%', height: '100%', background: (ev.yes_pct || 0) >= 70 ? '#ef4444' : ((ev.yes_pct || 0) >= 40 ? '#f59e0b' : 'var(--primary)') }"></div>
+                        <div v-if="!ev.is_binary && ev.outcomes && ev.outcomes.length" class="pm-opts">
+                          <div v-for="(opt, oIdx) in ev.outcomes.slice(0, geoExpandedIds[ev.id] ? 5 : (isMaximized ? 3 : 2))"
+                               :key="ev.id + '-mo-' + oIdx" class="pm-opt-row" @click="openNewsInBrowser(ev.url)">
+                            <div class="pm-opt-top">
+                              <span class="pm-opt-lbl" :title="opt.label_orig || opt.label">{{ geoOutcome(opt) }}</span>
+                              <span class="pm-opt-pct ft-mono"
+                                    :style="{ color: oIdx === 0 ? (opt.pct >= 65 ? 'var(--up)' : 'var(--fin-tint)') : 'var(--muted-foreground)' }">
+                                {{ opt.pct }}%
+                              </span>
+                            </div>
+                            <div class="pm-bar-track">
+                              <div class="pm-bar-fill"
+                                   :style="{ width: Math.max(1.5, Math.min(100, opt.pct || 0)) + '%', background: oIdx === 0 ? (opt.pct >= 65 ? 'var(--up)' : 'var(--fin-tint)') : 'var(--muted-foreground)', opacity: oIdx === 0 ? 0.85 : 0.35 }"></div>
+                            </div>
                           </div>
-                          <span class="ft-mono hint" style="font-size:10px">\${{ fmtCompact(ev.volume24h) }}</span>
+                          <button v-if="(ev.outcomes.length > (isMaximized ? 3 : 2)) || (ev.total_outcomes > ev.outcomes.length)"
+                                  type="button" class="pm-more-btn"
+                                  @click.stop="toggleGeoExpand(ev.id)">
+                            {{ geoExpandedIds[ev.id] ? '收起选项' : ('展开更多 · 共 ' + (ev.total_outcomes || ev.outcomes.length) + ' 项') }}
+                          </button>
+                        </div>
+                        <div v-else class="pm-opts">
+                          <div class="pm-opt-row" @click="openNewsInBrowser(ev.url)">
+                            <div class="pm-opt-top">
+                              <span class="pm-opt-lbl pm-bin-tag"
+                                    :title="ev.is_binary === true ? L('Binary: Yes', '二元预测：是') : L('Restart backend to load options', '需重启后端服务以加载多选项详情')">
+                                {{ ev.is_binary === true ? L('Yes', '是 (Yes)') : (geoTopOutcome(ev) || L('Leading Prob', '领先概率')) }}
+                              </span>
+                              <span class="pm-opt-pct ft-mono"
+                                    :style="{ color: (ev.yes_pct || 0) >= 65 ? 'var(--up)' : ((ev.yes_pct || 0) >= 35 ? '#d97706' : 'var(--fin-tint)') }">
+                                {{ ev.yes_pct != null ? (ev.yes_pct + '%') : '-' }}
+                              </span>
+                            </div>
+                            <div class="pm-bar-track">
+                              <div class="pm-bar-fill"
+                                   :style="{ width: Math.max(1.5, Math.min(100, ev.yes_pct || 0)) + '%', background: (ev.yes_pct || 0) >= 65 ? 'var(--up)' : ((ev.yes_pct || 0) >= 35 ? '#f59e0b' : 'var(--fin-tint)') }"></div>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>
                   </div>
 
-                  <div v-else-if="w.type === 'live_wire'" class="ft-panel-body" style="padding:4px 6px;gap:4px">
-                    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-bottom:4px;border-bottom:1px solid var(--border);flex:none">
+                  <!-- Live Wire -->
+                  <div v-else-if="w.type === 'live_wire'" class="ft-panel-body" style="padding:5px 8px;gap:4px">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-bottom:5px;border-bottom:1px solid var(--fin-hairline);flex:none">
                       <div class="news-lang-pills">
-                        <button v-for="lg in [{id:'all',l:'全'},{id:'zh',l:'中'},{id:'en',l:'英'},{id:'ru',l:'俄'},{id:'ja',l:'日'}]" :key="lg.id"
+                        <button v-for="lg in [{id:'all',l:L('All','全部')},{id:'zh',l:L('ZH','中')},{id:'en',l:L('EN','英')},{id:'ru',l:L('RU','俄')},{id:'ja',l:L('JA','日')}]" :key="lg.id"
                                 type="button" :class="['news-pill-btn', liveWireLang(w) === lg.id ? 'on' : '']"
                                 @click="setLiveWireLang('markets', w, lg.id)">{{ lg.l }}</button>
                       </div>
                       <div class="news-lang-pills">
-                        <button v-for="st in [{id:'all',l:'全情'},{id:'bullish',l:'多'},{id:'bearish',l:'空'}]" :key="st.id"
+                        <button v-for="st in [{id:'all',l:'全部'},{id:'bullish',l:'利多'},{id:'bearish',l:'利空'}]" :key="st.id"
                                 type="button" :class="['news-pill-btn', ((w.config && w.config.sentiment) || 'all') === st.id ? 'on' : '']"
                                 @click="onUpdateWidgetConfig('markets', w.id, { sentiment: st.id })">{{ st.l }}</button>
                       </div>
                       <span class="spacer"></span>
-                      <span class="hint ft-mono">{{ liveWireItemsFor(w).length }} 条</span>
+                      <span class="hint ft-mono">{{ liveWireItemsFor(w).length }}</span>
                     </div>
                     <div style="flex:1;min-height:0;overflow-y:auto">
                       <o2-empty v-if="!liveWireItemsFor(w).length" description="暂无快讯" />
                       <div v-for="it in liveWireItemsFor(w)" :key="'mlw-' + w.id + '-' + it.id"
-                           style="display:grid;grid-template-columns:46px 28px 16px minmax(0,1fr) auto;align-items:center;gap:6px;padding:4px 4px;border-bottom:1px solid var(--border);font-size:12px;cursor:pointer"
+                           style="display:grid;grid-template-columns:76px minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 2px;border-bottom:1px solid var(--fin-hairline);font-size:12px;cursor:pointer"
                            @click="tab = 'news'; selectNewsItem(it)">
                         <span class="ft-mono hint">{{ formatNewsTime(it.published_at) }}</span>
-                        <span :class="['news-lang-badge', it.lang]" style="text-align:center">{{ it.lang }}</span>
-                        <span :style="{ color: it.sentiment === 'bullish' ? 'var(--up)' : (it.sentiment === 'bearish' ? 'var(--down)' : 'var(--muted-foreground)') }">
-                          {{ it.sentiment === 'bullish' ? '▲' : (it.sentiment === 'bearish' ? '▼' : '•') }}
-                        </span>
-                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--foreground)">
-                          {{ it.title_zh || it.title_orig }}
+                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--foreground)"
+                              :style="{ fontWeight: !it.read ? 600 : 400 }">
+                          {{ newsTitle(it) }}
                         </span>
                         <span class="hint lw-row-src" style="font-size:10.5px;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ it.feed_name }}</span>
                       </div>
                     </div>
                   </div>
 
-                  <!-- 涨跌异动自由模块（使用专属响应式类，修复容器查询列数错配） -->
+                  <!-- Movers -->
                   <div v-else-if="w.type === 'movers_gainers' || w.type === 'movers_losers' || w.type === 'movers_active'"
                        class="ft-panel-body" style="padding:0;gap:0">
                     <div v-for="it in marketMoverItems(w.type)" :key="w.id + '-' + it.secid"
                          :class="['mk-row', 'mk-row-mover', mktSelectedSecid === it.secid ? 'on' : '']"
                          @click="selectMarketSymbol(it)">
-                      <span class="mk-dot" :style="{ background: (it.pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }"></span>
-                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ it.name }} <span class="hint ft-mono">{{ it.symbol }}</span></span>
-                      <span class="ft-mono" style="text-align:right">{{ fmtPrice(it.price) }}</span>
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500">
+                        {{ it.name }} <span class="hint ft-mono" style="font-size:10.5px">{{ it.symbol }}</span>
+                      </span>
+                      <span class="ft-mono" style="text-align:right;font-weight:600">{{ fmtPrice(it.price) }}</span>
                       <span class="ft-mono" style="text-align:right;font-weight:600" :style="{ color: (it.pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPct(it.pct) }}</span>
                       <span class="ft-mono hint mk-col-chg" style="text-align:right">{{ fmtCompact(it.amount) }}</span>
                     </div>
                   </div>
 
-                  <!-- 自选列表自由模块（支持卡内直接搜股加自选 & 行内移出） -->
+                  <!-- Watchlist -->
                   <div v-else-if="w.type === 'watchlist'" class="ft-panel-body" style="padding:0;gap:0">
-                    <div style="padding:5px 6px;border-bottom:1px solid var(--border);background:var(--background);flex:none">
+                    <div style="padding:6px 8px;border-bottom:1px solid var(--fin-hairline);background:var(--fin-card-subtle);flex:none">
                       <symbol-picker
                         mode="add"
                         :watchlist="marketOverview.watchlist"
                         compact
-                        placeholder="+ 搜索股票加入自选…"
+                        placeholder="添加自选…"
                         @pick="(it) => addSymbolToWatchlistAndPick(it, null)"
                         @toggle-watchlist="toggleWatchlistSymbol"
                       />
@@ -1948,7 +2043,6 @@ const App = {
                       <div v-for="row in (marketOverview.watchlist || [])" :key="w.id + '-' + row.secid"
                            :class="['mk-row', 'mk-row-wl', mktSelectedSecid === row.secid ? 'on' : '', (w.config && w.config.hideChg) ? 'no-chg' : '', (w.config && w.config.hideSpark) ? 'no-spark' : '']"
                            @click="selectMarketSymbol(row)">
-                        <span class="mk-dot" :style="{ background: (row.pct || 0) > 0 ? 'var(--up)' : ((row.pct || 0) < 0 ? 'var(--down)' : 'var(--muted-foreground)') }"></span>
                         <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500" :title="row.symbol">
                           {{ row.name }}
                         </span>
@@ -1963,14 +2057,14 @@ const App = {
                         <span class="wl-row-acts">
                           <button type="button" class="wl-pin-btn" title="置顶" aria-label="置顶"
                                   @click.stop="pinWatchlistSymbol(row)">↑</button>
-                          <button type="button" class="wl-del-btn" title="移出自选" aria-label="移出自选"
+                          <button type="button" class="wl-del-btn" title="移除" aria-label="移除"
                                   @click.stop="toggleWatchlistSymbol(row)">×</button>
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <!-- 高级量化与自定义 ECharts 模块 -->
+                  <!-- Quant & Custom ECharts -->
                   <div v-else-if="isQuantWidgetType(w.type)" class="ft-panel-body" style="padding:0;gap:0;overflow:hidden">
                     <quant-widget :type="w.type" :config="w.config || {}" :theme="cfg.ui_theme"
                                   :sectors="marketSectors" :chokepoints="geoData.chokepoints"
@@ -1978,18 +2072,18 @@ const App = {
                                   :overview="marketOverview" :macro="macroData" :geo="geoData"
                                   :movers="marketMovers" :news-status="newsStatus" :news-items="newsItems"
                                   @pick-symbol="selectMarketSymbol"
+                                  @pick-marker="onPickKlineNewsMarker"
                                   @ask-ai="onAskAiFromWidget"
                                   @update-thumb="onUpdateCustomThumb"
                                   @update-config="(patch) => onUpdateWidgetConfig('markets', w.id, patch)"
                                   @toggle-watchlist="toggleWatchlistSymbol" />
                   </div>
 
-                  <!-- 多市场行情面板自由模块 -->
+                  <!-- Multi-market Quote Panels -->
                   <div v-else class="ft-panel-body" style="padding:0;gap:0">
                     <div v-for="row in marketPanelItems(w)" :key="w.id + '-' + row.secid"
                          :class="['mk-row', mktSelectedSecid === row.secid ? 'on' : '', (w.config && w.config.hideChg) ? 'no-chg' : '', (w.config && w.config.hideSpark) ? 'no-spark' : '']"
                          @click="selectMarketSymbol(row)">
-                      <span class="mk-dot" :style="{ background: (row.pct || 0) > 0 ? 'var(--up)' : ((row.pct || 0) < 0 ? 'var(--down)' : 'var(--muted-foreground)') }"></span>
                       <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500" :title="row.symbol">
                         {{ row.name }}
                       </span>
@@ -2007,48 +2101,50 @@ const App = {
               </free-grid>
             </div>
 
-            <!-- 垂直分栏拖拽条 + 右侧可调宽详情栏 -->
             <split-resizer v-if="mktDetailOpen" direction="v" :reverse="true"
                            v-model="mktDetailWidth" :min="280" :max="680"
                            @commit="saveMarketLayoutDebounced" />
             <aside v-if="mktDetailOpen" class="mk-detail" :style="{ width: mktDetailWidth + 'px' }">
-              <div class="mk-detail-head">
-                <div style="min-width:0">
-                  <div style="display:flex;align-items:center;gap:6px">
-                    <b style="font-size:14px;color:var(--foreground)">{{ (mktKlineData && mktKlineData.name) || mktSelectedName || mktSelectedSymbol }}</b>
-                    <span class="ft-mono hint" style="font-size:11px">{{ mktSelectedSymbol }}</span>
+              <div class="mkd-head">
+                <div class="mkd-top-row">
+                  <div class="mkd-title-grp">
+                    <span class="mkd-name">{{ (mktKlineData && mktKlineData.name) || mktSelectedName || mktSelectedSymbol }}</span>
+                    <span class="mkd-sym ft-mono">{{ mktSelectedSymbol }}</span>
                   </div>
-                  <div v-if="mktKlineData && mktKlineData.price != null" class="ft-mono" style="font-size:12px;margin-top:2px">
-                    <b>{{ fmtPrice(mktKlineData.price) }}</b>
-                    <span style="margin-left:6px" :style="{ color: (mktKlineData.pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">
-                      {{ (mktKlineData.chg || 0) >= 0 ? '+' : '' }}{{ fmtPrice(mktKlineData.chg) }} · {{ fmtPct(mktKlineData.pct) }}
-                    </span>
+                  <div class="mkd-acts">
+                    <button type="button" :class="['ft-icon-btn', isInWatchlist(mktSelectedSecid) ? 'on' : '']"
+                            style="width:24px;height:24px"
+                            :title="isInWatchlist(mktSelectedSecid) ? '移出自选' : '加入自选'"
+                            :aria-label="isInWatchlist(mktSelectedSecid) ? '移出自选' : '加入自选'"
+                            @click="toggleWatchlistSymbol({ secid: mktSelectedSecid, symbol: mktSelectedSymbol || mktSelectedSecid, name: (mktKlineData && mktKlineData.name) || mktSelectedName })"
+                            v-html="isInWatchlist(mktSelectedSecid) ? ICO.starFill : ICO.star"></button>
+                    <button type="button" class="ft-icon-btn" style="width:24px;height:24px" title="AI 研判" aria-label="AI 研判"
+                            @click="askAiAboutSymbol(mktKlineData || { secid: mktSelectedSecid, name: mktSelectedName })"
+                            v-html="ICO.sparkle"></button>
+                    <button type="button" class="ft-icon-btn" style="width:24px;height:24px" title="收起" aria-label="收起" @click="closeMktDetail" v-html="ICO.close"></button>
                   </div>
                 </div>
-                <div style="display:flex;align-items:center;gap:4px">
-                  <button type="button" :class="['ft-icon-btn', isInWatchlist(mktSelectedSecid) ? 'on' : '']"
-                          :title="isInWatchlist(mktSelectedSecid) ? '移出自选' : '加入自选'"
-                          :aria-label="isInWatchlist(mktSelectedSecid) ? '移出自选' : '加入自选'"
-                          @click="toggleWatchlistSymbol({ secid: mktSelectedSecid, symbol: mktSelectedSymbol || mktSelectedSecid, name: (mktKlineData && mktKlineData.name) || mktSelectedName })"
-                          v-html="isInWatchlist(mktSelectedSecid) ? ICO.starFill : ICO.star"></button>
-                  <button type="button" class="ft-icon-btn" title="AI 研判" aria-label="AI 研判"
-                          @click="askAiAboutSymbol(mktKlineData || { secid: mktSelectedSecid, name: mktSelectedName })"
-                          v-html="ICO.robot"></button>
-                  <button type="button" class="ft-icon-btn" title="收起" aria-label="收起详情侧栏" @click="mktDetailOpen = false" v-html="ICO.close"></button>
+                <div v-if="mktKlineData && mktKlineData.price != null" class="mkd-quote-row ft-mono">
+                  <span class="mkd-price">{{ fmtPrice(mktKlineData.price) }}</span>
+                  <span class="mkd-chg" :style="{ color: (mktKlineData.pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">
+                    {{ (mktKlineData.chg || 0) >= 0 ? '+' : '' }}{{ fmtPrice(mktKlineData.chg) }}
+                  </span>
+                  <span class="mkd-pct" :style="{ color: (mktKlineData.pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">
+                    {{ fmtPct(mktKlineData.pct) }}
+                  </span>
                 </div>
               </div>
 
-              <div class="mk-detail-ctrl">
-                <div class="news-lang-pills">
-                  <button v-for="iv in ['1d','1w','1M']" :key="'dk-' + iv" type="button"
-                          :class="['news-pill-btn', mktInterval === iv ? 'on' : '']"
-                          @click="mktInterval = iv; loadMarketKline(mktSelectedSecid, true)">{{ iv.toUpperCase() }}</button>
+              <div class="mkd-ctrl">
+                <div class="o2-text-tabs">
+                  <button v-for="iv in ['5m','15m','60m','1d','1w','1M']" :key="'dk-' + iv" type="button"
+                          :class="['o2-text-tab', mktInterval === iv ? 'on' : '']"
+                          @click="mktInterval = iv; loadMarketKline(mktSelectedSecid, true)">{{ iv === '1M' ? '1M' : iv.toUpperCase() }}</button>
                 </div>
-                <span class="spacer"></span>
-                <div style="display:inline-flex;align-items:center;gap:3px">
-                  <button type="button" :class="['ft-chip', chartOpts.ma ? 'on' : '']" :aria-pressed="chartOpts.ma" title="均线" @click="chartOpts.ma = !chartOpts.ma">均线</button>
-                  <button type="button" :class="['ft-chip', chartOpts.vol ? 'on' : '']" :aria-pressed="chartOpts.vol" title="成交量" @click="chartOpts.vol = !chartOpts.vol">量能</button>
-                  <button type="button" :class="['ft-chip', chartOpts.markers ? 'on' : '']" :aria-pressed="chartOpts.markers" title="快讯事件打点" @click="chartOpts.markers = !chartOpts.markers">事件</button>
+                <div class="o2-text-tabs" style="margin-left:auto">
+                  <button type="button" :class="['o2-text-tab', chartOpts.ma ? 'on' : '']" :aria-pressed="chartOpts.ma" @click="chartOpts.ma = !chartOpts.ma">均线</button>
+                  <button type="button" :class="['o2-text-tab', chartOpts.vol ? 'on' : '']" :aria-pressed="chartOpts.vol" @click="chartOpts.vol = !chartOpts.vol">量能</button>
+                  <button type="button" :class="['o2-text-tab', chartOpts.markers ? 'on' : '']" :aria-pressed="chartOpts.markers" @click="chartOpts.markers = !chartOpts.markers">事件</button>
                 </div>
               </div>
 
@@ -2058,26 +2154,44 @@ const App = {
                              @pick-marker="onPickKlineNewsMarker" />
               </div>
 
-              <!-- 水平分栏拖拽条：自由拉高/拉低 K 线图与新闻区比例 -->
               <split-resizer direction="h" v-model="mktDetailChartHeight" :min="150" :max="540"
                              @commit="saveMarketLayoutDebounced" />
 
-              <div v-if="mktTechSummary" class="ft-telemetry ft-mono" style="justify-content:space-between">
-                <span>RSI14 <b>{{ mktTechSummary.rsi }}</b></span>
-                <span>MACD <b>{{ mktTechSummary.macd }}</b></span>
-                <span>{{ (mktKlineData && mktKlineData.source) || '' }}</span>
+              <div v-if="mktTechSummary" class="mkd-tech-strip">
+                <div class="mkd-tech-cell">
+                  <span class="mkd-tech-lbl">RSI14</span>
+                  <span class="mkd-tech-val ft-mono"
+                        :style="{ color: mktTechSummary.rsiNum != null ? (mktTechSummary.rsiNum >= 70 ? 'var(--up)' : (mktTechSummary.rsiNum <= 30 ? 'var(--down)' : 'var(--foreground)')) : 'var(--foreground)' }">
+                    {{ mktTechSummary.rsi }}
+                  </span>
+                </div>
+                <div class="mkd-tech-cell grow">
+                  <span class="mkd-tech-lbl">MACD</span>
+                  <span class="mkd-tech-val ft-mono">
+                    <span>{{ mktTechSummary.dif }}</span>
+                    <span class="hint"> / </span>
+                    <span>{{ mktTechSummary.dea }}</span>
+                    <span v-if="mktTechSummary.hist !== '-'" class="mkd-tech-hist"
+                          :style="{ color: mktTechSummary.histNum >= 0 ? 'var(--up)' : 'var(--down)' }">
+                      {{ mktTechSummary.hist }}
+                    </span>
+                  </span>
+                </div>
+                <div v-if="mktKlineData && mktKlineData.source" class="mkd-tech-cell right">
+                  <span class="mkd-tech-lbl">数据源</span>
+                  <span class="mkd-tech-src">{{ mktKlineData.source }}</span>
+                </div>
               </div>
 
-              <div style="flex:1;min-height:0;overflow-y:auto;padding:6px 10px;display:flex;flex-direction:column;gap:4px">
+              <div style="flex:1;min-height:0;overflow-y:auto;padding:8px 12px;display:flex;flex-direction:column;gap:4px">
                 <div class="ft-pulse-lbl" style="margin-bottom:2px">
                   <span>关联快讯</span>
                   <span class="ft-mono">{{ ((mktKlineData && mktKlineData.news_events) || []).length }}</span>
                 </div>
                 <div v-for="ev in ((mktKlineData && mktKlineData.news_events) || [])" :key="'ke-' + ev.id"
-                     style="display:grid;grid-template-columns:68px 26px minmax(0,1fr);align-items:center;gap:6px;padding:4px 0;border-bottom:1px solid var(--border);font-size:11.5px;cursor:pointer"
+                     style="display:grid;grid-template-columns:68px minmax(0,1fr);align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--fin-hairline);font-size:12px;cursor:pointer"
                      @click="onPickKlineNewsMarker(ev)">
                   <span class="ft-mono hint">{{ ev.time }}</span>
-                  <span :class="['news-lang-badge', ev.lang]" style="text-align:center">{{ ev.lang }}</span>
                   <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--foreground)">{{ ev.title }}</span>
                 </div>
               </div>
@@ -2085,13 +2199,12 @@ const App = {
           </div>
 
           <div class="ft-statusbar ft-mono">
-            <span>共 {{ (marketOverview.stats && marketOverview.stats.total) || 0 }} 项 · 涨 {{ (marketOverview.stats && marketOverview.stats.up) || 0 }} · 跌 {{ (marketOverview.stats && marketOverview.stats.down) || 0 }}</span>
-            <span>{{ ((marketOverview.stats && marketOverview.stats.sources) || []).join(' · ') }}</span>
+            <span>{{ L('Total ', '共 ') + ((marketOverview.stats && marketOverview.stats.total) || 0) + L(' · Up ', ' · 涨 ') + ((marketOverview.stats && marketOverview.stats.up) || 0) + L(' · Down ', ' · 跌 ') + ((marketOverview.stats && marketOverview.stats.down) || 0) }}</span>
+            <span>{{ marketLayout.locked ? L('Locked', '锁定') : L('Editing', '编辑中') }}</span>
           </div>
-        </div>
-      </template>
+          </div>
+      </div>
 
-      <!-- 量化回测与成熟因子实验室（keep-alive 保活，切换其他页面不影响后台数据同步与当前状态） -->
       <keep-alive>
         <backtest-lab
           v-if="tab === 'backtest'"
@@ -2101,62 +2214,72 @@ const App = {
         />
       </keep-alive>
 
-      <!-- 新闻流主页面 -->
-      <template v-if="tab === 'news'">
-        <div class="news-shell">
-          <!-- Row 1: 单行指令过滤条 -->
-          <div class="ft-news-cmd">
-            <span class="dash-ticker-badge">快讯</span>
-            <a-input v-model:value="newsFilters.q" size="small" allow-clear style="width:176px"
-                     placeholder="搜索快讯…" @pressEnter="runNewsSearch(true)" />
-            <button type="button" :class="['ft-btn', newsSearchMode === 'semantic' ? 'on' : '']"
-                    :aria-pressed="newsSearchMode === 'semantic'" title="切换混合语义检索"
-                    @click="newsSearchMode = newsSearchMode === 'semantic' ? 'keyword' : 'semantic'; if ((newsFilters.q || '').trim()) runNewsSearch(true)">
-              语义检索
-            </button>
-            <a-select v-model:value="newsFilters.category" style="width:98px" size="small" @change="runNewsSearch(true)">
+      <!-- 新闻流 -->
+      <div v-if="newsAlive" v-show="tab === 'news'" class="news-shell">
+          <div class="ft-news-cmd ft-news-cmd-v2">
+            <div class="news-search-box">
+              <span class="news-search-ico" v-html="ICO.search"></span>
+              <input v-model="newsFilters.q" type="text" class="news-search-inp" placeholder="搜索快讯…"
+                     @keydown.enter.prevent="runNewsSearch(true)" />
+              <button v-if="newsFilters.q" type="button" class="news-search-clr" aria-label="清空"
+                      @click="newsFilters.q = ''; runNewsSearch(true)">×</button>
+              <button type="button" :class="['news-sem-btn', newsSearchMode === 'semantic' ? 'on' : '']"
+                      :aria-pressed="newsSearchMode === 'semantic'"
+                      title="切换语义向量检索"
+                      @click="newsSearchMode = newsSearchMode === 'semantic' ? 'keyword' : 'semantic'; if ((newsFilters.q || '').trim()) runNewsSearch(true)">
+                语义
+              </button>
+            </div>
+
+            <a-select v-model:value="newsFilters.category" :bordered="false" class="news-cat-sel" style="width:106px" size="small" @change="runNewsSearch(true)">
               <a-select-option value="all">全部分类</a-select-option>
               <a-select-option v-for="cat in newsCategories" :key="cat" :value="cat">{{ cat }}</a-select-option>
             </a-select>
-            <div style="display:inline-flex;gap:2px">
-              <button v-for="hw in [{h:1,l:'1H'},{h:6,l:'6H'},{h:24,l:'24H'},{h:168,l:'7D'},{h:0,l:'全'}]" :key="hw.h"
-                      type="button" :class="['ft-btn', newsFilters.hours === hw.h ? 'on' : '']"
+
+            <span class="o2-vsep"></span>
+            <div class="o2-text-tabs">
+              <button v-for="hw in [{h:1,l:'1H'},{h:6,l:'6H'},{h:24,l:'24H'},{h:168,l:'7D'},{h:0,l:'全部'}]" :key="hw.h"
+                      type="button" :class="['o2-text-tab', newsFilters.hours === hw.h ? 'on' : '']"
                       @click="newsFilters.hours = hw.h; runNewsSearch(true)">{{ hw.l }}</button>
             </div>
-            <div class="news-lang-pills">
-              <button v-for="lg in [{id:'all',l:'全'},{id:'zh',l:'中'},{id:'en',l:'英'},{id:'ru',l:'俄'},{id:'ja',l:'日'}]" :key="lg.id"
-                      type="button" :class="['news-pill-btn', newsFilters.lang === lg.id ? 'on' : '']"
+
+            <span class="o2-vsep"></span>
+            <div class="o2-text-tabs">
+              <button v-for="lg in [{id:'all',l:L('All','全部')},{id:'zh',l:L('ZH','中')},{id:'en',l:L('EN','英')},{id:'ru',l:L('RU','俄')},{id:'ja',l:L('JA','日')}]" :key="lg.id"
+                      type="button" :class="['o2-text-tab', newsFilters.lang === lg.id ? 'on' : '']"
                       @click="newsFilters.lang = lg.id; runNewsSearch(true)">{{ lg.l }}</button>
             </div>
-            <button type="button" :class="['ft-btn', newsFilters.unread ? 'on' : '']"
-                    :aria-pressed="!!newsFilters.unread" title="仅看未读"
+
+            <span class="o2-vsep"></span>
+            <button type="button" :class="['o2-text-tab', newsFilters.unread ? 'on' : '']"
+                    :aria-pressed="!!newsFilters.unread"
                     @click="newsFilters.unread = !newsFilters.unread; runNewsSearch(true)">
-              未读<span v-if="newsStatus.unread" class="ft-mono" style="margin-left:3px">{{ newsStatus.unread }}</span>
+              未读<span v-if="newsStatus.unread" class="ft-mono" style="margin-left:3px;opacity:0.75">{{ newsStatus.unread }}</span>
             </button>
-            <button type="button" class="ft-icon-btn" title="全部已读" aria-label="全部标为已读" @click="markAllNewsRead()" v-html="ICO.checkAll"></button>
-            <button type="button" :class="['ft-icon-btn', newsFilters.starred ? 'on' : '']" :aria-pressed="!!newsFilters.starred" title="仅看收藏" aria-label="仅看收藏"
-                    @click="newsFilters.starred = !newsFilters.starred; runNewsSearch(true)"
-                    v-html="newsFilters.starred ? ICO.starFill : ICO.star"></button>
-            <span class="spacer"></span>
-            <span v-if="newsFetching || newsStatus.fetching || newsStatus.translating || newsStatus.embedding" class="ft-sync-pill" aria-live="polite">
-              <span class="ft-sync-dot"></span>自动处理中
-            </span>
-            <div class="news-lang-pills">
-              <button v-for="vm in [{id:'zh',l:'译'},{id:'bilingual',l:'双'},{id:'orig',l:'原'}]" :key="vm.id"
-                      type="button" :class="['news-pill-btn', newsViewMode === vm.id ? 'on' : '']"
-                      @click="newsViewMode = vm.id">{{ vm.l }}</button>
+
+            <div class="news-cmd-right">
+              <span class="o2-vsep news-right-sep"></span>
+              <div class="o2-text-tabs">
+                <button v-for="vm in [{id:'zh',l:'译文'},{id:'bilingual',l:'双语'},{id:'orig',l:'原文'}]" :key="vm.id"
+                        type="button" :class="['o2-text-tab', newsViewMode === vm.id ? 'on' : '']"
+                        @click="newsViewMode = vm.id">{{ vm.l }}</button>
+              </div>
+              <span class="o2-vsep"></span>
+              <button type="button" class="ft-icon-btn news-ico-sm" title="全部标为已读" aria-label="全部标为已读" @click="markAllNewsRead()" v-html="ICO.checkAll"></button>
+              <button type="button" :class="['ft-icon-btn news-ico-sm', newsFilters.starred ? 'on' : '']" :aria-pressed="!!newsFilters.starred" title="仅看收藏" aria-label="收藏"
+                      @click="newsFilters.starred = !newsFilters.starred; runNewsSearch(true)"
+                      v-html="newsFilters.starred ? ICO.starFill : ICO.star"></button>
+              <button type="button" class="ft-icon-btn news-ico-sm" title="生成简报" aria-label="简报" @click="openBriefModal()" v-html="ICO.brief"></button>
+              <button type="button" :class="['ft-icon-btn news-ico-sm', newsFetching ? 'on' : '']" title="立即抓取" aria-label="刷新"
+                      @click="fetchNewsNow()" v-html="ICO.reload"></button>
+              <button type="button" class="ft-icon-btn news-ico-sm" title="订阅源设置" aria-label="设置" @click="openNewsSettings" v-html="ICO.settings"></button>
             </div>
-            <button type="button" class="ft-icon-btn" title="情报简报" aria-label="情报简报" @click="openBriefModal()" v-html="ICO.brief"></button>
-            <button type="button" :class="['ft-icon-btn', newsFetching ? 'on' : '']" title="刷新快讯" aria-label="刷新快讯"
-                    @click="fetchNewsNow()" v-html="ICO.reload"></button>
-            <button type="button" class="ft-icon-btn" title="新闻设置" aria-label="新闻设置" @click="openNewsSettings" v-html="ICO.settings"></button>
           </div>
 
-          <!-- Row 2: 态势统计带 -->
           <div class="ft-telemetry ft-mono">
             <span>订阅源 <b>{{ newsStatus.feeds_enabled || 0 }}/{{ newsStatus.feeds_total || 0 }}</b></span>
             <span>快讯 <b>{{ newsStatus.items_total || 0 }}</b></span>
-            <span v-if="newsStatus.dedup_saved > 0" :title="'已去重折叠 ' + newsStatus.dedup_saved + ' 条重复报道'">去重 <b style="color:var(--ok)">-{{ newsStatus.dedup_saved }}</b></span>
+            <span v-if="newsStatus.dedup_saved > 0">去重 <b>-{{ newsStatus.dedup_saved }}</b></span>
             <span>事件簇 <b>{{ newsStatus.clusters_total || 0 }}</b></span>
             <span>实体 <b>{{ newsStatus.entities_total || 0 }}</b></span>
             <span style="display:inline-flex;align-items:center;gap:6px">
@@ -2168,31 +2291,27 @@ const App = {
               </span>
               <b>{{ newsStatus.net_tone >= 0 ? '+' : '' }}{{ newsStatus.net_tone || 0 }}</b>
             </span>
-            <a-tag v-if="newsFilters.entity" closable color="blue" @close="newsFilters.entity = ''; runNewsSearch(true)">
-              实体: {{ newsFilters.entity }}
-            </a-tag>
+            <button v-if="newsFilters.entity" type="button" class="ft-chip on"
+                    @click="newsFilters.entity = ''; runNewsSearch(true)">
+              {{ newsFilters.entity }} ×
+            </button>
             <span class="spacer"></span>
-            <span v-if="newsLastSearchMode === 'hybrid+rerank' || newsLastSearchMode === 'hybrid'" style="color:var(--ok)">● 混合语义精排</span>
+            <span v-if="newsLastSearchMode === 'hybrid+rerank' || newsLastSearchMode === 'hybrid'" class="hint">混合语义精排</span>
           </div>
 
-          <!-- Row 3: 突发横幅 -->
           <div v-if="showBreakingBanner && currentBreaking"
                class="ft-breaking" @click="selectNewsItem(currentBreaking)">
-            <span class="ft-breaking-tag">突发</span>
-            <span :class="['news-lang-badge', currentBreaking.lang]">{{ currentBreaking.lang }}</span>
-            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--foreground)">
-              {{ currentBreaking.title_zh || currentBreaking.title_orig }}
+            <span class="fin-breaking-lbl">突发</span>
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--foreground)" data-i18n-skip>
+              {{ newsTitle(currentBreaking) }}
             </span>
-            <span v-for="bt in (currentBreaking.breaking_tags || []).slice(0, 2)" :key="'bt-' + bt"
-                  class="ft-ent-pill" style="color:var(--down);border-color:rgba(239,68,68,.35)">{{ bt }}</span>
             <span class="hint ft-mono">{{ currentBreaking.feed_name }}</span>
             <button v-if="newsStatus.breaking && newsStatus.breaking.length > 1" type="button"
-                    class="ft-ico-btn ft-mono" style="width:auto;padding:0 5px;font-size:10.5px" title="下一条突发" aria-label="下一条突发"
+                    class="ft-ico-btn ft-mono" style="width:auto;padding:0 5px;font-size:10.5px" aria-label="下一条"
                     @click.stop="nextBreaking()">{{ (breakingIdx % newsStatus.breaking.length) + 1 }}/{{ newsStatus.breaking.length }} ›</button>
-            <button type="button" class="ft-ico-btn" aria-label="关闭突发横幅" @click.stop="showBreakingBanner = false">×</button>
+            <button type="button" class="ft-ico-btn" aria-label="关闭" @click.stop="showBreakingBanner = false">×</button>
           </div>
 
-          <!-- 主区：全宽单行虚拟滚动快讯表 + 右侧滑出式详情栏 -->
           <div class="ft-wire-wrap">
             <div class="ft-wire-list" ref="newsListEl" @scroll="onNewsListScroll">
               <o2-empty v-if="!newsLoading && !newsItems.length" description="暂无匹配快讯" style="margin-top:48px" />
@@ -2202,120 +2321,152 @@ const App = {
                        :class="['ft-wire-row', !it.read ? 'unread' : '', newsSelectedItem && newsSelectedItem.id === it.id ? 'on' : '']"
                        @click="selectNewsItem(it)">
                     <span class="ft-mono hint" style="font-size:11px">{{ formatNewsTime(it.published_at) }}</span>
-                    <span style="display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden">
-                      <span class="news-status-dot" :style="{ width:'6px', height:'6px', background: it.sentiment === 'bullish' ? 'var(--up)' : (it.sentiment === 'bearish' ? 'var(--down)' : '#64748b') }"></span>
-                      <span style="font-size:11px;color:var(--primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ it.feed_name }}</span>
-                    </span>
-                    <span :class="['news-lang-badge', it.lang]" style="text-align:center">{{ it.lang }}</span>
-                    <span class="ft-wire-title" :title="it.title_orig">
-                      {{ newsViewMode === 'orig' ? it.title_orig : (it.title_zh || it.title_orig) }}
-                      <span v-if="newsViewMode === 'bilingual' && it.title_zh && it.title_zh !== it.title_orig"
+                    <span class="fin-wire-src">{{ it.feed_name }}</span>
+                    <span class="ft-wire-title" :title="it.title_orig" data-i18n-skip>
+                      {{ newsViewMode === 'orig' ? it.title_orig : newsTitle(it) }}
+                      <span v-if="newsViewMode === 'bilingual' && it.title_orig && newsTitle(it) !== it.title_orig"
                             style="color:var(--muted-foreground);font-weight:400;margin-left:8px;font-size:11.5px">
                         {{ it.title_orig }}
                       </span>
                     </span>
                     <span class="ft-wire-ents" @click.stop>
-                      <span v-if="it.cluster_count > 1" class="ft-ent-pill" style="color:var(--muted-foreground)">+{{ it.cluster_count - 1 }}</span>
-                      <span v-for="e in (it.entities || []).slice(0, 2)" :key="e.name" class="ft-ent-pill"
-                            @click="openEntityDossier(e.name)">{{ e.name }}</span>
+                      <span v-if="it.cluster_count > 1" class="hint ft-mono" style="font-size:10.5px">+{{ it.cluster_count - 1 }}</span>
+                      <span v-for="e in (it.entities || []).slice(0, 2)" :key="e.name" class="fin-ent-link"
+                            @click="openEntityDossier(e.name)">{{ entityName(e) }}</span>
                     </span>
-                    <span class="ft-imp-bars" :title="'冲击烈度 ' + (it.impact || 0) + '/5'">
-                      <i :class="{ on: (it.impact || 0) >= 1 }" style="height:5px"></i>
-                      <i :class="{ on: (it.impact || 0) >= 3 }" style="height:8px"></i>
-                      <i :class="{ on: (it.impact || 0) >= 4 }" style="height:11px"></i>
-                    </span>
-                    <span :class="['ft-sent-bar', it.sentiment || 'neutral']" :title="sentimentLabel(it.sentiment)"></span>
                   </div>
                 </div>
               </div>
               <div v-if="newsItems.length" class="ft-mono hint" style="height:28px;display:flex;align-items:center;justify-content:center;font-size:11px">
                 <span v-if="newsLoadingMore">加载中…</span>
-                <span v-else-if="newsHasMore">↓ {{ newsItems.length }} / {{ newsTotal }}</span>
+                <span v-else-if="newsHasMore">{{ newsItems.length }} / {{ newsTotal }}</span>
                 <span v-else>共 {{ newsItems.length }} 条</span>
               </div>
             </div>
 
-            <!-- 右侧滑出式阅读与 AI 研判栏 -->
-            <aside v-if="newsSelectedItem" class="ft-wire-detail">
-              <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
-                <div class="news-card-meta">
-                  <span :class="['news-lang-badge', newsSelectedItem.lang]">{{ newsSelectedItem.lang }}</span>
-                  <span><b>{{ newsSelectedItem.feed_name }}</b></span>
-                  <span>· {{ newsSelectedItem.category }}</span>
-                  <span class="ft-mono">· {{ formatNewsTime(newsSelectedItem.published_at) }}</span>
+            <!-- 右侧阅读栏（重新设计的编辑级情报阅读抽屉） -->
+            <aside v-if="newsSelectedItem" class="ft-wire-detail nwd-drawer">
+              <!-- Sticky Top Meta & Utility Bar -->
+              <header class="nwd-topbar">
+                <div class="nwd-meta-row">
+                  <span class="nwd-source-pill">{{ newsSelectedItem.feed_name }}</span>
+                  <span v-if="newsSelectedItem.category" class="nwd-cat-tag">{{ newsSelectedItem.category }}</span>
+                  <span class="nwd-time ft-mono">{{ formatNewsTime(newsSelectedItem.published_at) }}</span>
                 </div>
-                <button type="button" class="ft-ico-btn" title="收起" aria-label="收起详情" @click="newsSelectedItem = null">×</button>
-              </div>
-              <div>
-                <h3 style="margin:0;font-size:16px;line-height:1.45;color:var(--foreground)">
-                  {{ newsSelectedItem.title_zh || newsSelectedItem.title_orig }}
-                </h3>
-                <div v-if="newsSelectedItem.title_zh && newsSelectedItem.title_zh !== newsSelectedItem.title_orig"
-                     class="news-detail-orig-title" style="font-size:12.5px">
-                  {{ newsSelectedItem.title_orig }}
+                <div class="nwd-top-utils">
+                  <button type="button" :class="['nwd-ico-btn', newsSelectedItem.starred ? 'starred' : '']"
+                          :title="L('Star', '收藏')" :aria-label="L('Star', '收藏')"
+                          @click="toggleNewsStar(newsSelectedItem)"
+                          v-html="newsSelectedItem.starred ? ICO.starFill : ICO.star"></button>
+                  <button v-if="newsSelectedItem.url" type="button" class="nwd-ico-btn"
+                          :title="L('Open Source Page', '原文网页')" :aria-label="L('Open Source Page', '原文网页')"
+                          @click="openNewsInBrowser(newsSelectedItem.url)"
+                          v-html="ICO.external"></button>
+                  <button type="button" class="nwd-ico-btn"
+                          :title="L('Close', '收起')" :aria-label="L('Close', '收起')"
+                          @click="newsSelectedItem = null"
+                          v-html="ICO.close"></button>
                 </div>
-              </div>
+              </header>
 
-              <div class="news-detail-actions">
-                <button type="button" class="ft-icon-btn on" title="AI 研判" aria-label="AI 研判" @click="sendNewsToChat([newsSelectedItem])" v-html="ICO.robot"></button>
-                <button v-if="newsSelectedItem.lang !== 'zh'" type="button" :class="['ft-icon-btn', newsDetailLoading ? 'on' : '']"
-                        :title="newsSelectedItem.l2_status === 'done' ? '重新翻译全文' : '翻译全文'" aria-label="翻译全文"
-                        @click="translateNewsFull(newsSelectedItem.id, true)" v-html="ICO.translate"></button>
-                <button v-if="newsSelectedItem.url" type="button" class="ft-icon-btn" title="打开原文网页" aria-label="打开原文网页"
-                        @click="openNewsInBrowser(newsSelectedItem.url)" v-html="ICO.external"></button>
-                <button type="button" :class="['ft-icon-btn', newsSelectedItem.starred ? 'on' : '']" title="收藏" aria-label="收藏"
-                        @click="toggleNewsStar(newsSelectedItem)" v-html="newsSelectedItem.starred ? ICO.starFill : ICO.star"></button>
-              </div>
+              <div class="nwd-scroll">
+                <!-- Editorial Headline & Subtitle -->
+                <div class="nwd-hero">
+                  <h3 class="nwd-headline" data-i18n-skip>
+                    {{ newsTitle(newsSelectedItem) }}
+                  </h3>
+                  <div v-if="newsSelectedItem.title_orig && newsTitle(newsSelectedItem) !== newsSelectedItem.title_orig"
+                       class="nwd-subheadline" data-i18n-skip>
+                    {{ newsSelectedItem.title_orig }}
+                  </div>
+                </div>
 
-              <div v-if="(newsSelectedItem.entities && newsSelectedItem.entities.length) || (newsSelectedItem.tags && newsSelectedItem.tags.length)"
-                   style="display:flex;gap:5px;flex-wrap:wrap">
-                <a-tag v-for="e in (newsSelectedItem.entities || [])" :key="'de-' + e.name" color="blue"
-                       style="cursor:pointer" @click="openEntityDossier(e.name)">
-                  {{ e.name }} · {{ e.type || 'ORG' }}
-                </a-tag>
-                <a-tag v-for="tg in (newsSelectedItem.tags || [])" :key="'dt-' + tg">{{ tg }}</a-tag>
-              </div>
+                <!-- Primary Action & Reading Mode Control Bar -->
+                <div class="nwd-toolbar">
+                  <div class="nwd-toolbar-left">
+                    <button type="button" class="nwd-ai-btn" @click="sendNewsToChat([newsSelectedItem])">
+                      <span class="nwd-btn-ico" v-html="ICO.sparkle"></span>
+                      <span>{{ L('AI Analysis', 'AI 研判') }}</span>
+                    </button>
+                    <button v-if="newsSelectedItem.lang !== (isEn ? 'en' : 'zh')" type="button"
+                            :class="['nwd-sec-btn', newsDetailLoading ? 'loading' : '', newsSelectedItem.l2_status === 'done' ? 'done' : '']"
+                            :disabled="newsDetailLoading"
+                            @click="translateNewsFull(newsSelectedItem.id, true)">
+                      <span>{{ newsDetailLoading ? L('Translating…', '精翻中…') : (newsSelectedItem.l2_status === 'done' ? L('Re-translate', '重新精翻') : L('Full Translate', '全文精翻')) }}</span>
+                    </button>
+                  </div>
+                  <div v-if="newsSelectedItem.lang !== (isEn ? 'en' : 'zh')" class="nwd-seg" role="tablist">
+                    <button type="button" :class="['nwd-seg-btn', newsViewMode === 'bilingual' ? 'on' : '']"
+                            @click="newsViewMode = 'bilingual'">{{ L('Dual', '双语') }}</button>
+                    <button type="button" :class="['nwd-seg-btn', newsViewMode === 'zh' ? 'on' : '']"
+                            @click="newsViewMode = 'zh'">{{ L('EN', '译文') }}</button>
+                    <button type="button" :class="['nwd-seg-btn', newsViewMode === 'orig' ? 'on' : '']"
+                            @click="newsViewMode = 'orig'">{{ L('Orig', '原文') }}</button>
+                  </div>
+                </div>
 
-              <div v-if="newsSelectedItem.cluster_items && newsSelectedItem.cluster_items.length" class="news-cluster-box">
-                <div style="font-size:11.5px;font-weight:600;color:var(--foreground)">
-                  相关报道 · {{ newsSelectedItem.cluster_items.length }}
+                <!-- Deduplicated Entities & Topic Chips -->
+                <div v-if="(newsSelectedItem.entities && newsSelectedItem.entities.length) || (newsSelectedItem.tags && newsSelectedItem.tags.length)"
+                     class="nwd-chips">
+                  <button v-for="e in (newsSelectedItem.entities || [])" :key="'de-' + e.name"
+                          type="button" class="nwd-ent-chip"
+                          @click="openEntityDossier(e.name)">
+                    <span class="nwd-ent-dot"></span>
+                    <span>{{ entityName(e) }}</span>
+                  </button>
+                  <span v-for="tg in (newsSelectedItem.tags || []).filter((t) => !(newsSelectedItem.entities || []).some((e) => e && e.name === t))"
+                        :key="'dt-' + tg" class="nwd-tag-chip">{{ tg }}</span>
                 </div>
-                <div v-for="sib in newsSelectedItem.cluster_items" :key="'sib-' + sib.id"
-                     style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"
-                     @click="selectNewsItem(sib)">
-                  <span :class="['news-lang-badge', sib.lang]">{{ sib.lang }}</span>
-                  <span class="hint">{{ sib.feed_name }}</span>
-                  <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--primary)">
-                    {{ sib.title_zh || sib.title_orig }}
-                  </span>
-                </div>
-              </div>
 
-              <div v-if="newsViewMode === 'bilingual'" style="display:flex;flex-direction:column;gap:10px">
-                <div class="news-bilingual-col">
-                  <div class="hint" style="margin-bottom:4px;font-weight:600">译文</div>
-                  {{ newsSelectedItem.content_zh || newsSelectedItem.summary_zh || '点击上方翻译按钮可翻译全文' }}
+                <!-- Article Body Surface -->
+                <div class="nwd-body">
+                  <template v-if="newsViewMode === 'bilingual' && newsSelectedItem.lang !== (isEn ? 'en' : 'zh')">
+                    <section class="nwd-card nwd-card-primary">
+                      <div class="nwd-card-kicker">
+                        <span>{{ L('ENGLISH TRANSLATION', '译文') }}</span>
+                        <span v-if="newsSelectedItem.l2_status === 'done'" class="nwd-kicker-badge">L2</span>
+                      </div>
+                      <div class="nwd-article-text" data-i18n-skip>{{ newsContent(newsSelectedItem) || L('No full translation available yet.', '暂无全文译文') }}</div>
+                    </section>
+                    <section class="nwd-card nwd-card-secondary">
+                      <div class="nwd-card-kicker">
+                        <span>{{ L('ORIGINAL', '原文 · ORIGINAL') }}</span>
+                      </div>
+                      <div class="nwd-article-text nwd-orig-text" data-i18n-skip>{{ newsSelectedItem.content_orig || newsSelectedItem.summary_orig || L('No original body available.', '暂无原文正文') }}</div>
+                    </section>
+                  </template>
+                  <section v-else-if="newsViewMode === 'orig'" class="nwd-card nwd-card-primary">
+                    <div class="nwd-card-kicker"><span>{{ L('ORIGINAL', '原文') }}</span></div>
+                    <div class="nwd-article-text" data-i18n-skip>{{ newsSelectedItem.content_orig || newsSelectedItem.summary_orig || L('No original body available.', '暂无原文正文') }}</div>
+                  </section>
+                  <section v-else class="nwd-card nwd-card-primary">
+                    <div class="nwd-card-kicker">
+                      <span>{{ newsSelectedItem.lang !== (isEn ? 'en' : 'zh') ? L('TRANSLATION', '译文') : L('ARTICLE', '正文') }}</span>
+                      <span v-if="newsSelectedItem.l2_status === 'done'" class="nwd-kicker-badge">L2</span>
+                    </div>
+                    <div class="nwd-article-text" data-i18n-skip>{{ newsContent(newsSelectedItem) || L('No content available.', '暂无正文') }}</div>
+                  </section>
                 </div>
-                <div class="news-bilingual-col">
-                  <div class="hint" style="margin-bottom:4px;font-weight:600">原文</div>
-                  {{ newsSelectedItem.content_orig || newsSelectedItem.summary_orig || '无原文正文' }}
-                </div>
-              </div>
-              <div v-else-if="newsViewMode === 'orig'" class="news-detail-content" style="font-size:13px">
-                {{ newsSelectedItem.content_orig || newsSelectedItem.summary_orig || '无原文正文' }}
-              </div>
-              <div v-else class="news-detail-content" style="font-size:13px">
-                {{ newsSelectedItem.content_zh || newsSelectedItem.summary_zh || newsSelectedItem.content_orig || newsSelectedItem.summary_orig || '暂无正文' }}
+
+                <!-- Related Coverage Cluster -->
+                <section v-if="newsSelectedItem.cluster_items && newsSelectedItem.cluster_items.length" class="nwd-cluster">
+                  <div class="nwd-cluster-head">
+                    <span>{{ L('Related Coverage', '相关报道') }}</span>
+                    <span class="nwd-cluster-cnt ft-mono">{{ newsSelectedItem.cluster_items.length }}</span>
+                  </div>
+                  <div class="nwd-cluster-list">
+                    <button v-for="sib in newsSelectedItem.cluster_items" :key="'sib-' + sib.id"
+                            type="button" class="nwd-cluster-item"
+                            @click="selectNewsItem(sib)">
+                      <span class="nwd-cluster-src">{{ sib.feed_name }}</span>
+                      <span class="nwd-cluster-title" data-i18n-skip>{{ newsTitle(sib) }}</span>
+                    </button>
+                  </div>
+                </section>
               </div>
             </aside>
           </div>
-
-          <div class="ft-statusbar ft-mono">
-            <span>显示 {{ newsItems.length }} / {{ newsTotal }}</span>
-            <span>未读 {{ newsStatus.unread || 0 }} · 收藏 {{ newsStatus.starred || 0 }}</span>
-          </div>
-        </div>
-      </template>
+      </div>
 
       <div v-if="catalogAlive" v-show="tab === 'catalog'" class="cat-workspace">
           <!-- 左侧：Cursor 风格项目与多级文件树（支持下钻到文件与拖拽移动） -->
@@ -2337,6 +2488,9 @@ const App = {
                         @click="refreshCatalogTree" v-html="ICO.reload"></button>
                 <button type="button" class="tree-tool-btn" title="全部展开 / 全部收起"
                         @click="toggleExpandCollapseAll" v-html="ICO.collapseAll"></button>
+                <button type="button" class="tree-tool-btn" style="color:var(--down)" title="清空知识库（仅清本软件内记录，不删外部原文件）"
+                        :disabled="!stats.docs && !(facets.projects || []).length"
+                        @click="confirmClearKnowledgeBase" v-html="ICO.trash"></button>
               </div>
             </div>
             <div class="cat-tree-scroll">
@@ -2440,6 +2594,47 @@ const App = {
               <a-button class="cat-action-btn" @click="triggerFolderUpload">导入文件夹</a-button>
               <a-button class="cat-action-btn" type="primary" @click="openIngest()">导入文件</a-button>
             </div>
+
+            <!-- 批量导入紧凑状态条（<a-alert> 风格，支持随时停止 / 断点续传） -->
+            <a-alert v-if="ingest.batchMode && (ingest.batchRunning || batchHasGap)"
+                     class="batch-inline-alert"
+                     :type="ingest.batchRunning ? 'info' : 'warning'"
+                     show-icon>
+              <template v-if="ingest.batchRunning" #icon>
+                <span class="tree-spin on batch-alert-spin" aria-hidden="true"></span>
+              </template>
+              <template #message>
+                <div class="batch-alert-row">
+                  <span class="batch-alert-text">
+                    {{ ingest.batchRunning
+                       ? ('批量导入中 · ' + batchStats.settled + '/' + batchStats.total)
+                       : ('已停止 · 已完成 ' + batchStats.settled + '/' + batchStats.total + '（剩 ' + batchStats.left + ' 份）') }}
+                  </span>
+                  <span v-if="ingest.batchRunning && batchActiveFileName" class="batch-alert-cur" :title="batchActiveFileName">
+                    {{ batchActiveFileName }}
+                  </span>
+                  <a-progress :percent="ingest.percent"
+                              :show-info="false"
+                              size="small"
+                              :status="ingest.batchRunning ? 'active' : 'normal'"
+                              class="batch-alert-prog" />
+                  <span class="batch-alert-pct ft-mono">{{ ingest.percent }}%</span>
+                </div>
+              </template>
+              <template #action>
+                <div class="batch-alert-acts">
+                  <a-button size="small" @click="ingest.open = true">查看</a-button>
+                  <a-button v-if="ingest.batchRunning" size="small" danger class="batch-stop-btn" @click="stopBatchIngest">
+                    <span class="batch-stop-ico" v-html="ICO.stop" aria-hidden="true"></span>
+                    <span>停止</span>
+                  </a-button>
+                  <template v-else>
+                    <a-button size="small" type="primary" @click="retryBatchFromBreak">继续</a-button>
+                    <a-button size="small" type="text" @click="onIngestCancel">关闭</a-button>
+                  </template>
+                </div>
+              </template>
+            </a-alert>
 
             <!-- 文件性质透视胶囊：混合视图使用多态属性列，选中单一性质时展开专属分列 -->
             <aui-highlight class="aui-hl-cap-surface" mode="parent" container-class-name="type-capsules"
@@ -2575,7 +2770,7 @@ const App = {
                       <p>{{ ocActiveMeta.desc }}</p>
                     </div>
                     <div class="oc-head-right">
-                      <span v-if="cfgSaveHint" class="oc-save-pill"><aui-morphing-text :text="cfgSaveHint" /></span>
+                      <span v-if="cfgSaveHint" class="oc-save-pill" data-i18n-skip><aui-morphing-text :text="cfgSaveHint" /></span>
                     </div>
                   </div>
                   <div v-else class="oc-page-head">
@@ -2588,15 +2783,59 @@ const App = {
                     </div>
                   </div>
 
-                  <!-- 1. 偏好设置 (general) -->
+                  <!-- 1. 通用 (general: 语言与地区 + 外观与布局 + 对话与工具权限) -->
                   <template v-if="showSettingsSec('general')">
                     <div class="oc-group">
-                      <h4 class="oc-group-title">常规</h4>
+                      <h4 class="oc-group-title">{{ L('Language & Region', '语言与地区') }}</h4>
                       <div class="oc-card">
                         <div class="oc-row">
                           <div class="oc-row-info">
-                            <div class="oc-row-title">界面布局</div>
-                            <div class="oc-row-desc">选择在工作区与会话之间切换以及跟踪运行中任务的方式</div>
+                            <div class="oc-row-title">{{ L('Interface Language', '界面语言') }}</div>
+                            <div class="oc-row-desc">{{ L('App display language', '应用界面显示语言') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-select :value="i18nStore.lang" style="width: 190px" @change="onLanguageSelect">
+                              <a-select-option value="en">English</a-select-option>
+                              <a-select-option value="zh">简体中文</a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Market Color Convention', '行情涨跌配色') }}</div>
+                            <div class="oc-row-desc">{{ L('Up/down color direction', '涨跌颜色方向') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-select :value="marketColorStore.scheme" style="width: 190px" @change="(v) => marketColorStore.setScheme(v)">
+                              <a-select-option value="intl">{{ L('Green Up / Red Down', '绿涨红跌') }}</a-select-option>
+                              <a-select-option value="cn">{{ L('Red Up / Green Down', '红涨绿跌') }}</a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="oc-group">
+                      <h4 class="oc-group-title">{{ L('Appearance & Layout', '外观与布局') }}</h4>
+                      <div class="oc-card">
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Theme Mode', '外观模式') }}</div>
+                            <div class="oc-row-desc">{{ L('Light or dark appearance', '浅色或深色主题') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-select :value="cfg.ui_theme" style="width: 190px" @change="onThemeSelect">
+                              <a-select-option value="light">{{ L('Light', '浅色') }}</a-select-option>
+                              <a-select-option value="dark">{{ L('Dark', '深色') }}</a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Interface Layout', '界面布局') }}</div>
+                            <div class="oc-row-desc">{{ L('Navigation and session layout', '导航与会话布局方式') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <div class="oc-layout-cards">
@@ -2614,7 +2853,7 @@ const App = {
                                     <span class="oc-wire-line short"></span>
                                   </div>
                                 </div>
-                                <span class="oc-layout-label">顶部标签页</span>
+                                <span class="oc-layout-label">{{ L('Top Tabs', '顶部标签页') }}</span>
                               </button>
 
                               <!-- Card 2: 侧边标签页 (default / sidebar) -->
@@ -2631,7 +2870,7 @@ const App = {
                                     <span class="oc-wire-line short"></span>
                                   </div>
                                 </div>
-                                <span class="oc-layout-label">侧边标签页</span>
+                                <span class="oc-layout-label">{{ L('Sidebar', '侧边标签页') }}</span>
                               </button>
 
                               <!-- Card 3: 收件箱 / 紧凑 (compact) -->
@@ -2649,7 +2888,7 @@ const App = {
                                     <span class="oc-wire-line short"></span>
                                   </div>
                                 </div>
-                                <span class="oc-layout-label">收件箱</span>
+                                <span class="oc-layout-label">{{ L('Inbox', '收件箱') }}</span>
                               </button>
                             </div>
                           </div>
@@ -2657,30 +2896,34 @@ const App = {
 
                         <div class="oc-row">
                           <div class="oc-row-info">
-                            <div class="oc-row-title">默认启动页面</div>
-                            <div class="oc-row-desc">选择启动 O2 桌面端或刷新工作区时的默认落点视图</div>
+                            <div class="oc-row-title">{{ L('Default Landing View', '默认启动页面') }}</div>
+                            <div class="oc-row-desc">{{ L('Initial view on launch', '启动时默认进入的页面') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
-                            <a-select v-model:value="cfg.default_tab" style="width: 170px">
-                              <a-select-option value="ask">智能问答</a-select-option>
-                              <a-select-option v-if="cfg.news_enabled" value="dashboard">终端看板</a-select-option>
-                              <a-select-option v-if="cfg.news_enabled" value="news">新闻流</a-select-option>
-                              <a-select-option value="search">多模态检索</a-select-option>
-                              <a-select-option value="catalog">文件与目录库</a-select-option>
-                              <a-select-option value="browser">内置浏览器</a-select-option>
+                            <a-select v-model:value="cfg.default_tab" style="width: 190px">
+                              <a-select-option value="ask">{{ L('AI Chat', '智能问答') }}</a-select-option>
+                              <a-select-option v-if="cfg.news_enabled" value="dashboard">{{ L('Dashboard', '终端看板') }}</a-select-option>
+                              <a-select-option v-if="cfg.news_enabled" value="news">{{ L('News', '新闻流') }}</a-select-option>
+                              <a-select-option value="backtest">{{ L('Backtest', '回测') }}</a-select-option>
+                              <a-select-option value="search">{{ L('Search', '多模态检索') }}</a-select-option>
+                              <a-select-option value="catalog">{{ L('Document Library', '文件与目录库') }}</a-select-option>
+                              <a-select-option value="browser">{{ L('Built-in Browser', '内置浏览器') }}</a-select-option>
                             </a-select>
                           </div>
                         </div>
 
                         <div class="oc-row">
                           <div class="oc-row-info">
-                            <div class="oc-row-title">后续消息行为</div>
-                            <div class="oc-row-desc">选择在回答生成中继续发送消息时是引导当前轮次还是排入队列</div>
+                            <div class="oc-row-title">{{ L('Motion Tempo', '动效节奏 (Animate UI Tempo)') }}</div>
+                            <div class="oc-row-desc">{{ L('Global animation speed', '全局动效快慢') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
-                            <a-select v-model:value="cfg.followup_mode" style="width: 170px">
-                              <a-select-option value="steer">引导当前轮次</a-select-option>
-                              <a-select-option value="queue">加入等待队列</a-select-option>
+                            <a-select v-model:value="uiTempo" style="width: 190px">
+                              <a-select-option :value="0.7">{{ L('Snappy (0.7×)', '极速 (0.7×)') }}</a-select-option>
+                              <a-select-option :value="0.85">{{ L('Fast (0.85×)', '偏快 (0.85×)') }}</a-select-option>
+                              <a-select-option :value="1">{{ L('Standard (1.0×)', '标准 (1.0×)') }}</a-select-option>
+                              <a-select-option :value="1.15">{{ L('Relaxed (1.15×)', '舒缓 (1.15×)') }}</a-select-option>
+                              <a-select-option :value="1.3">{{ L('Calm (1.3×)', '沉稳 (1.3×)') }}</a-select-option>
                             </a-select>
                           </div>
                         </div>
@@ -2688,12 +2931,25 @@ const App = {
                     </div>
 
                     <div class="oc-group">
-                      <h4 class="oc-group-title">工具与权限</h4>
+                      <h4 class="oc-group-title">{{ L('Conversation & Tool Permissions', '对话与工具权限') }}</h4>
                       <div class="oc-card">
                         <div class="oc-row">
                           <div class="oc-row-info">
-                            <div class="oc-row-title">内置浏览器</div>
-                            <div class="oc-row-desc">允许 AI 在问答界面同屏展开共享浏览器窗口，模拟操作网页与查询实时信息</div>
+                            <div class="oc-row-title">{{ L('Follow-up Behavior', '后续消息行为') }}</div>
+                            <div class="oc-row-desc">{{ L('Behavior when sending during generation', '生成中发消息的处理方式') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-select v-model:value="cfg.followup_mode" style="width: 190px">
+                              <a-select-option value="steer">{{ L('Steer Current Turn', '引导当前轮次') }}</a-select-option>
+                              <a-select-option value="queue">{{ L('Queue for Next Turn', '加入等待队列') }}</a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Built-in Browser', '内置浏览器') }}</div>
+                            <div class="oc-row-desc">{{ L('Let AI browse live web pages', '允许 AI 操控共享浏览器') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <aui-switch v-model:checked="cfg.browser" />
@@ -2702,8 +2958,8 @@ const App = {
 
                         <div class="oc-row">
                           <div class="oc-row-info">
-                            <div class="oc-row-title">命令行终端</div>
-                            <div class="oc-row-desc">允许 AI 调用本机终端查看目录状态或运行数据处理脚本</div>
+                            <div class="oc-row-title">{{ L('Shell Terminal', '命令行终端') }}</div>
+                            <div class="oc-row-desc">{{ L('Let AI run local shell commands', '允许 AI 执行本地终端命令') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <aui-switch v-model:checked="cfg.shell" />
@@ -2712,198 +2968,11 @@ const App = {
 
                         <div class="oc-row">
                           <div class="oc-row-info">
-                            <div class="oc-row-title">外部接口调用</div>
-                            <div class="oc-row-desc">允许 AI 根据已登记的外部连接器自动发起接口请求</div>
+                            <div class="oc-row-title">{{ L('External API Calls', '外部接口调用') }}</div>
+                            <div class="oc-row-desc">{{ L('Let AI invoke registered API connectors', '允许 AI 调用已配置的外部接口') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <aui-switch v-model:checked="cfg.api_call" />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="oc-group">
-                      <h4 class="oc-group-title">联网搜索（DeepSeek 官方）</h4>
-                      <div class="oc-card">
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">
-                              <span>启用联网搜索</span>
-                              <span :class="['oc-stat-badge', webSearchActiveReady && cfg.web_search ? 'ok' : '']">{{ webSearchModeBadge }}</span>
-                            </div>
-                            <div class="oc-row-desc">支持 DeepSeek 官方原生服务端搜索（deepseek_web_search / 深度思考搜索）与官方 Search/Fetch API；也可在对话输入框左下角一键开关</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <aui-switch v-model:checked="cfg.web_search" />
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">搜索接入模式</div>
-                            <div class="oc-row-desc">智能自动模式在 DeepSeek 官方渠道走原生深度搜索，在其他渠道（如 OpenCode Go）自动走 DeepSeek Search/Fetch API</div>
-                          </div>
-                          <div class="oc-row-ctrl oc-ctrl-wide">
-                            <a-select v-model:value="cfg.web_search_mode" style="width: 100%">
-                              <a-select-option value="auto">智能自动（推荐）</a-select-option>
-                              <a-select-option value="native">仅 DeepSeek 原生服务端搜索</a-select-option>
-                              <a-select-option value="api">统一调用 DeepSeek Search/Fetch API</a-select-option>
-                            </a-select>
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">自动读取消息链接 (deepseek_read_url)</div>
-                            <div class="oc-row-desc">使用 DeepSeek 原生搜索时，自动抓取用户提问中附带的网页链接正文并注入上下文</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <aui-switch v-model:checked="cfg.web_search_read_url" />
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">单次网页搜索条数</div>
-                            <div class="oc-row-desc">调用 DeepSeek Search API 时每次返回的网页结果数量</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <a-select v-model:value="cfg.web_search_count" style="width: 170px">
-                              <a-select-option :value="5">5 条</a-select-option>
-                              <a-select-option :value="8">8 条（推荐）</a-select-option>
-                              <a-select-option :value="12">12 条</a-select-option>
-                              <a-select-option :value="20">20 条</a-select-option>
-                            </a-select>
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">独立 DeepSeek 搜索密钥（可选）</div>
-                            <div class="oc-row-desc">留空将自动复用「提供商 → DeepSeek」已配置的 API Key，也可单独指定用于 Search/Fetch API 的密钥</div>
-                          </div>
-                          <div class="oc-row-ctrl oc-ctrl-wide">
-                            <div class="field-with-action" style="width:100%">
-                              <a-input-password v-model:value="cfg.web_search_api_key"
-                                :placeholder="cfg.web_search_api_key_set ? '已保存独立密钥，留空不修改' : (cfg.web_search_deepseek_ready ? '留空自动复用 DeepSeek 渠道密钥' : '输入 DeepSeek API Key')"
-                                @blur="saveWebSearchKey" @pressEnter="saveWebSearchKey" />
-                              <a-button v-if="cfg.web_search_api_key_set" danger @click="clearWebSearchKey">清除</a-button>
-                              <a-button :loading="webSearchTesting" @click="testWebSearch">测试</a-button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="oc-group">
-                      <h4 class="oc-group-title">批量导入</h4>
-                      <div class="oc-card">
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">并发通道数</div>
-                            <div class="oc-row-desc">批量导入多份文件或文件夹时的并行解析任务数量</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <a-select v-model:value="cfg.batch_concurrency" style="width: 170px">
-                              <a-select-option :value="1">1 路</a-select-option>
-                              <a-select-option :value="2">2 路</a-select-option>
-                              <a-select-option :value="3">3 路</a-select-option>
-                              <a-select-option :value="4">4 路</a-select-option>
-                              <a-select-option :value="6">6 路</a-select-option>
-                            </a-select>
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">快速元数据识别</div>
-                            <div class="oc-row-desc">使用本地高速规则提取文号、日期与摘要，跳过远程模型调用以加速大批量入库</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <aui-switch v-model:checked="cfg.batch_fast_meta" />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </template>
-
-                  <!-- 2. 外观与参数 (appearance) -->
-                  <template v-if="showSettingsSec('appearance')">
-                    <div class="oc-group">
-                      <h4 class="oc-group-title">主题</h4>
-                      <div class="oc-card">
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">外观模式</div>
-                            <div class="oc-row-desc">在浅色界面与深色终端界面之间切换</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <a-select :value="cfg.ui_theme" style="width: 170px" @change="onThemeSelect">
-                              <a-select-option value="light">浅色</a-select-option>
-                              <a-select-option value="dark">深色</a-select-option>
-                            </a-select>
-                          </div>
-                        </div>
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">动效节奏 (Animate UI Tempo)</div>
-                            <div class="oc-row-desc">统一调节全站弹簧物理、弹窗、折叠与切页动画的整体快慢</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <a-select v-model:value="uiTempo" style="width: 170px">
-                              <a-select-option :value="0.7">极速 (0.7×)</a-select-option>
-                              <a-select-option :value="0.85">偏快 (0.85×)</a-select-option>
-                              <a-select-option :value="1">标准 (1.0×)</a-select-option>
-                              <a-select-option :value="1.15">舒缓 (1.15×)</a-select-option>
-                              <a-select-option :value="1.3">沉稳 (1.3×)</a-select-option>
-                            </a-select>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="oc-group">
-                      <h4 class="oc-group-title">生成与检索参数</h4>
-                      <div class="oc-card">
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">默认思考深度</div>
-                            <div class="oc-row-desc">控制推理模型在回答前的思考强度</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <a-select v-model:value="cfg.effort" style="width: 170px">
-                              <a-select-option v-for="e in EFFORTS" :key="e.id" :value="e.id">{{ e.label }}</a-select-option>
-                            </a-select>
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">生成温度</div>
-                            <div class="oc-row-desc">数值越低回答越严谨稳定，制度与数据核对建议保持 0.0 ~ 0.1</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <a-select v-model:value="cfg.temperature" style="width: 170px">
-                              <a-select-option :value="0">0.0 严谨</a-select-option>
-                              <a-select-option :value="0.1">0.1 精准</a-select-option>
-                              <a-select-option :value="0.3">0.3 均衡</a-select-option>
-                              <a-select-option :value="0.7">0.7 发散</a-select-option>
-                            </a-select>
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">单次检索片段数</div>
-                            <div class="oc-row-desc">每次检索注入上下文的高相关文档切片数量</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <a-select v-model:value="cfg.top_k" style="width: 170px">
-                              <a-select-option :value="6">6 条</a-select-option>
-                              <a-select-option :value="8">8 条</a-select-option>
-                              <a-select-option :value="12">12 条</a-select-option>
-                              <a-select-option :value="16">16 条</a-select-option>
-                            </a-select>
                           </div>
                         </div>
                       </div>
@@ -2953,6 +3022,19 @@ const App = {
 
                   <!-- 4. 提供商 (llm) -->
                   <template v-if="showSettingsSec('llm')">
+                    <div class="oc-group" v-if="cfg.activation_active">
+                      <div class="oc-card">
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">
+                              <span>云端激活码模式已开启</span>
+                              <span class="oc-stat-badge ok">本地不保存密钥</span>
+                            </div>
+                            <div class="oc-row-desc">{{ L('Enter your own LLM key (stored in memory only); OCR, embeddings, and external APIs are cloud-managed.', '仅需填入大模型 Key（仅存内存）；OCR、向量与外部 API 由云端托管。') }}</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                     <div class="oc-group">
                       <div class="oc-group-head">
                         <h4 class="oc-group-title">服务商渠道</h4>
@@ -2976,7 +3058,7 @@ const App = {
                                 {{ currentProvider.api_key_set ? '已配置密钥' : '未配置密钥' }}
                               </span>
                             </div>
-                            <div class="oc-row-desc">配置接口地址、通信协议与访问密钥</div>
+                            <div class="oc-row-desc">{{ L('Endpoint, protocol, and API key', '接口地址、协议与访问密钥') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <a-button size="small" danger @click="removeProvider(currentProvider)">删除渠道</a-button>
@@ -2986,7 +3068,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">Base URL</div>
-                            <div class="oc-row-desc">服务端接口根地址，留空则使用官方默认地址</div>
+                            <div class="oc-row-desc">{{ L('API endpoint (blank for official default)', '接口根地址，留空用官方默认') }}</div>
                           </div>
                           <div class="oc-row-ctrl oc-ctrl-wide">
                             <a-input v-model:value="currentProvider.base_url"
@@ -2997,7 +3079,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">API 协议格式</div>
-                            <div class="oc-row-desc">与该提供商通信所使用的请求与流式解析标准</div>
+                            <div class="oc-row-desc">{{ L('Request and streaming protocol', '请求与流式通信协议') }}</div>
                           </div>
                           <div class="oc-row-ctrl oc-ctrl-wide">
                             <a-select v-model:value="currentProvider.protocol" style="width: 100%">
@@ -3009,7 +3091,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">API Key</div>
-                            <div class="oc-row-desc">输入后按回车或移开焦点即自动加密保存至本地配置</div>
+                            <div class="oc-row-desc">{{ L('Press Enter or blur to save', '回车或失焦自动保存') }}</div>
                           </div>
                           <div class="oc-row-ctrl oc-ctrl-wide">
                             <div class="field-with-action" style="width:100%">
@@ -3025,7 +3107,7 @@ const App = {
                           <div class="model-list-head" style="margin-bottom:4px">
                             <div>
                               <div class="oc-row-title">渠道可用模型列表</div>
-                              <div class="oc-row-desc">添加或同步模型后，即可在对话顶部或「模型」设置中选用</div>
+                              <div class="oc-row-desc">{{ L('Sync or add models available for chat', '同步或添加可用对话模型') }}</div>
                             </div>
                             <div class="model-list-actions">
                               <a-button size="small" v-if="currentProvider.api_key_set" @click="syncProviderModels(currentProvider)">同步列表</a-button>
@@ -3063,7 +3145,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">当前主力问答模型</div>
-                            <div class="oc-row-desc">用于智能问答、多轮工具调用及新文档入库时的结构化属性抽取</div>
+                            <div class="oc-row-desc">{{ L('Primary model for chat, tools, and extraction', '用于对话、工具调用与文档抽取') }}</div>
                           </div>
                           <div class="oc-row-ctrl oc-ctrl-wide">
                             <a-select v-if="modelList.length" :value="cfg.provider_id + '::' + cfg.model"
@@ -3079,11 +3161,11 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">默认思考深度</div>
-                            <div class="oc-row-desc">新建对话时的默认推理强度，也可在对话输入框底部随时切换</div>
+                            <div class="oc-row-desc">{{ L('Default reasoning depth for new chats', '新对话默认推理强度') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <a-select v-model:value="cfg.effort" style="width: 170px">
-                              <a-select-option v-for="e in EFFORTS" :key="e.id" :value="e.id">{{ e.label }}</a-select-option>
+                              <a-select-option v-for="e in EFFORTS" :key="e.id" :value="e.id">{{ formatEffortLabel(e.id, e.label) }}</a-select-option>
                             </a-select>
                           </div>
                         </div>
@@ -3111,6 +3193,53 @@ const App = {
                         </div>
                       </div>
                     </div>
+
+                    <div class="oc-group">
+                      <h4 class="oc-group-title">生成与检索参数</h4>
+                      <div class="oc-card">
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">默认思考深度</div>
+                            <div class="oc-row-desc">{{ L('Reasoning depth before answering', '回答前的思考深度') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-select v-model:value="cfg.effort" style="width: 170px">
+                              <a-select-option v-for="e in EFFORTS" :key="e.id" :value="e.id">{{ formatEffortLabel(e.id, e.label) }}</a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">生成温度</div>
+                            <div class="oc-row-desc">{{ L('Lower is stricter (0.0–0.1 for data)', '越低越严谨（数据核对建议 0.0–0.1）') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-select v-model:value="cfg.temperature" style="width: 170px">
+                              <a-select-option :value="0">0.0 严谨</a-select-option>
+                              <a-select-option :value="0.1">0.1 精准</a-select-option>
+                              <a-select-option :value="0.3">0.3 均衡</a-select-option>
+                              <a-select-option :value="0.7">0.7 发散</a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">单次检索片段数</div>
+                            <div class="oc-row-desc">{{ L('Document chunks injected per search', '单次检索注入的文档切片数') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-select v-model:value="cfg.top_k" style="width: 170px">
+                              <a-select-option :value="6">6 条</a-select-option>
+                              <a-select-option :value="8">8 条</a-select-option>
+                              <a-select-option :value="12">12 条</a-select-option>
+                              <a-select-option :value="16">16 条</a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </template>
 
                   <!-- 6. 向量引擎 (embed) -->
@@ -3122,9 +3251,12 @@ const App = {
                           <div class="oc-row-info">
                             <div class="oc-row-title">
                               <span>启用语义向量检索</span>
+                              <span v-if="cfg.embed_via_cloud" class="oc-stat-badge ok">云端激活托管</span>
                               <span :class="['oc-stat-badge', cfg.embed_use ? 'ok' : '']">{{ embedStatusText }}</span>
                             </div>
-                            <div class="oc-row-desc">开启后系统会在后台自动为知识库切片构建并同步语义向量，实现关键词与语义混合检索</div>
+                            <div class="oc-row-desc">
+                              {{ cfg.embed_via_cloud ? L('Cloud-managed; no local key needed', '云端托管，无需本地密钥') : L('Auto-index semantic vectors for hybrid search', '自动构建语义向量，支持混合检索') }}
+                            </div>
                           </div>
                           <div class="oc-row-ctrl">
                             <aui-switch v-model:checked="cfg.embed_use" />
@@ -3155,7 +3287,7 @@ const App = {
                                 {{ currentEmbedProvider.api_key_set ? '已启用' : '未配置' }}
                               </span>
                             </div>
-                            <div class="oc-row-desc">用于对知识库切片进行批量向量编码</div>
+                            <div class="oc-row-desc">{{ L('Encode library chunks into vectors', '用于知识库切片向量化编码') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <a-button size="small" danger @click="removeEmbedProvider(currentEmbedProvider)">删除渠道</a-button>
@@ -3165,7 +3297,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">Base URL</div>
-                            <div class="oc-row-desc">向量化接口根地址</div>
+                            <div class="oc-row-desc">{{ L('Embedding API base URL', '向量接口根地址') }}</div>
                           </div>
                           <div class="oc-row-ctrl oc-ctrl-wide">
                             <a-input v-model:value="currentEmbedProvider.base_url"
@@ -3176,7 +3308,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">API 格式</div>
-                            <div class="oc-row-desc">支持 OpenAI 兼容标准与通义 DashScope 原生格式</div>
+                            <div class="oc-row-desc">{{ L('OpenAI-compatible or DashScope native', 'OpenAI 兼容或 DashScope 原生') }}</div>
                           </div>
                           <div class="oc-row-ctrl oc-ctrl-wide">
                             <a-select v-model:value="currentEmbedProvider.protocol" style="width: 100%">
@@ -3188,7 +3320,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">API Key</div>
-                            <div class="oc-row-desc">该向量渠道的访问密钥</div>
+                            <div class="oc-row-desc">{{ L('Provider API key', '渠道访问密钥') }}</div>
                           </div>
                           <div class="oc-row-ctrl oc-ctrl-wide">
                             <div class="field-with-action" style="width:100%">
@@ -3203,7 +3335,7 @@ const App = {
                         <div class="oc-row" v-if="currentEmbedProvider.models && currentEmbedProvider.models.length">
                           <div class="oc-row-info">
                             <div class="oc-row-title">当前向量模型</div>
-                            <div class="oc-row-desc">切换模型后系统会自动按新模型同步向量索引</div>
+                            <div class="oc-row-desc">{{ L('Auto-resyncs vector index on change', '切换后自动重同步向量索引') }}</div>
                           </div>
                           <div class="oc-row-ctrl oc-ctrl-wide">
                             <a-select v-model:value="cfg.embed_model" style="width: 100%"
@@ -3219,7 +3351,7 @@ const App = {
                           <div class="model-list-head" style="margin-bottom:4px">
                             <div>
                               <div class="oc-row-title">向量模型列表</div>
-                              <div class="oc-row-desc">点击任意一行即可选为当前生效模型</div>
+                              <div class="oc-row-desc">{{ L('Click a model to activate', '点击即可设为当前模型') }}</div>
                             </div>
                             <div class="model-list-actions">
                               <a-button size="small" v-if="currentEmbedProvider.api_key_set" @click="syncEmbedModels(currentEmbedProvider)">同步列表</a-button>
@@ -3242,6 +3374,183 @@ const App = {
                                 <span v-if="cfg.embed_model === m.id" class="oc-stat-badge ok">当前选用</span>
                                 <button type="button" class="model-row-del" @click.stop="removeEmbedModel(currentEmbedProvider, m.id)">删除</button>
                               </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+
+                  <!-- 6b. 搜索引擎 (search) -->
+                  <template v-if="showSettingsSec('search')">
+                    <div class="oc-group">
+                      <h4 class="oc-group-title">联网搜索</h4>
+                      <div class="oc-card">
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">
+                              <span>启用联网搜索</span>
+                              <span v-if="cfg.web_search_via_cloud" class="oc-stat-badge ok">云端托管</span>
+                              <span :class="['oc-stat-badge', webSearchActiveReady && cfg.web_search ? 'ok' : '']">{{ webSearchModeBadge }}</span>
+                            </div>
+                            <div class="oc-row-desc">{{ L('Live web search during chat', '问答时实时联网检索') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <aui-switch v-model:checked="cfg.web_search" />
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">默认搜索引擎</div>
+                            <div class="oc-row-desc">{{ L('Default web search provider', '默认联网检索渠道') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl oc-ctrl-wide">
+                            <a-select v-model:value="cfg.search_provider_id" style="width: 100%"
+                                      @change="(val) => { settingsSearchPid = val }">
+                              <a-select-option v-for="p in cfg.search_providers" :key="p.id" :value="p.id">
+                                {{ p.name }}
+                              </a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">单次搜索条数</div>
+                            <div class="oc-row-desc">{{ L('Max web results per query', '每次返回结果条数') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-select v-model:value="cfg.web_search_count" style="width: 170px">
+                              <a-select-option :value="5">5 条</a-select-option>
+                              <a-select-option :value="8">8 条（推荐）</a-select-option>
+                              <a-select-option :value="12">12 条</a-select-option>
+                              <a-select-option :value="20">20 条</a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+
+                        <template v-if="activeSearchProvider && activeSearchProvider.protocol === 'deepseek'">
+                          <div class="oc-row">
+                            <div class="oc-row-info">
+                              <div class="oc-row-title">DeepSeek 接入模式</div>
+                              <div class="oc-row-desc">{{ L('Native search or unified Search API', '自动匹配原生搜索或 Search API') }}</div>
+                            </div>
+                            <div class="oc-row-ctrl oc-ctrl-wide">
+                              <a-select v-model:value="cfg.web_search_mode" style="width: 100%">
+                                <a-select-option value="auto">智能自动（推荐）</a-select-option>
+                                <a-select-option value="native">仅原生服务端搜索</a-select-option>
+                                <a-select-option value="api">统一 Search API</a-select-option>
+                              </a-select>
+                            </div>
+                          </div>
+
+                          <div class="oc-row">
+                            <div class="oc-row-info">
+                              <div class="oc-row-title">自动读取链接</div>
+                              <div class="oc-row-desc">{{ L('Fetch URLs mentioned in prompts', '自动读取提问中的网页链接') }}</div>
+                            </div>
+                            <div class="oc-row-ctrl">
+                              <aui-switch v-model:checked="cfg.web_search_read_url" />
+                            </div>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
+
+                    <div class="oc-group">
+                      <div class="oc-group-head">
+                        <h4 class="oc-group-title">搜索引擎渠道</h4>
+                        <a-button size="small" type="primary" @click="openAddSearchProvider">添加渠道</a-button>
+                      </div>
+                      <div class="oc-chip-bar" style="padding:2px 0 4px">
+                        <button type="button" v-for="p in cfg.search_providers" :key="p.id"
+                                :class="['oc-chip', settingsSearchPid === p.id ? 'on' : '']"
+                                @click="selectSearchChannel(p)">
+                          <span>{{ p.name }}</span>
+                          <span v-if="cfg.search_provider_id === p.id" class="oc-stat-badge ok" style="margin-left:4px;font-size:10px;padding:0 5px">默认</span>
+                        </button>
+                      </div>
+
+                      <div class="oc-card" v-if="currentSearchProvider">
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">
+                              <span>{{ currentSearchProvider.name }}</span>
+                              <span :class="['oc-stat-badge', isSearchChannelReady(currentSearchProvider) ? 'ok' : '']">
+                                {{ isSearchChannelReady(currentSearchProvider) ? (cfg.search_provider_id === currentSearchProvider.id ? '正在使用' : '已就绪') : '未配置' }}
+                              </span>
+                            </div>
+                            <div class="oc-row-desc">{{ searchChannelDesc(currentSearchProvider) }}</div>
+                          </div>
+                          <div class="oc-row-ctrl" style="display:flex;gap:6px">
+                            <a-button v-if="cfg.search_provider_id !== currentSearchProvider.id" size="small"
+                                      @click="cfg.search_provider_id = currentSearchProvider.id">设为默认</a-button>
+                            <a-button size="small" :loading="webSearchTesting"
+                                      @click="testWebSearch(currentSearchProvider)">测试</a-button>
+                            <a-button v-if="(cfg.search_providers || []).length > 1" size="small" danger
+                                      @click="removeSearchProvider(currentSearchProvider)">删除</a-button>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">渠道名称</div>
+                            <div class="oc-row-desc">显示名称</div>
+                          </div>
+                          <div class="oc-row-ctrl oc-ctrl-wide">
+                            <a-input v-model:value="currentSearchProvider.name" placeholder="输入渠道名称" />
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">搜索协议</div>
+                            <div class="oc-row-desc">选择提供商接口协议</div>
+                          </div>
+                          <div class="oc-row-ctrl oc-ctrl-wide">
+                            <a-select v-model:value="currentSearchProvider.protocol" style="width: 100%"
+                                      @change="(val) => onSearchProtocolChange(currentSearchProvider, val)">
+                              <a-select-option v-for="o in searchProtocols" :key="o.id" :value="o.id">{{ o.label }}</a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">Base URL</div>
+                            <div class="oc-row-desc">接口根地址，支持反代或自建</div>
+                          </div>
+                          <div class="oc-row-ctrl oc-ctrl-wide">
+                            <a-input v-model:value="currentSearchProvider.base_url"
+                                     :placeholder="searchUrlPlaceholder(currentSearchProvider)" />
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">
+                              <span>API Key</span>
+                              <span v-if="!searchProtocolRequiresKey(currentSearchProvider.protocol)" class="oc-stat-badge">可选</span>
+                            </div>
+                            <div class="oc-row-desc">
+                              {{ currentSearchProvider.protocol === 'deepseek'
+                                 ? '留空自动复用 DeepSeek 渠道密钥'
+                                 : (searchProtocolRequiresKey(currentSearchProvider.protocol)
+                                    ? '渠道访问密钥'
+                                    : '免 Key 可留空') }}
+                            </div>
+                          </div>
+                          <div class="oc-row-ctrl oc-ctrl-wide">
+                            <div class="field-with-action" style="width:100%">
+                              <a-input-password v-model:value="currentSearchProvider.api_key"
+                                :placeholder="currentSearchProvider.api_key_set
+                                  ? '已保存密钥，留空不修改'
+                                  : (currentSearchProvider.protocol === 'deepseek' && cfg.web_search_deepseek_ready
+                                      ? '留空复用 DeepSeek 密钥'
+                                      : (searchProtocolRequiresKey(currentSearchProvider.protocol) ? '输入 API Key' : '可选，留空直接访问'))"
+                                @blur="saveSearchKey(currentSearchProvider)" @pressEnter="saveSearchKey(currentSearchProvider)" />
+                              <a-button v-if="currentSearchProvider.api_key_set" danger @click="clearSearchKey(currentSearchProvider)">清除</a-button>
                             </div>
                           </div>
                         </div>
@@ -3276,24 +3585,31 @@ const App = {
                             </div>
                           </div>
                           <div class="provider-form" v-if="currentApiConnector">
+                            <div v-if="currentApiConnector.cloud_managed" style="margin-bottom:12px;padding:10px 12px;border-radius:8px;background:rgba(16,185,129,.08);border:1px solid rgba(16,185,129,.22);display:flex;align-items:center;justify-content:space-between;gap:8px">
+                              <div>
+                                <div style="font-weight:600;font-size:13px">{{ currentApiConnector.name }} · 云端激活码托管</div>
+                                <div class="hint" style="margin-top:2px">该数据源由好友服务器中转代理，本地不保存密钥，可点击下方「测试连接」验证可用性。</div>
+                              </div>
+                              <span class="oc-stat-badge ok">云端托管</span>
+                            </div>
                             <a-form layout="vertical">
                               <div class="form-grid-2">
                                 <a-form-item label="连接名称">
-                                  <a-input v-model:value="currentApiConnector.name" placeholder="如 FRED、高德天气、企业ERP" />
+                                  <a-input v-model:value="currentApiConnector.name" :disabled="!!currentApiConnector.cloud_managed" placeholder="如 FRED、高德天气、企业ERP" />
                                 </a-form-item>
                                 <a-form-item label="API 协议">
-                                  <a-select v-model:value="currentApiConnector.protocol">
+                                  <a-select v-model:value="currentApiConnector.protocol" :disabled="!!currentApiConnector.cloud_managed">
                                     <a-select-option v-for="o in apiProtocols" :key="o.id" :value="o.id">{{ o.label }}</a-select-option>
                                   </a-select>
                                 </a-form-item>
                               </div>
-                              <a-form-item label="Base URL">
+                              <a-form-item label="Base URL" v-if="!currentApiConnector.cloud_managed">
                                 <div class="field-with-action">
                                   <a-input v-model:value="currentApiConnector.base_url" placeholder="https://api.example.com" />
                                   <a-button :loading="apiDiscovering" @click="discoverIntoConnector(currentApiConnector)">解析 OpenAPI</a-button>
                                 </div>
                               </a-form-item>
-                              <div class="form-grid-2">
+                              <div class="form-grid-2" v-if="!currentApiConnector.cloud_managed">
                                 <a-form-item label="鉴权方式">
                                   <a-select v-model:value="currentApiConnector.auth_type">
                                     <a-select-option v-for="o in apiAuthTypes" :key="o.id" :value="o.id">{{ o.label }}</a-select-option>
@@ -3312,7 +3628,7 @@ const App = {
                                   <a-input v-model:value="currentApiConnector.token_url" placeholder="https://example.com/oauth/token" />
                                 </a-form-item>
                               </div>
-                              <a-form-item v-if="currentApiConnector.auth_type !== 'none'" :label="apiKeyLabel(currentApiConnector.auth_type)">
+                              <a-form-item v-if="!currentApiConnector.cloud_managed && currentApiConnector.auth_type !== 'none'" :label="apiKeyLabel(currentApiConnector.auth_type)">
                                 <div class="field-with-action">
                                   <a-input-password v-model:value="currentApiConnector.api_key"
                                     :placeholder="currentApiConnector.api_key_set ? '已保存，留空保持不变' : '填入密钥，运行时自动注入'"
@@ -3320,7 +3636,7 @@ const App = {
                                   <a-button v-if="currentApiConnector.api_key_set" danger @click="clearApiConnectorKey(currentApiConnector)">清除</a-button>
                                 </div>
                               </a-form-item>
-                              <a-form-item v-if="needsApiSecret(currentApiConnector.auth_type)" :label="apiSecretLabel(currentApiConnector.auth_type)">
+                              <a-form-item v-if="!currentApiConnector.cloud_managed && needsApiSecret(currentApiConnector.auth_type)" :label="apiSecretLabel(currentApiConnector.auth_type)">
                                 <div class="field-with-action">
                                   <a-input-password v-model:value="currentApiConnector.api_secret"
                                     :placeholder="currentApiConnector.api_secret_set ? '已保存，留空保持不变' : '填入 Secret / 密码'"
@@ -3328,7 +3644,7 @@ const App = {
                                   <a-button v-if="currentApiConnector.api_secret_set" danger @click="clearApiConnectorSecret(currentApiConnector)">清除</a-button>
                                 </div>
                               </a-form-item>
-                              <div v-if="currentApiConnector.auth_type === 'hmac_sha256'" class="form-grid-2">
+                              <div v-if="!currentApiConnector.cloud_managed && currentApiConnector.auth_type === 'hmac_sha256'" class="form-grid-2">
                                 <a-form-item label="签名参数 / 头名称">
                                   <a-input v-model:value="currentApiConnector.signature_param" placeholder="signature" />
                                 </a-form-item>
@@ -3345,7 +3661,7 @@ const App = {
                                   </a-input-group>
                                 </a-form-item>
                               </div>
-                              <div class="form-grid-2">
+                              <div class="form-grid-2" v-if="!currentApiConnector.cloud_managed">
                                 <a-form-item label="数据分类">
                                   <a-select v-model:value="currentApiConnector.category">
                                     <a-select-option v-for="o in apiCategories" :key="o.id" :value="o.id">{{ o.label }}</a-select-option>
@@ -3365,7 +3681,7 @@ const App = {
                                 </a-form-item>
                               </div>
                               <a-form-item label="给 AI 的使用说明">
-                                <a-textarea v-model:value="currentApiConnector.notes" :auto-size="{ minRows: 3, maxRows: 8 }"
+                                <a-textarea v-model:value="currentApiConnector.notes" :disabled="!!currentApiConnector.cloud_managed" :auto-size="{ minRows: 3, maxRows: 8 }"
                                   placeholder="写明接口用途、路径、必填/选填参数及示例。" />
                               </a-form-item>
                               <a-form-item v-if="currentApiConnector.endpoints && currentApiConnector.endpoints.length" label="已登记端点">
@@ -3375,7 +3691,7 @@ const App = {
                                       <b>{{ ep.method }} {{ ep.path }}</b>
                                       <span v-if="ep.summary || ep.params" class="hint">{{ [ep.summary, ep.params ? ('参数: ' + ep.params) : ''].filter(Boolean).join(' · ') }}</span>
                                     </div>
-                                    <button type="button" class="model-row-del" @click="removeApiEndpoint(currentApiConnector, ei)">移除</button>
+                                    <button v-if="!currentApiConnector.cloud_managed" type="button" class="model-row-del" @click="removeApiEndpoint(currentApiConnector, ei)">移除</button>
                                   </div>
                                 </div>
                               </a-form-item>
@@ -3385,7 +3701,7 @@ const App = {
                                 <a-button :loading="apiTesting" @click="testApiConnector(currentApiConnector)">测试连接</a-button>
                                 <span v-if="apiTestHint" class="hint">{{ apiTestHint }}</span>
                               </div>
-                              <a-button danger @click="removeApiConnector(currentApiConnector)">删除连接</a-button>
+                              <a-button v-if="!currentApiConnector.cloud_managed" danger @click="removeApiConnector(currentApiConnector)">删除连接</a-button>
                             </div>
                           </div>
                           <div class="provider-form" v-else>
@@ -3412,7 +3728,7 @@ const App = {
                                 {{ cfg.news_enabled ? '已启用' : '已关闭' }}
                               </span>
                             </div>
-                            <div class="oc-row-desc">开启后侧边栏显示看板、行情与新闻流，关闭时后台零网络与算力消耗</div>
+                            <div class="oc-row-desc">{{ L('Show Dashboard and News in sidebar', '显示看板与新闻流（关闭零消耗）') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <aui-switch v-model:checked="cfg.news_enabled" />
@@ -3422,7 +3738,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">自动翻译与实体抽取</div>
-                            <div class="oc-row-desc">抓取外文快讯后在后台自动完成中文摘要翻译、实体抽取与情绪评估，中文源直接提取零模型消耗</div>
+                            <div class="oc-row-desc">{{ L('Auto-translate, extract entities, and score sentiment', '自动翻译、抽取实体与评估情绪') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <aui-switch v-model:checked="cfg.news_auto_translate" />
@@ -3432,7 +3748,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">定时抓取频率</div>
-                            <div class="oc-row-desc">启用新闻流后按设定间隔在后台增量同步订阅源</div>
+                            <div class="oc-row-desc">{{ L('Background RSS sync interval', '后台定时增量同步间隔') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <a-select v-model:value="cfg.news_refresh_minutes" style="width: 170px">
@@ -3448,7 +3764,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">RSSHub 网关地址</div>
-                            <div class="oc-row-desc">填写公共或自建 RSSHub 地址，自动解析 rsshub:// 订阅路由</div>
+                            <div class="oc-row-desc">{{ L('Gateway for rsshub:// feeds', '解析 rsshub:// 路由的网关地址') }}</div>
                           </div>
                           <div class="oc-row-ctrl oc-ctrl-wide">
                             <a-input v-model:value="cfg.news_rsshub_base" placeholder="https://rsshub.app" />
@@ -3457,27 +3773,7 @@ const App = {
 
                         <div class="oc-row">
                           <div class="oc-row-info">
-                            <div class="oc-row-title">本地跨语种向量与语义去重</div>
-                            <div class="oc-row-desc">抓取后在后台自动生成跨语种向量并折叠同事件重复报道，无需消耗远程 API</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <aui-switch v-model:checked="cfg.news_local_embed" />
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">本地混合检索精排</div>
-                            <div class="oc-row-desc">向量与全文融合召回后使用本地跨语种重排模型提升相关性</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <aui-switch v-model:checked="cfg.news_local_rerank" />
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">索引维护</div>
+                            <div class="oc-row-title">索引维护（云端向量 + 本地混合检索）</div>
                             <div class="oc-row-desc">代表稿 {{ newsStatus.items_total || 0 }} 条 · 已去重折叠 {{ newsStatus.dedup_saved || 0 }} 条 · 向量索引 {{ (newsStatus.engine && newsStatus.engine.vec_docs) || 0 }} 条</div>
                           </div>
                           <div class="oc-row-ctrl">
@@ -3528,7 +3824,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">专用处理模型</div>
-                            <div class="oc-row-desc">建议选用轻量高速模型在后台处理批量快讯翻译与实体抽取，留空则跟随主对话模型</div>
+                            <div class="oc-row-desc">{{ L('Lightweight model for news batch processing (blank = primary)', '后台翻译与实体抽取专用模型（留空跟随主模型）') }}</div>
                           </div>
                           <div class="oc-row-ctrl oc-ctrl-wide">
                             <a-select :value="newsModelSelectVal" style="width:100%" show-search @change="onNewsModelPick">
@@ -3573,18 +3869,15 @@ const App = {
                         <o2-empty v-if="!newsFeeds.length" description="暂无订阅源" />
                         <div v-else style="display:flex;flex-direction:column;gap:6px;max-height:360px;overflow-y:auto">
                           <div v-for="fd in newsFeeds" :key="fd.id" class="news-feed-row">
-                            <span :class="['news-status-dot', !fd.enabled ? 'off' : (fd.fail_count > 0 ? 'err' : '')]"
-                                  :title="fd.last_error || '正常'"></span>
                             <div style="min-width:0;flex:1">
-                              <div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500">
+                              <div style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500">
                                 <span>{{ fd.name }}</span>
-                                <span :class="['news-lang-badge', fd.lang === 'auto' ? 'en' : fd.lang]">{{ fd.lang }}</span>
-                                <a-tag>{{ fd.category }}</a-tag>
-                                <span class="hint">{{ fd.item_count || 0 }} 条</span>
+                                <span class="hint">{{ fd.category }}</span>
+                                <span class="hint ft-mono">{{ fd.item_count || 0 }}</span>
                               </div>
                               <div class="hint" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
                                 {{ fd.url }}
-                                <span v-if="fd.last_error" style="color:var(--down)"> · 失败 {{ fd.fail_count }} 次: {{ fd.last_error }}</span>
+                                <span v-if="fd.last_error" style="color:var(--down)"> · {{ fd.last_error }}</span>
                               </div>
                             </div>
                             <div style="display:flex;align-items:center;gap:8px;flex:none">
@@ -3628,13 +3921,16 @@ const App = {
                           <div class="oc-row-info">
                             <div class="oc-row-title">
                               <span>PaddleOCR-VL Token</span>
-                              <span :class="['oc-stat-badge', cfg.paddle_token_set ? 'ok' : '']">
+                              <span v-if="cfg.paddle_via_cloud" class="oc-stat-badge ok">云端激活托管</span>
+                              <span v-else :class="['oc-stat-badge', cfg.paddle_token_set ? 'ok' : '']">
                                 {{ cfg.paddle_token_set ? '已配置' : '未配置' }}
                               </span>
                             </div>
-                            <div class="oc-row-desc">用于识别扫描件 PDF 及图片中的复杂表格与文字</div>
+                            <div class="oc-row-desc">
+                              {{ cfg.paddle_via_cloud ? L('Cloud-managed; no local token needed', '云端托管，无需本地 Token') : L('OCR for scanned PDFs and tables', '识别扫描件 PDF 与图片表格') }}
+                            </div>
                           </div>
-                          <div class="oc-row-ctrl oc-ctrl-wide">
+                          <div class="oc-row-ctrl oc-ctrl-wide" v-if="!cfg.paddle_via_cloud">
                             <div class="field-with-action" style="width:100%">
                               <a-input-password v-model:value="cfg.paddle_token"
                                 :placeholder="cfg.paddle_token_set ? '已保存，留空则不修改' : '填入 Token 后按回车保存'"
@@ -3647,7 +3943,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">PDF 解析策略</div>
-                            <div class="oc-row-desc">智能加速模式下原生文本层 PDF 直接本地高速解析，仅扫描件调用云端识别</div>
+                            <div class="oc-row-desc">{{ L('Parse text PDFs locally; OCR scans in cloud', '文本 PDF 本地解析，扫描件走云端') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <a-select v-model:value="cfg.pdf_ocr_mode" style="width: 190px">
@@ -3660,12 +3956,43 @@ const App = {
                     </div>
 
                     <div class="oc-group">
+                      <h4 class="oc-group-title">{{ L('Batch Import', '批量导入') }}</h4>
+                      <div class="oc-card">
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Concurrency', '并发通道数') }}</div>
+                            <div class="oc-row-desc">{{ L('Parallel workers for bulk import', '批量导入并行任务数') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-select v-model:value="cfg.batch_concurrency" style="width: 170px">
+                              <a-select-option :value="1">{{ L('1 Worker', '1 路') }}</a-select-option>
+                              <a-select-option :value="2">{{ L('2 Workers', '2 路') }}</a-select-option>
+                              <a-select-option :value="3">{{ L('3 Workers', '3 路') }}</a-select-option>
+                              <a-select-option :value="4">{{ L('4 Workers', '4 路') }}</a-select-option>
+                              <a-select-option :value="6">{{ L('6 Workers', '6 路') }}</a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Fast Metadata Extraction', '快速元数据识别') }}</div>
+                            <div class="oc-row-desc">{{ L('Local rule-based extraction without LLM calls', '本地规则提取元数据，跳过模型调用') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <aui-switch v-model:checked="cfg.batch_fast_meta" />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="oc-group">
                       <h4 class="oc-group-title">文件源目录与索引</h4>
                       <div class="oc-card">
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">文件源文件夹</div>
-                            <div class="oc-row-desc">所有入库文档与多级项目子目录的本地存储根路径</div>
+                            <div class="oc-row-desc">{{ L('Root directory for library documents', '本地文档库存储根目录') }}</div>
                           </div>
                           <div class="oc-row-ctrl oc-ctrl-wide">
                             <div class="field-with-action" style="width:100%">
@@ -3696,7 +4023,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">下载存放位置</div>
-                            <div class="oc-row-desc">选择内置浏览器下载文件的保存目录，独立沙箱目录可避免与个人下载文件夹混杂</div>
+                            <div class="oc-row-desc">{{ L('Where browser downloads are saved', '内置浏览器下载存放位置') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <a-select v-model:value="cfg.browser_download_mode" style="width: 190px">
@@ -3719,7 +4046,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">自动清理过期临时文件</div>
-                            <div class="oc-row-desc">每次启动时自动回收超过 12 小时的未提交上传暂存、临时截图与运行日志</div>
+                            <div class="oc-row-desc">{{ L('Remove stale temp files (>12h) on launch', '启动时自动清理超 12h 临时文件') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <aui-switch v-model:checked="cfg.auto_clean_temp" />
@@ -3740,7 +4067,7 @@ const App = {
                               <span>上传暂存与临时文件</span>
                               <span class="oc-stat-badge">{{ formatBytes(cacheReport.temp_logs.bytes) }} · {{ cacheReport.temp_logs.files }} 项</span>
                             </div>
-                            <div class="oc-row-desc">包含未确认入库的上传暂存文件、浏览器临时截图与工具日志</div>
+                            <div class="oc-row-desc">{{ L('Staged uploads, screenshots, and logs', '未入库暂存、临时截图与日志') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <a-button size="small" :loading="cacheClearing === 'temp'"
@@ -3755,7 +4082,7 @@ const App = {
                               <span>沙箱下载文件</span>
                               <span class="oc-stat-badge">{{ formatBytes(cacheReport.downloads.bytes) }} · {{ cacheReport.downloads.files }} 项</span>
                             </div>
-                            <div class="oc-row-desc">存放在独立下载沙箱目录中的浏览器下载附件</div>
+                            <div class="oc-row-desc">{{ L('Files in isolated download sandbox', '沙箱目录中的浏览器下载文件') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <a-button size="small" :loading="cacheClearing === 'downloads'"
@@ -3770,7 +4097,7 @@ const App = {
                               <span>浏览器网页缓存</span>
                               <span class="oc-stat-badge">{{ formatBytes(cacheReport.browser_cache.bytes) }}</span>
                             </div>
-                            <div class="oc-row-desc">网页静态资源缓存，清理后不会影响网站登录状态</div>
+                            <div class="oc-row-desc">{{ L('Static web cache (keeps logins intact)', '网页静态缓存（不影响登录态）') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <a-button size="small" :loading="cacheClearing === 'browser_cache'"
@@ -3784,7 +4111,7 @@ const App = {
                               <span>OCR 版面识别缓存</span>
                               <span class="oc-stat-badge">{{ formatBytes(cacheReport.ocr_cache.bytes) }} · {{ cacheReport.ocr_cache.files }} 项</span>
                             </div>
-                            <div class="oc-row-desc">已缓存的扫描件版面识别结果，保留可避免重建索引时重复调用接口</div>
+                            <div class="oc-row-desc">{{ L('Cached OCR layouts for faster re-indexing', '扫描件识别缓存（重索引可复用）') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <a-button size="small" :loading="cacheClearing === 'ocr_cache'"
@@ -3796,7 +4123,7 @@ const App = {
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">重置浏览器登录状态</div>
-                            <div class="oc-row-desc">清除内置浏览器中所有网站的 Cookie 与本地会话数据</div>
+                            <div class="oc-row-desc">{{ L('Clear all browser cookies and sessions', '清除所有网站 Cookie 与登录态') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <a-button size="small" danger :loading="cacheClearing === 'browser_cookies'"
@@ -3805,17 +4132,14 @@ const App = {
                         </div>
                       </div>
                     </div>
-                  </template>
 
-                  <!-- 10. 关于 (about) -->
-                  <template v-if="showSettingsSec('about')">
                     <div class="oc-group">
                       <h4 class="oc-group-title">系统与数据库</h4>
                       <div class="oc-card">
                         <div class="oc-row">
                           <div class="oc-row-info">
                             <div class="oc-row-title">O2 智能分析与知识工作台</div>
-                            <div class="oc-row-desc">集成多模态文档库、混合向量检索、金融行情看板、全球快讯终端与协同浏览器</div>
+                            <div class="oc-row-desc">{{ L('Local AI research terminal, markets, news & library', '本地多模态文档库、行情看板、快讯与协同浏览器') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <span class="oc-stat-badge ok">v2.5</span>
@@ -3847,6 +4171,69 @@ const App = {
                       </div>
                     </div>
                   </template>
+
+                  <!-- 10. 关于 (about) -->
+                  <template v-if="showSettingsSec('about')">
+                    <div class="oc-group">
+                      <div class="oc-group-head">
+                        <h4 class="oc-group-title">云端激活码</h4>
+                        <span :class="['oc-stat-badge', cfg.activation_active ? 'ok' : '']">
+                          {{ cfg.activation_active ? '已激活' : '未激活' }}
+                        </span>
+                      </div>
+                      <div class="oc-card">
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">
+                              <span>服务器地址 (URL)</span>
+                              <span v-if="cfg.activation_active && cfg.activation_meta && cfg.activation_meta.label" class="oc-stat-badge ok">
+                                {{ cfg.activation_meta.label }}
+                              </span>
+                              <span v-if="cfg.activation_active && cfg.activation_meta && cfg.activation_meta.expires_at" class="oc-stat-badge">
+                                有效期至 {{ cfg.activation_meta.expires_at }}
+                              </span>
+                            </div>
+                          </div>
+                          <div class="oc-row-ctrl oc-ctrl-wide">
+                            <a-input v-model:value="activationForm.url" placeholder="https://your-server.example.com" />
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">激活码 (Key)</div>
+                          </div>
+                          <div class="oc-row-ctrl oc-ctrl-wide">
+                            <div class="field-with-action" style="width:100%">
+                              <a-input-password v-model:value="activationForm.code"
+                                :placeholder="cfg.activation_code_set ? '已配置激活码，留空保持不变' : '填入激活码后点击右侧激活'"
+                                @pressEnter="verifyActivation" />
+                              <a-button type="primary" :loading="activationForm.busy" @click="verifyActivation">
+                                {{ cfg.activation_active ? '重新验证' : '验证并激活' }}
+                              </a-button>
+                              <a-button v-if="cfg.activation_active" danger @click="clearActivation">退出激活</a-button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="oc-row" v-if="cfg.activation_active">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">当前激活状态</div>
+                            <div class="oc-row-desc">
+                              已托管：
+                              {{ cfg.paddle_via_cloud ? '云端 OCR · ' : '' }}
+                              {{ cfg.embed_via_cloud ? '云端向量 · ' : '' }}
+                              {{ cfg.activation_meta && cfg.activation_meta.connectors_count ? ('外部 API (' + cfg.activation_meta.connectors_count + ' 个) · ') : '' }}
+                              本地不保存 Key。请在「提供商」填入自己的大模型 Key（如 DeepSeek）即可使用。
+                            </div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <span class="oc-stat-badge ok">云端中转中</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
                 </div>
               </main>
             </div>
@@ -3859,7 +4246,8 @@ const App = {
 
   <aui-drawer class="doc-drawer" v-model:open="drawerOpen" :width="drawerWidth" placement="right"
             :title="doc.title || '文件全文'"
-            :body-style="{ padding: '16px 16px 12px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }">
+            :body-style="{ padding: '16px 16px 12px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }"
+            @close="onDocDrawerClose">
     <template #extra>
       <div style="display:flex;gap:8px">
         <a-button @click="openEditMeta(doc)">编辑属性</a-button>
@@ -3963,13 +4351,30 @@ const App = {
            :confirm-loading="ingest.saving"
            @cancel="onIngestDismiss">
     <template #footer>
-      <a-button @click="onIngestCancel">取消</a-button>
-      <a-button v-if="batchHasGap" type="primary" @click="retryBatchFromBreak">重试</a-button>
-      <a-button type="primary" :loading="ingest.saving"
-                :disabled="ingest.parsing || ingest.batchRunning || (!ingest.batchMode && !ingest.tmp_id)"
-                @click="onIngestOk">
-        {{ ingest.batchMode ? (ingest.batchRunning ? '正在批量入库…' : '完成') : '确认入库' }}
-      </a-button>
+      <template v-if="ingest.batchMode">
+        <template v-if="ingest.batchRunning">
+          <a-button @click="onIngestDismiss">后台运行</a-button>
+          <a-button danger class="batch-stop-btn" @click="stopBatchIngest">
+            <span class="batch-stop-ico" v-html="ICO.stop" aria-hidden="true"></span>
+            <span>停止导入</span>
+          </a-button>
+        </template>
+        <template v-else-if="batchHasGap">
+          <a-button @click="onIngestCancel">清空并关闭</a-button>
+          <a-button type="primary" @click="retryBatchFromBreak">继续导入（剩 {{ batchStats.left }} 份）</a-button>
+        </template>
+        <template v-else>
+          <a-button type="primary" @click="onIngestOk">完成</a-button>
+        </template>
+      </template>
+      <template v-else>
+        <a-button @click="onIngestCancel">取消</a-button>
+        <a-button type="primary" :loading="ingest.saving"
+                  :disabled="ingest.parsing || !ingest.tmp_id"
+                  @click="onIngestOk">
+          确认入库
+        </a-button>
+      </template>
     </template>
     <div class="ingest-dest">
       <a-form-item label="项目">
@@ -3980,6 +4385,11 @@ const App = {
         <a-auto-complete v-model:value="ingest.folder" :options="folderOptions"
                          placeholder="留空放入当前根目录（点击「智能归档」后再自动分类）" />
       </a-form-item>
+    </div>
+    <div v-if="!ingest.doc_id" style="display:flex;align-items:center;justify-content:space-between;margin:-4px 0 8px;font-size:12px">
+      <a-checkbox v-model:checked="ingest.skipExisting" :disabled="ingest.parsing || ingest.batchRunning">
+        自动跳过已在库同内容文件（取消勾选可强制重新导入）
+      </a-checkbox>
     </div>
 
     <a-upload-dragger
@@ -4018,6 +4428,10 @@ const App = {
           <button v-if="(bi.state === 'error' || bi.state === 'pending') && !ingest.batchRunning" type="button" class="batch-retry"
                   title="重试这一份" @click="retryBatchItem(bi)">
             <span class="icon-svg" v-html="ICO.reload"></span>
+          </button>
+          <button v-else-if="(bi.state === 'running' || bi.state === 'pending') && ingest.batchRunning" type="button" class="batch-retry batch-skip"
+                  title="跳过这一份" aria-label="跳过这一份" @click="skipBatchItem(bi)">
+            <span class="icon-svg" v-html="ICO.close"></span>
           </button>
         </span>
         <span class="batch-row-status">
@@ -4306,6 +4720,44 @@ const App = {
     </a-form>
   </aui-dialog>
 
+  <aui-dialog v-model:open="addSearchProvider.open" title="添加搜索引擎渠道" ok-text="添加"
+           wrapClassName="provider-modal"
+           :ok-button-props="{ disabled: addSearchProvider.kind === 'custom' && !(addSearchProvider.name || '').trim() }"
+           @ok="confirmAddSearchProvider">
+    <a-form layout="vertical">
+      <a-form-item label="预设服务商">
+        <a-select v-model:value="addSearchProvider.kind" size="large" @change="onAddSearchKindChange">
+          <a-select-option v-for="p in searchPresets" :key="p.id" :value="p.id">
+            {{ p.name }}
+          </a-select-option>
+          <a-select-option value="custom">自定义渠道</a-select-option>
+        </a-select>
+      </a-form-item>
+      <template v-if="addSearchProvider.kind === 'custom'">
+        <a-form-item label="名称">
+          <a-input v-model:value="addSearchProvider.name" size="large" placeholder="如：内网 SearXNG / 博查中转" />
+        </a-form-item>
+        <a-form-item label="搜索协议">
+          <a-select v-model:value="addSearchProvider.protocol" size="large">
+            <a-select-option v-for="o in searchProtocols" :key="o.id" :value="o.id">{{ o.label }}</a-select-option>
+          </a-select>
+        </a-form-item>
+        <a-form-item label="Base URL">
+          <a-input v-model:value="addSearchProvider.base_url" size="large"
+                   :placeholder="searchUrlPlaceholder({ protocol: addSearchProvider.protocol })" />
+        </a-form-item>
+      </template>
+      <a-form-item v-else label="Base URL（可选自定义）">
+        <a-input v-model:value="addSearchProvider.base_url" size="large"
+                 :placeholder="searchUrlPlaceholder({ protocol: addSearchProvider.protocol })" />
+      </a-form-item>
+      <a-form-item :label="searchProtocolRequiresKey(addSearchProvider.protocol) ? 'API Key' : 'API Key（可选）'">
+        <a-input-password v-model:value="addSearchProvider.api_key" size="large"
+                          :placeholder="searchProtocolRequiresKey(addSearchProvider.protocol) ? '输入 API Key' : '可选，免 Key 协议可留空'" />
+      </a-form-item>
+    </a-form>
+  </aui-dialog>
+
   <aui-dialog v-model:open="addModel.open" title="添加模型" ok-text="添加"
            :ok-button-props="{ disabled: !(addModel.id || '').trim() }"
            @ok="confirmAddModel">
@@ -4363,11 +4815,11 @@ const App = {
     </a-form>
   </aui-dialog>
 
-  <aui-drawer v-model:open="dashCustomizeOpen" title="看板布局管理" :width="420" placement="right">
+  <aui-drawer v-model:open="dashCustomizeOpen" title="看板布局" :width="400" placement="right">
     <div style="display:flex;flex-direction:column;gap:12px">
-      <div v-if="activeWorkspaceObj" style="border:1px solid var(--border);border-radius:6px;padding:10px;background:var(--muted);display:flex;flex-direction:column;gap:8px">
+      <div v-if="activeWorkspaceObj" class="wcd-sec" style="gap:8px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <span style="font-size:12px;font-weight:600;color:var(--foreground)">当前工作区</span>
+          <span class="wcd-sec-title">当前工作区</span>
           <div style="display:flex;align-items:center;gap:6px">
             <a-button size="small" @click="createDashboardWorkspace()">新建</a-button>
             <a-button size="small" @click="duplicateDashboardWorkspace()">复制</a-button>
@@ -4376,15 +4828,14 @@ const App = {
         </div>
         <div style="display:flex;align-items:center;gap:6px">
           <a-input v-model:value="activeWorkspaceObj.name" size="small" placeholder="工作区名称" @blur="saveDashboardLayout()" @pressEnter="saveDashboardLayout()" />
-          <a-button size="small" @click="toggleDashboardLock()">{{ dashboardLayout.locked ? '解锁编辑' : '锁定布局' }}</a-button>
-          <a-button size="small" @click="compactWorkspaceWidgets(activeWorkspaceObj); saveDashboardLayout()">紧凑对齐</a-button>
+          <a-button size="small" @click="toggleDashboardLock()">{{ dashboardLayout.locked ? '解锁' : '锁定' }}</a-button>
+          <a-button size="small" @click="compactWorkspaceWidgets(activeWorkspaceObj); saveDashboardLayout()">对齐</a-button>
         </div>
-        <div class="hint" style="font-size:11.5px">解锁后可直接拖动卡片标题栏移动位置，拖动边框或四角自由缩放。</div>
       </div>
 
       <div v-if="activeWorkspaceObj" style="display:flex;flex-direction:column;gap:8px">
         <div v-for="w in activeWorkspaceObj.widgets" :key="w.id"
-             style="border:1px solid var(--border);border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--card)">
+             style="border:1px solid var(--fin-border);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--fin-card)">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <b style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ w.title }}</b>
             <div style="display:flex;align-items:center;gap:6px;flex:none">
@@ -4392,40 +4843,40 @@ const App = {
                       @click="w.enabled = w.enabled === false; saveDashboardLayout()">
                 {{ w.enabled !== false ? '显示' : '隐藏' }}
               </button>
-              <button type="button" class="ft-ico-btn danger" title="移除模块" aria-label="移除模块"
+              <button type="button" class="ft-ico-btn danger" title="移除" aria-label="移除"
                       @click="removeDashboardWidget(w.id)" v-html="ICO.trash"></button>
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;font-size:11.5px">
-            <span class="hint ft-mono">宽度</span>
+            <span class="hint ft-mono">{{ L('W', '宽') }}</span>
             <a-input-number size="small" :min="w.minW || 4" :max="24" :value="w.w || 8" style="width:62px"
                             @change="(v) => { if (v) { w.w = Math.max(w.minW || 4, Math.min(24, Number(v))); if (w.x + w.w > 24) w.x = 24 - w.w; resolveWidgetOverlap(activeWorkspaceObj, w); saveDashboardLayoutDebounced() } }" />
-            <span class="hint ft-mono">高度</span>
+            <span class="hint ft-mono">{{ L('H', '高') }}</span>
             <a-input-number size="small" :min="w.minH || 5" :max="40" :value="w.h || 10" style="width:62px"
                             @change="(v) => { if (v) { w.h = Math.max(w.minH || 5, Math.min(40, Number(v))); resolveWidgetOverlap(activeWorkspaceObj, w); saveDashboardLayoutDebounced() } }" />
             <span class="spacer"></span>
-            <span class="hint ft-mono">列 {{ w.x || 0 }} · 行 {{ w.y || 0 }}</span>
+            <span class="hint ft-mono">{{ w.x || 0 }} · {{ w.y || 0 }}</span>
           </div>
         </div>
       </div>
-      <div v-if="missingDashboardWidgets.length" style="display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px solid var(--border)">
+      <div v-if="missingDashboardWidgets.length" style="display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px solid var(--fin-border)">
         <button v-for="mw in missingDashboardWidgets" :key="'add-' + mw.type" type="button" class="ft-btn"
                 @click="addDashboardWidget(mw.type)">
           <span>+ {{ mw.title }}</span>
         </button>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid var(--border)">
+      <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid var(--fin-border)">
         <a-button size="small" @click="resetDashboardLayout">恢复默认</a-button>
         <a-button size="small" type="primary" @click="dashCustomizeOpen = false">完成</a-button>
       </div>
     </div>
   </aui-drawer>
 
-  <aui-drawer v-model:open="mktCustomizeOpen" title="行情布局管理" :width="420" placement="right">
+  <aui-drawer v-model:open="mktCustomizeOpen" title="行情布局" :width="400" placement="right">
     <div style="display:flex;flex-direction:column;gap:12px">
-      <div v-if="activeMarketWorkspaceObj" style="border:1px solid var(--border);border-radius:6px;padding:10px;background:var(--muted);display:flex;flex-direction:column;gap:8px">
+      <div v-if="activeMarketWorkspaceObj" class="wcd-sec" style="gap:8px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <span style="font-size:12px;font-weight:600;color:var(--foreground)">当前工作区</span>
+          <span class="wcd-sec-title">当前工作区</span>
           <div style="display:flex;align-items:center;gap:6px">
             <a-button size="small" @click="createMarketWorkspace()">新建</a-button>
             <a-button size="small" @click="duplicateMarketWorkspace()">复制</a-button>
@@ -4434,15 +4885,14 @@ const App = {
         </div>
         <div style="display:flex;align-items:center;gap:6px">
           <a-input v-model:value="activeMarketWorkspaceObj.name" size="small" placeholder="工作区名称" @blur="saveMarketLayout()" @pressEnter="saveMarketLayout()" />
-          <a-button size="small" @click="toggleMarketLock()">{{ marketLayout.locked ? '解锁编辑' : '锁定布局' }}</a-button>
-          <a-button size="small" @click="compactWorkspaceWidgets(activeMarketWorkspaceObj); saveMarketLayout()">紧凑对齐</a-button>
+          <a-button size="small" @click="toggleMarketLock()">{{ marketLayout.locked ? '解锁' : '锁定' }}</a-button>
+          <a-button size="small" @click="compactWorkspaceWidgets(activeMarketWorkspaceObj); saveMarketLayout()">对齐</a-button>
         </div>
-        <div class="hint" style="font-size:11.5px">支持自由组合市场面板、K 线、热力图与量化模块，拖动边框即可调整尺寸。</div>
       </div>
 
       <div v-if="activeMarketWorkspaceObj" style="display:flex;flex-direction:column;gap:8px">
         <div v-for="w in activeMarketWorkspaceObj.widgets" :key="w.id"
-             style="border:1px solid var(--border);border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--card)">
+             style="border:1px solid var(--fin-border);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--fin-card)">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <b style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ w.title }}</b>
             <div style="display:flex;align-items:center;gap:6px;flex:none">
@@ -4450,29 +4900,29 @@ const App = {
                       @click="w.enabled = w.enabled === false; saveMarketLayout()">
                 {{ w.enabled !== false ? '显示' : '隐藏' }}
               </button>
-              <button type="button" class="ft-ico-btn danger" title="移除模块" aria-label="移除模块"
+              <button type="button" class="ft-ico-btn danger" title="移除" aria-label="移除"
                       @click="removeMarketWidget(w.id)" v-html="ICO.trash"></button>
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;font-size:11.5px">
-            <span class="hint ft-mono">宽度</span>
+            <span class="hint ft-mono">{{ L('W', '宽') }}</span>
             <a-input-number size="small" :min="w.minW || 4" :max="24" :value="w.w || 8" style="width:62px"
                             @change="(v) => { if (v) { w.w = Math.max(w.minW || 4, Math.min(24, Number(v))); if (w.x + w.w > 24) w.x = 24 - w.w; resolveWidgetOverlap(activeMarketWorkspaceObj, w); saveMarketLayoutDebounced() } }" />
-            <span class="hint ft-mono">高度</span>
+            <span class="hint ft-mono">{{ L('H', '高') }}</span>
             <a-input-number size="small" :min="w.minH || 5" :max="40" :value="w.h || 10" style="width:62px"
                             @change="(v) => { if (v) { w.h = Math.max(w.minH || 5, Math.min(40, Number(v))); resolveWidgetOverlap(activeMarketWorkspaceObj, w); saveMarketLayoutDebounced() } }" />
             <span class="spacer"></span>
-            <span class="hint ft-mono">列 {{ w.x || 0 }} · 行 {{ w.y || 0 }}</span>
+            <span class="hint ft-mono">{{ w.x || 0 }} · {{ w.y || 0 }}</span>
           </div>
         </div>
       </div>
-      <div v-if="missingMarketWidgets.length" style="display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px solid var(--border)">
+      <div v-if="missingMarketWidgets.length" style="display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px solid var(--fin-border)">
         <button v-for="mw in missingMarketWidgets" :key="'madd-' + mw.type" type="button" class="ft-btn"
                 @click="addMarketWidget(mw.type)">
           <span>+ {{ mw.title }}</span>
         </button>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid var(--border)">
+      <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid var(--fin-border)">
         <a-button size="small" @click="resetMarketLayout">恢复默认</a-button>
         <a-button size="small" type="primary" @click="mktCustomizeOpen = false">完成</a-button>
       </div>
@@ -4502,31 +4952,32 @@ const App = {
     :watchlist="marketOverview.watchlist"
     @patch-widget="onPatchWidgetFromDrawer"
     @save-as-custom="onSaveWidgetAsCustom"
+    @refresh-custom-widgets="loadCustomWidgets"
+    @ask-ai-build="onAskAiFromWidget"
     @toggle-watchlist="toggleWatchlistSymbol"
   />
 
-  <!-- 实体情报画像抽屉 -->
-  <aui-drawer v-model:open="entityDrawerOpen" :title="entityProfile ? entityProfile.canonical_name : '实体详情'" :width="500" placement="right">
+  <aui-drawer v-model:open="entityDrawerOpen" :title="entityProfile ? entityName(entityProfile) : L('Entity Profile', '实体详情')" :width="480" placement="right">
     <a-spin :spinning="entityLoading">
       <div v-if="entityProfile" style="display:flex;flex-direction:column;gap:14px">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <a-tag color="blue">{{ entityProfile.entity_type }}</a-tag>
-          <span class="hint ft-mono">近 7 日提及 {{ entityProfile.mentions }} 次 · 累计 {{ entityProfile.total_mentions }} 次</span>
-          <span class="ft-mono" :style="{ color: entityProfile.net_sentiment > 0 ? 'var(--up)' : (entityProfile.net_sentiment < 0 ? 'var(--down)' : 'var(--muted-foreground)') }">
-            净情绪 {{ entityProfile.net_sentiment >= 0 ? '+' : '' }}{{ entityProfile.net_sentiment }}
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px">
+          <span class="fin-ent-link" style="cursor:default">{{ entityTypeMeta(entityProfile.entity_type).label }}</span>
+          <span class="hint ft-mono">{{ L('7D Mentions', '7日提及') }} {{ entityProfile.mentions }} · {{ L('Total', '累计') }} {{ entityProfile.total_mentions }}</span>
+          <span class="ft-mono" style="font-weight:600" :style="{ color: entityProfile.net_sentiment > 0 ? 'var(--up)' : (entityProfile.net_sentiment < 0 ? 'var(--down)' : 'var(--muted-foreground)') }">
+            {{ L('Tone', '情绪') }} {{ entityProfile.net_sentiment >= 0 ? '+' : '' }}{{ entityProfile.net_sentiment }}
           </span>
         </div>
         <div v-if="entityProfile.aliases && entityProfile.aliases.length" class="hint" style="font-size:12px">
-          别名：{{ entityProfile.aliases.join(' / ') }}
+          {{ entityProfile.aliases.join(' / ') }}
         </div>
         <div style="display:flex;gap:8px">
-          <a-button type="primary" size="small" @click="askAiAboutEntity()">AI 深度研判</a-button>
-          <a-button size="small" @click="filterNewsByEntity(entityProfile.canonical_name)">查看相关快讯</a-button>
+          <a-button type="primary" size="small" @click="askAiAboutEntity()">{{ L('AI Analysis', 'AI 研判') }}</a-button>
+          <a-button size="small" @click="filterNewsByEntity(entityProfile.canonical_name)">{{ L('Related News', '相关快讯') }}</a-button>
         </div>
 
         <div style="display:flex;flex-direction:column;gap:6px">
-          <div style="font-size:12px;font-weight:600;color:var(--foreground)">情绪分布 · 利多 {{ entityProfile.bullish }} · 中性 {{ entityProfile.neutral }} · 利空 {{ entityProfile.bearish }}</div>
-          <div class="ft-breadth-bar" style="height:8px">
+          <div style="font-size:12px;font-weight:600;color:var(--foreground)">{{ L('Bull', '利多') }} {{ entityProfile.bullish }} · {{ L('Neut', '中性') }} {{ entityProfile.neutral }} · {{ L('Bear', '利空') }} {{ entityProfile.bearish }}</div>
+          <div class="ft-breadth-bar" style="height:6px">
             <div :style="{ width: Math.round((entityProfile.bullish / Math.max(1, entityProfile.bullish + entityProfile.neutral + entityProfile.bearish)) * 100) + '%', background: 'var(--up)' }"></div>
             <div :style="{ width: Math.round((entityProfile.neutral / Math.max(1, entityProfile.bullish + entityProfile.neutral + entityProfile.bearish)) * 100) + '%', background: '#94a3b8' }"></div>
             <div :style="{ width: Math.round((entityProfile.bearish / Math.max(1, entityProfile.bullish + entityProfile.neutral + entityProfile.bearish)) * 100) + '%', background: 'var(--down)' }"></div>
@@ -4534,26 +4985,25 @@ const App = {
         </div>
 
         <div v-if="entityProfile.co_entities && entityProfile.co_entities.length" style="display:flex;flex-direction:column;gap:6px">
-          <div style="font-size:12px;font-weight:600;color:var(--foreground)">关联实体</div>
+          <div style="font-size:12px;font-weight:600;color:var(--foreground)">{{ L('Co-mentioned Entities', '关联实体') }}</div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
-            <span v-for="ce in entityProfile.co_entities" :key="ce.id" class="ft-ent-pill"
+            <span v-for="ce in entityProfile.co_entities" :key="ce.id" class="fin-ent-link"
                   @click="openEntityDossier(ce.canonical_name)">
-              {{ ce.canonical_name }} · {{ ce.co_count }}
+              {{ entityName(ce) }} · {{ ce.co_count }}
             </span>
           </div>
         </div>
 
         <div style="display:flex;flex-direction:column;gap:6px">
-          <div style="font-size:12px;font-weight:600;color:var(--foreground)">关联快讯 · {{ (entityProfile.items || []).length }}</div>
+          <div style="font-size:12px;font-weight:600;color:var(--foreground)">{{ L('Related Wire', '关联快讯') }} · {{ (entityProfile.items || []).length }}</div>
           <div v-for="nit in (entityProfile.items || [])" :key="'ep-' + nit.id"
-               class="news-card" style="padding:8px 10px"
+               class="news-card" style="padding:8px 10px;border-radius:8px"
                @click="entityDrawerOpen = false; tab = 'news'; selectNewsItem(nit)">
             <div class="news-card-meta">
-              <span :class="['news-lang-badge', nit.lang]">{{ nit.lang }}</span>
               <span>{{ nit.feed_name }}</span>
               <span style="margin-left:auto" class="ft-mono">{{ formatNewsTime(nit.published_at) }}</span>
             </div>
-            <div class="news-card-title" style="font-size:12.5px">{{ nit.title_zh || nit.title_orig }}</div>
+            <div class="news-card-title" style="font-size:12.5px" data-i18n-skip>{{ newsTitle(nit) }}</div>
           </div>
         </div>
       </div>
@@ -4561,15 +5011,15 @@ const App = {
   </aui-drawer>
 
   <!-- AI 情报简报弹窗 -->
-  <aui-dialog v-model:open="briefModalOpen" title="24 小时情报简报" :width="640" :footer="null">
+  <aui-dialog v-model:open="briefModalOpen" :title="L('24H Intelligence Brief', '24 小时情报简报')" :width="640" :footer="null">
     <a-spin :spinning="newsBriefLoading">
       <div v-if="newsBriefText" class="answer-text" style="font-size:13.5px;line-height:1.65"
            v-html="renderAnswer(newsBriefText, { sources: [] })"></div>
-      <o2-empty v-else description="暂无简报内容" />
+      <o2-empty v-else :description="L('No brief content yet', '暂无简报内容')" />
       <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--border)">
-        <aui-copy-button v-if="newsBriefText" :content="newsBriefText" title="复制简报" />
-        <a-button @click="loadNewsBrief(true)">重新生成</a-button>
-        <a-button type="primary" :disabled="!newsBriefText" @click="briefModalOpen = false; question = '请结合以下今日情报简报与本地文档库做深度研判：\\n\\n' + newsBriefText; tab = 'ask'">带入对话</a-button>
+        <aui-copy-button v-if="newsBriefText" :content="newsBriefText" :title="L('Copy Brief', '复制简报')" />
+        <a-button @click="loadNewsBrief(true)">{{ L('Regenerate', '重新生成') }}</a-button>
+        <a-button type="primary" :disabled="!newsBriefText" @click="briefModalOpen = false; question = L('Synthesize the following 24H intelligence brief with local documents:\\n\\n', '请结合以下今日情报简报与本地文件做深度研判：\\n\\n') + newsBriefText; tab = 'ask'">{{ L('Send to Chat', '带入对话') }}</a-button>
       </div>
     </a-spin>
   </aui-dialog>
@@ -4577,6 +5027,7 @@ const App = {
 </div>
 </a-config-provider>
 <aui-toaster />
+<aui-undo-toaster />
 </aui-tooltip-provider>
 </reduced-motion-config>
 </animate-ui-provider>
@@ -4599,6 +5050,41 @@ const App = {
     }, { immediate: true })
 
     const tab = ref('ask')
+    const navTab = ref('ask')
+    const dashMarketsMode = ref(false)
+    const antdLocale = computed(() => (i18nStore.lang === 'zh' ? zhCN : enUS))
+    function openDashboardMarketsPage() {
+      dashMarketsMode.value = true
+      marketsAlive.value = true
+      if (tab.value !== 'dashboard') {
+        switchNavTab('dashboard')
+      } else {
+        activateTabData('markets')
+      }
+    }
+    function switchNavTab(next) {
+      if (!next) return
+      if (next === 'markets') {
+        dashMarketsMode.value = true
+        marketsAlive.value = true
+        next = 'dashboard'
+      }
+      navTab.value = next
+      if (tab.value === next) {
+        if (next === 'dashboard' && dashMarketsMode.value) activateTabData('markets')
+        return
+      }
+      tab.value = next
+    }
+    watch(tab, (v) => {
+      if (v === 'markets') {
+        dashMarketsMode.value = true
+        marketsAlive.value = true
+        tab.value = 'dashboard'
+        return
+      }
+      if (navTab.value !== v) navTab.value = v
+    })
     const paneOn = ref(false)
     const settingsOn = ref(false)
     const chunkOn = ref(false)
@@ -4688,20 +5174,19 @@ const App = {
     })
     const navs = computed(() => {
       const list = [
-        { key: 'ask', label: '问答', icon: ICO.ask },
+        { key: 'ask', label: L('Ask', '问答'), icon: ICO.ask },
       ]
       if (cfg.news_enabled) {
-        list.push({ key: 'dashboard', label: '看板', icon: ICO.dashboard })
-        list.push({ key: 'markets', label: '行情', icon: ICO.chart })
-        list.push({ key: 'backtest', label: '回测', icon: ICO.backtest })
-        list.push({ key: 'news', label: '新闻流', icon: ICO.rss })
+        list.push({ key: 'dashboard', label: L('Dashboard', '看板'), icon: ICO.dashboard })
+        list.push({ key: 'backtest', label: L('Backtest', '回测'), icon: ICO.backtest })
+        list.push({ key: 'news', label: L('News', '新闻流'), icon: ICO.rss })
       } else {
-        list.push({ key: 'backtest', label: '回测', icon: ICO.backtest })
+        list.push({ key: 'backtest', label: L('Backtest', '回测'), icon: ICO.backtest })
       }
       list.push(
-        { key: 'browser', label: '浏览器', icon: ICO.globe },
-        { key: 'search', label: '检索', icon: ICO.search },
-        { key: 'catalog', label: '文件', icon: ICO.catalog },
+        { key: 'browser', label: L('Browser', '浏览器'), icon: ICO.globe },
+        { key: 'search', label: L('Search', '检索'), icon: ICO.search },
+        { key: 'catalog', label: L('Library', '文件'), icon: ICO.catalog },
       )
       return list
     })
@@ -4728,9 +5213,19 @@ const App = {
       '帮我整理一份结构清晰的方案对比表',
       '检索本地文档库中与当前主题相关的资料',
     ]
-    const pageTitle = computed(() => (
-      { search: '检索', ask: '问答', dashboard: '看板', markets: '行情', backtest: '回测', news: '新闻流', browser: '浏览器', catalog: '文件', settings: '设置' }[tab.value] || 'O2'
-    ))
+    const pageTitle = computed(() => {
+      const map = {
+        search: L('Search', '检索'),
+        ask: L('Ask', '问答'),
+        dashboard: dashMarketsMode.value ? L('Markets', '行情') : L('Dashboard', '看板'),
+        backtest: L('Backtest', '回测'),
+        news: L('News', '新闻流'),
+        browser: L('Browser', '浏览器'),
+        catalog: L('Library', '文件'),
+        settings: L('Settings', '设置'),
+      }
+      return map[tab.value] || 'O2'
+    })
 
     function pageUrl(docId, page, chunkId, zoom) {
       const p = new URLSearchParams({ doc_id: docId, page: page || 1 })
@@ -4998,7 +5493,7 @@ const App = {
         })
     }
 
-    function flushPersistConversations(replaceBackend = false) {
+    function flushPersistConversations(replaceBackend = false, useKeepalive = false) {
       if (persistTimer) {
         clearTimeout(persistTimer)
         persistTimer = 0
@@ -5029,11 +5524,16 @@ const App = {
         }))
         try { localStorage.setItem(CHATS_KEY, JSON.stringify(slim)) } catch (e2) { /* 配额满则忽略 */ }
       }
-      api.post('/api/chats', {
+      const payload = {
         chats: data,
         active_id: chatId.value || '',
         replace: !!replaceBackend,
-      }).catch(() => {})
+      }
+      if (useKeepalive) {
+        postKeepalive('/api/chats', payload, true)
+      } else {
+        api.post('/api/chats', payload).catch(() => {})
+      }
     }
 
     async function syncBackendChats() {
@@ -5158,8 +5658,13 @@ const App = {
     const saveTimers = {}
     function touchConv(id) {
       if (!id) return
+      const delay = runs.has(id) ? 8000 : 250
+      if (runs.has(id) && saveTimers[id]) return
       clearTimeout(saveTimers[id])
-      saveTimers[id] = setTimeout(() => saveConv(id), 200)
+      saveTimers[id] = setTimeout(() => {
+        delete saveTimers[id]
+        saveConv(id)
+      }, delay)
     }
 
     function saveChat() {
@@ -5176,29 +5681,277 @@ const App = {
     const pendingFollowups = reactive({})
     const currentQueued = computed(() => (chatId.value && pendingFollowups[chatId.value]) || [])
     function removeQueuedFollowup(idx) {
-      const q = chatId.value && pendingFollowups[chatId.value]
-      if (q && idx >= 0 && idx < q.length) q.splice(idx, 1)
+      const cid = chatId.value
+      const q = cid && pendingFollowups[cid]
+      if (!q || idx < 0 || idx >= q.length) return
+      const [removed] = q.splice(idx, 1)
+      const label = clipUndoLabel((removed && (removed.text || removed.question)) || removed || L('Queued message', '排队追问'))
+      pushUndoToast({
+        message: L(`Removed "${label}" from queue`, `排队追问「${label}」已被移除`),
+        onUndo() {
+          const list = pendingFollowups[cid] || (pendingFollowups[cid] = [])
+          list.splice(Math.min(idx, list.length), 0, removed)
+        },
+      })
+    }
+    function steerQueuedFollowup(idx) {
+      const cid = chatId.value
+      const q = cid && pendingFollowups[cid]
+      if (!q || idx < 0 || idx >= q.length) return
+      const [item] = q.splice(idx, 1)
+      if (asking.value) {
+        q.unshift(item)
+        stopRun(cid)
+      } else {
+        send(item)
+      }
+    }
+    function editQueuedFollowup(idx) {
+      const cid = chatId.value
+      const q = cid && pendingFollowups[cid]
+      if (!q || idx < 0 || idx >= q.length) return
+      const [item] = q.splice(idx, 1)
+      if (item && item.text) {
+        question.value = question.value ? (question.value + '\n' + item.text) : item.text
+      }
+      if (item && Array.isArray(item.attachments) && item.attachments.length) {
+        attachments.value = [...attachments.value, ...item.attachments]
+      }
+      if (item && Array.isArray(item.citedNews) && item.citedNews.length) {
+        citedNews.value = [...citedNews.value, ...item.citedNews]
+      }
+      nextTick(() => {
+        const el = askInputEl.value && (askInputEl.value.$el || askInputEl.value)
+        const ta = el && el.querySelector ? el.querySelector('textarea') : el
+        if (ta && typeof ta.focus === 'function') ta.focus()
+      })
+    }
+    function clearQueuedFollowups() {
+      const cid = chatId.value
+      const q = cid && pendingFollowups[cid]
+      if (!q || !q.length) return
+      const snapshot = q.slice()
+      q.splice(0, q.length)
+      pushUndoToast({
+        message: L(`Cleared ${snapshot.length} queued items`, `已清空 ${snapshot.length} 条排队追问`),
+        onUndo() {
+          pendingFollowups[cid] = snapshot
+        },
+      })
     }
     let arming = false
     const chatlog = ref(null)
+    const chatlogStickBottom = ref(true)
+    const showScrollBottom = ref(false)
+    const CHATLOG_REATTACH_PX = 36
+    const CHATLOG_BTN_SHOW_PX = 64
+    let scrollChatRaf = 0
+    let scrollChatForcePending = false
+    let chatlogLastTop = 0
+    let chatlogAutoScrolling = false
+    let chatlogAutoScrollRaf = 0
+    let chatlogSmoothUntil = 0
+    let chatlogSmoothTimer = 0
+    let chatlogTouchY = null
+
+    function chatlogDistFromBottom(el) {
+      if (!el) return 0
+      return Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight)
+    }
+
+    function syncScrollBottomBtn(el) {
+      if (!el || !messages.value.length) {
+        showScrollBottom.value = false
+        return
+      }
+      const hasOverflow = (el.scrollHeight - el.clientHeight) > 24
+      if (!hasOverflow) {
+        chatlogStickBottom.value = true
+        showScrollBottom.value = false
+        return
+      }
+      const dist = chatlogDistFromBottom(el)
+      showScrollBottom.value = !chatlogStickBottom.value && dist > CHATLOG_BTN_SHOW_PX
+    }
+
+    function setChatlogScrollTopProgrammatic(el, top) {
+      if (!el) return
+      chatlogAutoScrolling = true
+      el.scrollTop = top
+      chatlogLastTop = el.scrollTop
+      if (chatlogAutoScrollRaf) cancelAnimationFrame(chatlogAutoScrollRaf)
+      chatlogAutoScrollRaf = requestAnimationFrame(() => {
+        chatlogAutoScrollRaf = 0
+        chatlogAutoScrolling = false
+        if (chatlog.value) chatlogLastTop = chatlog.value.scrollTop
+      })
+    }
+
+    function clearChatlogSmooth() {
+      chatlogSmoothUntil = 0
+      if (chatlogSmoothTimer) {
+        clearTimeout(chatlogSmoothTimer)
+        chatlogSmoothTimer = 0
+      }
+    }
+
+    function resetChatlogStickState() {
+      clearChatlogSmooth()
+      chatlogStickBottom.value = true
+      showScrollBottom.value = false
+      chatlogLastTop = chatlog.value ? chatlog.value.scrollTop : 0
+    }
+
+    function unlockChatlogAutoScroll(el) {
+      if (scrollChatRaf) {
+        cancelAnimationFrame(scrollChatRaf)
+        scrollChatRaf = 0
+      }
+      scrollChatForcePending = false
+      if (chatlogSmoothUntil) {
+        clearChatlogSmooth()
+        if (el) el.scrollTop = el.scrollTop
+      }
+      chatlogStickBottom.value = false
+      syncScrollBottomBtn(el || chatlog.value)
+    }
+
+    function onChatlogWheel(e) {
+      if (e && e.deltaY < 0) {
+        unlockChatlogAutoScroll(chatlog.value)
+      }
+    }
+
+    function onChatlogTouchStart(e) {
+      const t = e && e.touches && e.touches[0]
+      chatlogTouchY = t ? t.clientY : null
+    }
+
+    function onChatlogTouchMove(e) {
+      const t = e && e.touches && e.touches[0]
+      if (!t) return
+      if (chatlogTouchY !== null && t.clientY > chatlogTouchY + 6) {
+        unlockChatlogAutoScroll(chatlog.value)
+      }
+      chatlogTouchY = t.clientY
+    }
+
+    function onChatlogTouchEnd() {
+      chatlogTouchY = null
+    }
+
+    function onChatlogScroll() {
+      const el = chatlog.value
+      if (!el) return
+      const curTop = el.scrollTop
+      const dist = chatlogDistFromBottom(el)
+      const movedUp = curTop < chatlogLastTop - 2
+      const movedDown = curTop > chatlogLastTop + 1
+
+      if (chatlogSmoothUntil) {
+        if (movedUp) {
+          unlockChatlogAutoScroll(el)
+        } else if (dist <= 8 || performance.now() >= chatlogSmoothUntil) {
+          clearChatlogSmooth()
+          chatlogStickBottom.value = true
+          showScrollBottom.value = false
+        }
+        chatlogLastTop = curTop
+        return
+      }
+
+      if (!chatlogAutoScrolling && movedUp) {
+        unlockChatlogAutoScroll(el)
+        chatlogLastTop = curTop
+        return
+      }
+
+      if (!chatlogStickBottom.value && dist <= CHATLOG_REATTACH_PX && (movedDown || dist <= 4)) {
+        chatlogStickBottom.value = true
+        showScrollBottom.value = false
+      } else {
+        syncScrollBottomBtn(el)
+      }
+      chatlogLastTop = curTop
+    }
+
     const turns = computed(() => messages.value.filter((m) => m.role === 'user').length)
     let saveChatTimer = null
-    watch(messages, () => {
+    watch(() => messages.value.length, (len) => {
       clearTimeout(saveChatTimer)
-      saveChatTimer = setTimeout(saveChat, 200)
-    }, { deep: true })
+      saveChatTimer = setTimeout(saveChat, 250)
+      if (!len) resetChatlogStickState()
+    })
     watch(question, (v) => {
       try { sessionStorage.setItem(CHAT_DRAFT_KEY, v || '') } catch (e) { /* ignore */ }
     })
     watch(chatlog, (el) => {
-      if (el && messages.value.length) el.scrollTop = el.scrollHeight
+      resetChatlogStickState()
+      if (el && messages.value.length) setChatlogScrollTopProgrammatic(el, el.scrollHeight)
     })
 
-    function scrollChat() {
-      nextTick(() => {
+    function scrollChat(force = false) {
+      if (force) {
+        clearChatlogSmooth()
+        chatlogStickBottom.value = true
+        showScrollBottom.value = false
+        scrollChatForcePending = true
+      } else if (!chatlogStickBottom.value) {
+        syncScrollBottomBtn(chatlog.value)
+        return
+      }
+      if (scrollChatRaf) return
+      scrollChatRaf = requestAnimationFrame(() => {
+        scrollChatRaf = 0
+        const forced = scrollChatForcePending
+        scrollChatForcePending = false
         const el = chatlog.value
-        if (el) el.scrollTop = el.scrollHeight
+        if (!el) return
+        if (!forced && !chatlogStickBottom.value) {
+          syncScrollBottomBtn(el)
+          return
+        }
+        if (!forced && chatlogSmoothUntil && performance.now() < chatlogSmoothUntil) {
+          return
+        }
+        setChatlogScrollTopProgrammatic(el, el.scrollHeight)
+        showScrollBottom.value = false
       })
+    }
+
+    function scrollChatToBottom() {
+      const el = chatlog.value
+      clearChatlogSmooth()
+      chatlogStickBottom.value = true
+      showScrollBottom.value = false
+      scrollChatForcePending = false
+      if (scrollChatRaf) {
+        cancelAnimationFrame(scrollChatRaf)
+        scrollChatRaf = 0
+      }
+      if (!el) return
+      const reduced = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (reduced || chatlogDistFromBottom(el) <= 40) {
+        setChatlogScrollTopProgrammatic(el, el.scrollHeight)
+        return
+      }
+      chatlogSmoothUntil = performance.now() + 420
+      chatlogLastTop = el.scrollTop
+      try {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+      } catch (e) {
+        clearChatlogSmooth()
+        setChatlogScrollTopProgrammatic(el, el.scrollHeight)
+        return
+      }
+      chatlogSmoothTimer = setTimeout(() => {
+        chatlogSmoothTimer = 0
+        chatlogSmoothUntil = 0
+        const curEl = chatlog.value
+        if (chatlogStickBottom.value && curEl && chatlogDistFromBottom(curEl) > 2) {
+          setChatlogScrollTopProgrammatic(curEl, curEl.scrollHeight)
+        }
+      }, 430)
     }
 
     function toolDotClass(t) {
@@ -5218,60 +5971,64 @@ const App = {
       return 'ok'
     }
 
+    function _locToolTxt(s) {
+      const str = String(s || '')
+      return isEn.value ? translateTextToEn(str) : str
+    }
     function toolLabel(t) {
       if (!t) return ''
-      if (t.kind === 'think') return t.state === 'running' ? '思考中' : '已思考'
-      if (t.kind === 'read') return '阅读「' + (t.query || '') + '」'
+      if (t.kind === 'think') return t.state === 'running' ? L('Thinking', '思考中') : L('Thought', '已思考')
+      if (t.kind === 'read') return L('Read "' + (t.query || '') + '"', '阅读「' + (t.query || '') + '」')
       if (t.kind === 'web_search') {
-        const q = String(t.query || '').replace(/\s+/g, ' ')
-        return '联网搜索 · ' + (q.length > 72 ? q.slice(0, 72) + '…' : (q || '网页'))
+        const q = _locToolTxt(t.query).replace(/\s+/g, ' ')
+        return L('Web Search · ', '联网搜索 · ') + (q.length > 72 ? q.slice(0, 72) + '…' : (q || L('Web', '网页')))
       }
       if (t.kind === 'web_fetch') {
-        const q = String(t.query || '').replace(/\s+/g, ' ')
-        return '读取网页 · ' + (q.length > 72 ? q.slice(0, 72) + '…' : (q || '页面'))
+        const q = _locToolTxt(t.query).replace(/\s+/g, ' ')
+        return L('Read Page · ', '读取网页 · ') + (q.length > 72 ? q.slice(0, 72) + '…' : (q || L('Page', '页面')))
       }
       if (t.kind === 'api') {
-        const q = String(t.query || '').replace(/\s+/g, ' ')
-        return 'API · ' + (q.length > 72 ? q.slice(0, 72) + '…' : (q || '请求'))
+        const q = _locToolTxt(t.query).replace(/\s+/g, ' ')
+        return 'API · ' + (q.length > 72 ? q.slice(0, 72) + '…' : (q || L('Request', '请求')))
       }
       if (t.kind === 'browser') {
-        const q = String(t.query || '').replace(/\s+/g, ' ')
-        return '浏览器 · ' + (q.length > 72 ? q.slice(0, 72) + '…' : (q || '操作'))
+        const q = _locToolTxt(t.query).replace(/\s+/g, ' ')
+        return L('Browser · ', '浏览器 · ') + (q.length > 72 ? q.slice(0, 72) + '…' : (q || L('Action', '操作')))
       }
       if (t.kind === 'shell') {
         const q = String(t.query || '').replace(/\s+/g, ' ')
-        return '终端 ' + (q.length > 72 ? q.slice(0, 72) + '…' : q)
+        return L('Shell ', '终端 ') + (q.length > 72 ? q.slice(0, 72) + '…' : q)
       }
       if (t.kind === 'news') {
-        const q = String(t.query || '').replace(/\s+/g, ' ')
-        return '新闻情报 · ' + (q.length > 72 ? q.slice(0, 72) + '…' : (q || '检索'))
+        const q = _locToolTxt(t.query).replace(/\s+/g, ' ')
+        return L('News · ', '新闻情报 · ') + (q.length > 72 ? q.slice(0, 72) + '…' : (q || L('Query', '检索')))
       }
-      return '检索「' + (t.query || '') + '」'
+      return L('Search "' + _locToolTxt(t.query) + '"', '检索「' + (t.query || '') + '」')
     }
     function toolMeta(t) {
       if (!t || t.kind === 'think') return ''
       if (t.kind === 'web_search') {
-        if (t.state !== 'done') return '搜索中…'
-        return t.note || ((Number(t.count) || 0) + ' 条网页')
+        if (t.state !== 'done') return L('Searching…', '搜索中…')
+        return _locToolTxt(t.note) || L((Number(t.count) || 0) + ' pages', (Number(t.count) || 0) + ' 条网页')
       }
       if (t.kind === 'web_fetch') {
-        if (t.state !== 'done') return '读取中…'
-        return t.note || '已读取'
+        if (t.state !== 'done') return L('Reading…', '读取中…')
+        return _locToolTxt(t.note) || L('Read', '已读取')
       }
       if (t.kind === 'api' || t.kind === 'news') {
-        if (t.state !== 'done') return '检索中…'
-        return t.note || ((Number(t.count) || 0) + ' 条')
+        if (t.state !== 'done') return L('Querying…', '检索中…')
+        return _locToolTxt(t.note) || L((Number(t.count) || 0) + ' items', (Number(t.count) || 0) + ' 条')
       }
       if (t.kind === 'browser') {
-        if (t.state !== 'done') return '操作中…'
-        return t.note || '完成'
+        if (t.state !== 'done') return L('Running…', '操作中…')
+        return _locToolTxt(t.note) || L('Done', '完成')
       }
       if (t.kind === 'shell') {
-        if (t.state !== 'done') return '执行中…'
-        return t.note || '完成'
+        if (t.state !== 'done') return L('Running…', '执行中…')
+        return _locToolTxt(t.note) || L('Done', '完成')
       }
-      if (t.state === 'done') return (Number(t.count) || 0) + ' 段'
-      return t.kind === 'read' ? '读取中…' : '检索中…'
+      if (t.state === 'done') return L((Number(t.count) || 0) + ' chunks', (Number(t.count) || 0) + ' 段')
+      return t.kind === 'read' ? L('Reading…', '读取中…') : L('Searching…', '检索中…')
     }
     const SBF_LINE = 24
     const SBF_ROWS = 3
@@ -5439,10 +6196,14 @@ const App = {
     }
 
     function citeAllowed(m) {
-      const own = (m && m.sources) || []
-      if (!own.length) return chatAllowedSet.value
+      if (m && m._noCite) return new Set()
       const allowed = new Set(chatAllowedSet.value)
+      const own = (m && m.sources) || []
       for (const s of own) allowed.add(String(s.n))
+      const webs = (m && m.webSources) || []
+      for (let i = 0; i < webs.length; i++) {
+        allowed.add(String(i + 1))
+      }
       return allowed
     }
 
@@ -5509,8 +6270,8 @@ const App = {
     }
 
     function isCite(n, allowed) {
-      if (allowed.size) return allowed.has(n)
-      return n.length <= 3
+      if (!allowed || !allowed.size) return false
+      return allowed.has(String(n))
     }
 
     function safeUrl(href) {
@@ -5639,13 +6400,33 @@ const App = {
       }
     }
 
-    function makeChar(ch, animate) {
-      if (!animate) return document.createTextNode(ch)
+    function makeChar(chunk, animate) {
+      if (!animate) return document.createTextNode(chunk)
       const span = document.createElement('span')
       span.className = 'ch ch-in'
-      span.textContent = ch
+      span.textContent = chunk
       span.addEventListener('animationend', () => settleCharSpan(span), { once: true })
       return span
+    }
+
+    function appendAnimatedText(el, text) {
+      if (!text) return
+      // 按短段（词/空白或至多 6 字）批量入场，保留自然换行与上浮观感，减少 4–6 倍 DOM 节点与动画监听
+      const parts = text.match(/(\s+|\S{1,6})/g)
+      if (!parts) {
+        el.appendChild(makeChar(text, true))
+        return
+      }
+      if (parts.length > 18) {
+        el.appendChild(document.createTextNode(text))
+        return
+      }
+      const frag = document.createDocumentFragment()
+      for (let k = 0; k < parts.length; k++) {
+        const seg = parts[k]
+        frag.appendChild(/^\s+$/.test(seg) ? document.createTextNode(seg) : makeChar(seg, true))
+      }
+      el.appendChild(frag)
     }
 
     function createRun(marks) {
@@ -5689,7 +6470,7 @@ const App = {
         el.textContent = s
         return
       }
-      for (const ch of Array.from(s)) el.appendChild(makeChar(ch, true))
+      appendAnimatedText(el, s)
     }
 
     function patchRunText(el, prevText, nextText, animate) {
@@ -5701,8 +6482,7 @@ const App = {
       }
       if (next === prev) return
       if (next.startsWith(prev) && (el.textContent || '') === prev) {
-        const added = next.slice(prev.length)
-        for (const ch of Array.from(added)) el.appendChild(makeChar(ch, true))
+        appendAnimatedText(el, next.slice(prev.length))
         return
       }
       const prevChars = Array.from(prev)
@@ -5711,9 +6491,7 @@ const App = {
       const minLen = Math.min(prevChars.length, nextChars.length)
       while (common < minLen && prevChars[common] === nextChars[common]) common++
       el.textContent = nextChars.slice(0, common).join('')
-      for (let j = common; j < nextChars.length; j++) {
-        el.appendChild(makeChar(nextChars[j], true))
-      }
+      appendAnimatedText(el, nextChars.slice(common).join(''))
     }
 
     function createInlineNode(atom, animate) {
@@ -6025,8 +6803,10 @@ const App = {
       }
       const ths = [...el.querySelectorAll('thead th')]
       ;(next.header || []).forEach((cell, i) => {
+        const prevCell = prev.header && prev.header[i]
+        if (prevCell && cell && prevCell.text === cell.text && prevCell.align === cell.align) return
         if (cell && cell.align) ths[i].style.textAlign = cell.align
-        patchInline(ths[i], cellAtoms(prev.header[i], allowed), cellAtoms(cell, allowed), animate)
+        patchInline(ths[i], cellAtoms(prevCell, allowed), cellAtoms(cell, allowed), animate)
       })
       const body = el.querySelector('tbody')
       const prevRows = prev.rows || []
@@ -6034,11 +6814,23 @@ const App = {
       const trs = [...body.children]
       let i = 0
       while (i < prevRows.length && i < nextRows.length && prevRows[i].length === nextRows[i].length) {
-        const tds = [...trs[i].children]
-        nextRows[i].forEach((cell, c) => {
-          if (cell && cell.align) tds[c].style.textAlign = cell.align
-          patchInline(tds[c], cellAtoms(prevRows[i][c], allowed), cellAtoms(cell, allowed), animate)
-        })
+        const pRow = prevRows[i]
+        const nRow = nextRows[i]
+        let rowSame = true
+        for (let c = 0; c < nRow.length; c++) {
+          if (!pRow[c] || !nRow[c] || pRow[c].text !== nRow[c].text || pRow[c].align !== nRow[c].align) {
+            rowSame = false
+            break
+          }
+        }
+        if (!rowSame) {
+          const tds = [...trs[i].children]
+          nRow.forEach((cell, c) => {
+            if (pRow[c] && cell && pRow[c].text === cell.text && pRow[c].align === cell.align) return
+            if (cell && cell.align) tds[c].style.textAlign = cell.align
+            patchInline(tds[c], cellAtoms(pRow[c], allowed), cellAtoms(cell, allowed), animate)
+          })
+        }
         i += 1
       }
       for (let j = trs.length - 1; j >= i; j--) trs[j].remove()
@@ -6050,7 +6842,12 @@ const App = {
     }
 
     function renderAnswer(text, m) {
-      const s = text || ''
+      let s = text || ''
+      if (m && m.role === 'user') {
+        s = isEn.value
+          ? s.replace(/^【补充条件】/gm, '[Follow-up Details]')
+          : s.replace(/^\[Follow-up Details\]/gm, '【补充条件】')
+      }
       const poolLen = chatSourcesPool.value.length
       const ownLen = (m && m.sources && m.sources.length) || 0
       const key = poolLen + ':' + ownLen + ':' + s.length
@@ -6143,7 +6940,7 @@ const App = {
       }
       const st = answerHosts.get(m)
       if (st && st.el === el) {
-        if (m.streaming) scheduleAnswer(m)
+        if (m.streaming || st.lastContent !== (m.content || '')) scheduleAnswer(m)
         return
       }
       answerHosts.set(m, { el, tokens: [], ready: false, cacheKey: '', lastContent: '' })
@@ -6164,11 +6961,22 @@ const App = {
     function onAnswerClick(e, m) {
       const t = e.target.closest('.cite')
       if (!t) return
-      const s = findSource(t.getAttribute('data-n'), m)
-      if (s) {
+      const numStr = t.getAttribute('data-n')
+      const s = findSource(numStr, m)
+      if (s && s.doc_id) {
         m.showSrc = true
         openDoc(s.doc_id, s.chunk_id)
+        return
       }
+      const idx = Number(numStr) - 1
+      const webs = sortedWebSources(m)
+      const ws = (idx >= 0 && (webs[idx] || ((m && m.webSources) || [])[idx])) || null
+      if (ws && ws.url) {
+        m.showWebSrc = true
+        openWebSource(ws.url)
+        return
+      }
+      message.info('未找到引用 〔' + numStr + '〕 对应的文档或网页来源')
     }
 
     const searchInputEl = ref(null)
@@ -6404,43 +7212,94 @@ const App = {
       question.value = ''
       attachments.value = []
       asking.value = false
+      resetChatlogStickState()
       try { localStorage.setItem(CHAT_ID_KEY, chatId.value) } catch (e) { /* ignore */ }
       tab.value = 'ask'
     }
 
+    function restoreConversationsSnapshot(entries, prevChatId, extraRestore) {
+      const sorted = (entries || []).slice().sort((a, b) => a.index - b.index)
+      const next = conversations.value.slice()
+      for (const { conv, index } of sorted) {
+        if (!conv || !conv.id) continue
+        if (next.some((x) => x.id === conv.id)) continue
+        next.splice(Math.min(index, next.length), 0, conv)
+      }
+      conversations.value = next
+      if (prevChatId) {
+        const active = conversations.value.find((x) => x.id === prevChatId)
+        if (active) {
+          chatId.value = active.id
+          messages.value = liveOf(active)
+          asking.value = runs.has(active.id)
+          try { localStorage.setItem(CHAT_ID_KEY, active.id) } catch (e) { /* ignore */ }
+          resetChatlogStickState()
+          if (messages.value.length) scrollChat(true)
+        }
+      }
+      if (typeof extraRestore === 'function') extraRestore()
+      flushPersistConversations(false)
+    }
+
     function closeSessionTab(c) {
       if (!c) return
+      const idx = conversations.value.findIndex((x) => x.id === c.id)
+      if (idx < 0) return
+      const prevChatId = chatId.value
+      const label = clipUndoLabel(c.title || '新对话')
       if (c._isDraft && !computeHasBody(c._live) && !computeHasBody(c.messages)) {
         conversations.value = conversations.value.filter((x) => x.id !== c.id)
         if (chatId.value === c.id) {
           const next = conversations.value[0]
           chatId.value = next ? next.id : ''
           messages.value = next ? liveOf(next) : []
+          resetChatlogStickState()
+          if (messages.value.length) scrollChat(true)
         }
+        pushUndoToast({
+          message: `会话「${label}」已被关闭`,
+          onUndo() {
+            restoreConversationsSnapshot([{ conv: c, index: idx }], prevChatId)
+          },
+        })
         return
       }
       stopRun(c.id)
       delete runningIds[c.id]
       conversations.value = conversations.value.filter((x) => x.id !== c.id)
       delete histPicked[c.id]
-      flushPersistConversations(true)
       if (chatId.value === c.id) {
         const next = conversations.value[0]
         chatId.value = next ? next.id : ''
         messages.value = next ? liveOf(next) : []
         asking.value = next ? runs.has(next.id) : false
+        resetChatlogStickState()
+        if (messages.value.length) scrollChat(true)
       }
+      pushUndoToast({
+        message: `会话「${label}」已被关闭`,
+        onUndo() {
+          restoreConversationsSnapshot([{ conv: c, index: idx }], prevChatId)
+        },
+        onCommit({ flush }) {
+          flushPersistConversations(true, flush)
+        },
+      })
     }
 
     function clearChat() {
       const id = chatId.value
+      const idx = id ? conversations.value.findIndex((c) => c.id === id) : -1
+      const target = idx >= 0 ? conversations.value[idx] : null
+      const prevQuestion = question.value
+      const prevAttachments = attachments.value.slice()
+      if (!target && !prevQuestion && !prevAttachments.length) return
       stopRun(id)
       delete runningIds[id]
       chatId.value = ''
       if (id) {
         conversations.value = conversations.value.filter((c) => c.id !== id)
         delete histPicked[id]
-        flushPersistConversations(true)
       }
       const next = conversations.value[0]
       chatId.value = next ? next.id : ''
@@ -6448,12 +7307,31 @@ const App = {
       question.value = ''
       attachments.value = []
       asking.value = false
+      resetChatlogStickState()
+      if (messages.value.length) scrollChat(true)
       try {
         if (chatId.value) localStorage.setItem(CHAT_ID_KEY, chatId.value)
         else localStorage.removeItem(CHAT_ID_KEY)
         sessionStorage.removeItem(CHAT_KEY)
         sessionStorage.removeItem(CHAT_DRAFT_KEY)
       } catch (e) { /* ignore */ }
+      const label = clipUndoLabel((target && target.title) || '当前对话')
+      pushUndoToast({
+        message: `对话「${label}」已被删除`,
+        onUndo() {
+          restoreConversationsSnapshot(
+            target ? [{ conv: target, index: idx }] : [],
+            target ? id : '',
+            () => {
+              question.value = prevQuestion
+              attachments.value = prevAttachments
+            },
+          )
+        },
+        onCommit({ flush }) {
+          if (target) flushPersistConversations(true, flush)
+        },
+      })
     }
 
     const allSessionChats = computed(() => {
@@ -6481,6 +7359,37 @@ const App = {
       target.pinned = !target.pinned
       target.pinnedAt = target.pinned ? Date.now() : 0
       persistConversations()
+    }
+    function deleteSessionById(id) {
+      if (!id) return
+      const idx = conversations.value.findIndex((c) => c.id === id)
+      if (idx < 0) return
+      const target = conversations.value[idx]
+      const prevChatId = chatId.value
+      stopRun(id)
+      delete runningIds[id]
+      delete histPicked[id]
+      conversations.value = conversations.value.filter((c) => c.id !== id)
+      if (chatId.value === id) {
+        const next = conversations.value[0]
+        chatId.value = next ? next.id : ''
+        messages.value = next ? liveOf(next) : []
+        asking.value = next ? runs.has(next.id) : false
+        try {
+          if (chatId.value) localStorage.setItem(CHAT_ID_KEY, chatId.value)
+          else localStorage.removeItem(CHAT_ID_KEY)
+        } catch (e) { /* ignore */ }
+      }
+      const label = clipUndoLabel(target.title || '新对话')
+      pushUndoToast({
+        message: `对话「${label}」已被删除`,
+        onUndo() {
+          restoreConversationsSnapshot([{ conv: target, index: idx }], prevChatId)
+        },
+        onCommit({ flush }) {
+          flushPersistConversations(true, flush)
+        },
+      })
     }
     const PDF_ZOOM_ITEMS = [
       { key: '0.6', label: '60%' },
@@ -6577,7 +7486,7 @@ const App = {
       }
       tab.value = 'ask'
       if (histMode.value === 'browse') histMode.value = ''
-      scrollChat()
+      scrollChat(true)
     }
     function onHistRow(c) {
       if (histMode.value === 'manage') togglePick(c.id)
@@ -6598,31 +7507,45 @@ const App = {
     function deletePicked() {
       const ids = Object.keys(histPicked)
       if (!ids.length) return
-      Modal.confirm({
-        title: ids.length === 1 ? '删除这个对话？' : ('删除 ' + ids.length + ' 个对话？'),
-        content: '删除后无法恢复。',
-        okText: '删除',
-        okType: 'danger',
-        cancelText: '取消',
-        zIndex: 2000,
-        onOk() {
-          const drop = new Set(ids)
-          ids.forEach((id) => stopRun(id))
-          const killing = drop.has(chatId.value)
-          conversations.value = conversations.value.filter((c) => !drop.has(c.id))
-          ids.forEach((id) => {
-            delete histPicked[id]
-            delete runningIds[id]
+      const drop = new Set(ids)
+      const entries = []
+      conversations.value.forEach((conv, index) => {
+        if (drop.has(conv.id)) entries.push({ conv, index })
+      })
+      if (!entries.length) return
+      const prevChatId = chatId.value
+      const prevQuestion = question.value
+      ids.forEach((id) => stopRun(id))
+      const killing = drop.has(chatId.value)
+      conversations.value = conversations.value.filter((c) => !drop.has(c.id))
+      ids.forEach((id) => {
+        delete histPicked[id]
+        delete runningIds[id]
+      })
+      if (killing) {
+        const next = conversations.value[0]
+        chatId.value = next ? next.id : ''
+        messages.value = next ? liveOf(next) : []
+        question.value = ''
+        asking.value = next ? runs.has(next.id) : false
+        try {
+          if (chatId.value) localStorage.setItem(CHAT_ID_KEY, chatId.value)
+          else localStorage.removeItem(CHAT_ID_KEY)
+        } catch (e) { /* ignore */ }
+      }
+      if (!conversations.value.some(chatHasBody)) closeHistManage()
+      const msgText = entries.length === 1
+        ? `对话「${clipUndoLabel(entries[0].conv.title || '新对话')}」已被删除`
+        : `${entries.length} 个对话已被删除`
+      pushUndoToast({
+        message: msgText,
+        onUndo() {
+          restoreConversationsSnapshot(entries, killing ? prevChatId : '', () => {
+            if (killing && prevQuestion) question.value = prevQuestion
           })
-          persistConversations()
-          if (killing) {
-            chatId.value = ''
-            messages.value = []
-            question.value = ''
-            asking.value = false
-            try { localStorage.removeItem(CHAT_ID_KEY) } catch (e) { /* ignore */ }
-          }
-          if (!conversations.value.some(chatHasBody)) closeHistManage()
+        },
+        onCommit({ flush }) {
+          flushPersistConversations(true, flush)
         },
       })
     }
@@ -6740,7 +7663,7 @@ const App = {
       }
       m.ask._dir = 1
       m.ask.step = (m.ask.step || 0) + 1
-      scrollChat()
+      scrollChat(true)
     }
     function toggleAskOpt(m, q, o) {
       if (!m.ask || m.ask.submitted) return
@@ -6755,6 +7678,7 @@ const App = {
         p.ids = [o.id]
         p.other = false
       }
+      touchConv(chatId.value)
     }
     function pickAskOther(m, q) {
       if (!m.ask || m.ask.submitted) return
@@ -6766,9 +7690,10 @@ const App = {
         p.ids = []
         p.other = true
       }
+      touchConv(chatId.value)
     }
     function formatAskReply(m) {
-      const lines = ['【补充条件】']
+      const lines = [L('[Follow-up Details]', '【补充条件】')]
       for (const q of m.ask.questions) {
         const p = m.ask.picks[q.id] || { ids: [], other: false }
         const labels = []
@@ -6825,7 +7750,7 @@ const App = {
         citedNews.value = []
         if (cfg.followup_mode === 'queue') {
           pendingFollowups[homeId].push(item)
-          message.info('已加入等待队列')
+          message.info(L('Added to queue', '已加入等待队列'))
         } else {
           pendingFollowups[homeId].unshift(item)
           stopRun(homeId)
@@ -6862,7 +7787,7 @@ const App = {
         ? (preset.text || '').trim()
         : (typeof preset === 'string' ? preset : (question.value || '')).trim()
       if (!rawText && !ready.length && !citedSnapshot.length) return
-      const text = rawText || ('请结合以下 ' + citedSnapshot.length + ' 条新闻进行综合研判：')
+      const text = rawText || L('Synthesize the following ' + citedSnapshot.length + ' news items:', '请结合以下 ' + citedSnapshot.length + ' 条新闻进行综合研判：')
       if (!isQueuedObj) {
         question.value = ''
         citedNews.value = []
@@ -6873,15 +7798,21 @@ const App = {
       }))
       const files = ready.map((a) => ({ name: a.name, source: a.source || '', text: a.text || '', kind: a.kind || 'text' }))
       if (citedSnapshot.length) {
-        files.push(...citedSnapshot.map((cn) => ({ name: `[新闻:${cn.lang}] ${cn.title_zh || cn.title_orig}`, source: cn.url || '' })))
+        files.push(...citedSnapshot.map((cn) => ({ name: `[${L('News', '新闻')}:${cn.lang}] ${newsTitle(cn)}`, source: cn.url || '' })))
       }
       const newsCtx = citedSnapshot.length
         ? citedSnapshot.map((cn, idx) => (
-            `[引用新闻 ${idx + 1}] (${cn.lang} · ${cn.feed_name} · ${formatNewsTime(cn.published_at)})\n` +
-            `中文标题：${cn.title_zh || cn.title_orig}\n` +
-            (cn.title_zh && cn.title_zh !== cn.title_orig ? `原标题：${cn.title_orig}\n` : '') +
-            `摘要/正文：${cn.content_zh || cn.summary_zh || cn.summary_orig || ''}\n` +
-            (cn.url ? `链接：${cn.url}` : '')
+            isEn.value
+              ? (`[Cited News ${idx + 1}] (${cn.lang} · ${cn.feed_name} · ${formatNewsTime(cn.published_at)})\n` +
+                 `Headline: ${newsTitle(cn)}\n` +
+                 (cn.title_orig && newsTitle(cn) !== cn.title_orig ? `Original: ${cn.title_orig}\n` : '') +
+                 `Summary/Body: ${newsContent(cn)}\n` +
+                 (cn.url ? `URL: ${cn.url}` : ''))
+              : (`[引用新闻 ${idx + 1}] (${cn.lang} · ${cn.feed_name} · ${formatNewsTime(cn.published_at)})\n` +
+                 `中文标题：${cn.title_zh || cn.title_orig}\n` +
+                 (cn.title_zh && cn.title_zh !== cn.title_orig ? `原标题：${cn.title_orig}\n` : '') +
+                 `摘要/正文：${cn.content_zh || cn.summary_zh || cn.summary_orig || ''}\n` +
+                 (cn.url ? `链接：${cn.url}` : ''))
           )).join('\n\n')
         : ''
       if (!isQueuedObj) attachments.value = []
@@ -6930,7 +7861,7 @@ const App = {
       runs.set(convId, ctrl)
       runningIds[convId] = true
       asking.value = chatId.value === convId
-      scrollChat()
+      scrollChat(true)
 
       hist = messages.value
         .filter((m) => {
@@ -6942,7 +7873,7 @@ const App = {
         .map((m) => {
           const o = {
             role: m.role,
-            content: (m.packed || m.content || '').trim() || (m.ask ? '请补充关键条件后再作答。' : ''),
+            content: (m.packed || m.content || '').trim() || (m.ask ? L('Please provide the missing details first.', '请补充关键条件后再作答。') : ''),
           }
           if (m.role === 'user' && m.images && m.images.length) o.images = m.images
           if (m.role === 'assistant' && Array.isArray(m.serverToolCalls) && m.serverToolCalls.length) {
@@ -6958,6 +7889,33 @@ const App = {
 
       let ok = true
       try {
+        const bwForeground = Boolean(
+          tab.value === 'browser' ||
+          (tab.value === 'ask' && askBrowserOpen.value)
+        )
+        const curBwTab = activeBrowserTab.value
+        const browserContext = {
+          foreground: bwForeground,
+          mode: tab.value === 'browser' ? 'tab' : (askBrowserOpen.value ? 'co_panel' : 'hidden'),
+          open_source: browserState.coPanel.openSource || '',
+          active_tab: curBwTab ? {
+            id: curBwTab.id || '',
+            title: curBwTab.title || '',
+            url: curBwTab.url || '',
+            loading: !!curBwTab.loading,
+          } : null,
+          tabs: (browserState.tabs || []).slice(0, 12).map((t) => ({
+            id: t.id || '',
+            title: t.title || '',
+            url: t.url || '',
+            loading: !!t.loading,
+            active: t.id === browserState.activeTabId,
+          })),
+        }
+        // Flush any pending K-line hand-drawn edits so backend kline_draw(action='list') reads latest levels
+        if (klineDrawingBus && typeof klineDrawingBus.flushAll === 'function') {
+          await klineDrawingBus.flushAll().catch(() => {})
+        }
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -6968,6 +7926,7 @@ const App = {
             model: cfg.model,
             effort: cfg.effort,
             web_search: !!cfg.web_search,
+            browser_context: browserContext,
           }),
           signal: ctrl.signal,
         })
@@ -6975,6 +7934,7 @@ const App = {
         if (!res.ok || !ctype.includes('event-stream')) {
           const j = await res.json().catch(() => ({}))
           cur.error = j.error || ('请求失败 ' + res.status)
+          cur.interrupted = true
           ok = false
         } else {
           await readStream(res, cur)
@@ -6987,6 +7947,7 @@ const App = {
           })
         } else {
           cur.error = String(e)
+          cur.interrupted = true
           ok = false
         }
       } finally {
@@ -7019,6 +7980,7 @@ const App = {
       const reader = res.body.getReader()
       const dec = new TextDecoder()
       let buf = ''
+      let sawDone = false
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
@@ -7035,9 +7997,31 @@ const App = {
           } catch (e) {
             continue
           }
+          if (ev && ev.type === 'done') sawDone = true
           applyEvent(ev, cur)
         }
       }
+      if (!sawDone && !cur.stopped) cur.interrupted = true
+    }
+
+    const canContinueChat = computed(() => {
+      if (asking.value) return false
+      const list = messages.value || []
+      if (!list.length) return false
+      const last = list[list.length - 1]
+      if (!last || last.role !== 'assistant' || last.streaming || last.ask) return false
+      return !!(last.interrupted || last.error || last.stopped)
+    })
+
+    function continueInterruptedChat() {
+      if (asking.value) return
+      const list = messages.value || []
+      const last = list[list.length - 1]
+      if (last && last.role === 'assistant') {
+        last.interrupted = false
+        last.stopped = false
+      }
+      send('请从中断处继续完成上面的回答，不要重复已输出的内容。')
     }
 
     function noteStream(cur) {
@@ -7155,6 +8139,19 @@ const App = {
           ensureMarketBoot()
           if (ev.visual.savedWidgetId) loadCustomWidgets()
           if (ev.visual.pinned) loadDashboardLayout()
+        }
+        noteStream(cur)
+      } else if (ev.type === 'widget_updated') {
+        if (ev.widget) applyWidgetUpdateInPlace(ev.widget)
+        noteStream(cur)
+      } else if (ev.type === 'widget_deleted') {
+        if (ev.widgetId) {
+          customWidgets.value = customWidgets.value.filter((x) => x.id !== ev.widgetId)
+        }
+        noteStream(cur)
+      } else if (ev.type === 'kline_drawings_updated') {
+        if (ev.secid) {
+          klineDrawingBus.notifyDrawingsChanged(ev.secid, ev.interval || '1d', ev.drawings || [], 'sse')
         }
         noteStream(cur)
       } else if (ev.type === 'sources') {
@@ -7827,8 +8824,10 @@ const App = {
       drawerWidth.value = Math.min(960, Math.max(320, w))
     }
     const catalogAlive = ref(false)
+    let docsLoadedOnce = false
     function armCatalog() {
       catalogAlive.value = true
+      if (!docsLoadedOnce) loadDocs()
       nextTick(bindTableMeasure)
     }
     watch(tab, (t) => { if (t === 'catalog') armCatalog() })
@@ -7844,6 +8843,16 @@ const App = {
     })
 
     const drawerOpen = ref(false)
+    function onDocDrawerClose() {
+      if (!currentDocId.value && !doc.title) return
+      const label = clipUndoLabel(doc.title || '文档')
+      pushUndoToast({
+        message: `文档「${label}」已被关闭`,
+        onUndo() {
+          drawerOpen.value = true
+        },
+      })
+    }
     const doc = reactive({ chunks: [] })
     const docLoading = ref(false)
     const activeSeq = ref(0)
@@ -8105,6 +9114,7 @@ const App = {
       }
     }
     async function loadDocs() {
+      docsLoadedOnce = true
       docs.value = await api.get('/api/docs')
     }
     function applyKbOff(names) {
@@ -8165,6 +9175,8 @@ const App = {
       embed_model: '',
       embed_use: false,
       embed_running: false,
+      search_providers: [],
+      search_provider_id: 'deepseek',
       api_connectors: [],
       api_key_set: false, paddle_token: '', paddle_token_set: false,
       shell: true, browser: true, api_call: true,
@@ -8183,22 +9195,34 @@ const App = {
       auto_clean_temp: true,
       ui_density: 'default',
       ui_theme: 'light',
+      ui_language: '',
       default_tab: 'ask',
       followup_mode: 'steer',
-      news_enabled: false,
+      news_enabled: true,
       news_auto_translate: true,
       news_refresh_minutes: 15,
       news_llm_provider_id: '',
       news_llm_model: '',
       news_rsshub_base: 'https://rsshub.app',
       news_glossary: [],
-      news_local_embed: true,
-      news_local_rerank: true,
       dashboard_layout: null,
       market_proxy: '',
       market_source_mode: 'auto',
       detected_system_proxy: '',
       db_path: '',
+      activation_url: '',
+      activation_code_set: false,
+      activation_active: false,
+      activation_meta: {},
+      paddle_via_cloud: false,
+      embed_via_cloud: false,
+      web_search_via_cloud: false,
+    })
+    const activationForm = reactive({
+      url: '',
+      code: '',
+      busy: false,
+      error: '',
     })
     const protocols = ref([
       { id: 'openai', label: 'OpenAI 兼容 (v1/chat/completions)' },
@@ -8326,108 +9350,129 @@ const App = {
         ],
       },
     }
+    const searchProtocols = ref([
+      { id: 'deepseek', label: 'DeepSeek 官方 (Search / Fetch API)', requires_key: true },
+      { id: 'bocha', label: '博查 AI Search (v1/web-search)', requires_key: true },
+      { id: 'tavily', label: 'Tavily Search (/search & /extract)', requires_key: true },
+      { id: 'serper', label: 'Serper.dev Google (/search)', requires_key: true },
+      { id: 'brave', label: 'Brave Search (/res/v1/web/search)', requires_key: true },
+      { id: 'exa', label: 'Exa.ai 语义搜索 (/search)', requires_key: true },
+      { id: 'jina', label: 'Jina Search & Reader (s.jina.ai)', requires_key: false },
+      { id: 'searxng', label: 'SearXNG 开源自建 (/search?format=json)', requires_key: false },
+    ])
+    const searchPresets = ref([
+      { id: 'deepseek', name: 'DeepSeek 官方', protocol: 'deepseek', base_url: 'https://api.deepseek.com', requires_key: true, desc: '官方搜索与读页，可复用 DeepSeek 密钥' },
+      { id: 'bocha', name: '博查 AI Search', protocol: 'bocha', base_url: 'https://api.bochaai.com', requires_key: true, desc: '中文联网搜索，国内直连' },
+      { id: 'tavily', name: 'Tavily', protocol: 'tavily', base_url: 'https://api.tavily.com', requires_key: true, desc: 'AI 搜索与网页正文抽取' },
+      { id: 'serper', name: 'Serper (Google)', protocol: 'serper', base_url: 'https://google.serper.dev', requires_key: true, desc: 'Google 搜索接口' },
+      { id: 'brave', name: 'Brave Search', protocol: 'brave', base_url: 'https://api.search.brave.com', requires_key: true, desc: '独立索引搜索接口' },
+      { id: 'exa', name: 'Exa.ai', protocol: 'exa', base_url: 'https://api.exa.ai', requires_key: true, desc: '语义神经搜索' },
+      { id: 'jina', name: 'Jina Search', protocol: 'jina', base_url: 'https://s.jina.ai', requires_key: false, desc: '搜索与 Markdown 读页（免 Key 可用）' },
+      { id: 'searxng', name: 'SearXNG 自建', protocol: 'searxng', base_url: 'http://127.0.0.1:8080', requires_key: false, desc: '开源自建聚合搜索（免 Key）' },
+    ])
     const settingsPid = ref('')
     const settingsEmbedPid = ref('')
+    const settingsSearchPid = ref('')
     const settingsApiId = ref('')
     const lastAppTab = ref('ask')
     const settingsSearch = ref('')
-    const settingsPrimary = [
-      { key: 'general', label: '偏好设置' },
-      { key: 'appearance', label: '外观' },
-      { key: 'shortcuts', label: '快捷键' },
-      { key: 'llm', label: '提供商' },
-      { key: 'models', label: '模型' },
-      { key: 'embed', label: '向量引擎' },
-      { key: 'api', label: '外部 API' },
-      { key: 'news', label: '新闻流' },
-      { key: 'ocr', label: '文档与识别' },
-      { key: 'storage', label: '浏览器与存储' },
-      { key: 'about', label: '关于' },
-    ]
-    const ocSettingsGroups = [
+    const settingsPrimary = computed(() => [
+      { key: 'general', label: L('General', '通用') },
+      { key: 'shortcuts', label: L('Shortcuts', '快捷键') },
+      { key: 'llm', label: L('Providers', '提供商') },
+      { key: 'models', label: L('Models', '模型') },
+      { key: 'embed', label: L('Embeddings', '向量引擎') },
+      { key: 'search', label: L('Web Search', '搜索引擎') },
+      { key: 'api', label: L('External APIs', '外部 API') },
+      { key: 'news', label: L('Markets & News', '行情与新闻') },
+      { key: 'ocr', label: L('Documents & OCR', '文档与导入') },
+      { key: 'storage', label: L('Browser & Storage', '浏览器与存储') },
+      { key: 'about', label: L('About', '关于') },
+    ])
+    const ocSettingsGroups = computed(() => [
       [
-        { key: 'general', label: '偏好设置', icon: ICO.manage },
-        { key: 'appearance', label: '外观', icon: ICO.appearance },
-        { key: 'shortcuts', label: '快捷键', icon: ICO.shortcut },
+        { key: 'general', label: L('General', '通用'), icon: ICO.manage },
+        { key: 'shortcuts', label: L('Shortcuts', '快捷键'), icon: ICO.shortcut },
       ],
       [
-        { key: 'llm', label: '提供商', icon: ICO.provider },
-        { key: 'models', label: '模型', icon: ICO.sparkle },
-        { key: 'embed', label: '向量引擎', icon: ICO.embed },
-        { key: 'api', label: '外部 API', icon: ICO.globe },
-        { key: 'news', label: '新闻流', icon: ICO.rss },
+        { key: 'llm', label: L('Providers', '提供商'), icon: ICO.provider },
+        { key: 'models', label: L('Models', '模型'), icon: ICO.sparkle },
+        { key: 'embed', label: L('Embeddings', '向量引擎'), icon: ICO.embed },
+        { key: 'search', label: L('Web Search', '搜索引擎'), icon: ICO.search },
       ],
       [
-        { key: 'ocr', label: '文档与识别', icon: ICO.library },
-        { key: 'storage', label: '浏览器与存储', icon: ICO.storage },
+        { key: 'api', label: L('External APIs', '外部 API'), icon: ICO.globe },
+        { key: 'news', label: L('Markets & News', '行情与新闻'), icon: ICO.rss },
+        { key: 'ocr', label: L('Documents & OCR', '文档与导入'), icon: ICO.library },
+        { key: 'storage', label: L('Browser & Storage', '浏览器与存储'), icon: ICO.storage },
       ],
       [
-        { key: 'about', label: '关于', icon: ICO.info },
+        { key: 'about', label: L('About', '关于'), icon: ICO.info },
       ],
-    ]
-    const OC_SECTION_META = {
+    ])
+    const OC_SECTION_META = computed(() => ({
       general: {
-        title: '偏好设置',
-        desc: '自定义偏好、界面布局密度、工具权限和批量导入加速行为',
-        keywords: '偏好 常规 界面 布局 密度 默认 启动 消息 队列 引导 浏览器 powershell 终端 批量 导入 并发 速度 规则 联网 搜索 deepseek search fetch web_search',
-      },
-      appearance: {
-        title: '外观与参数',
-        desc: '调整思考推理深度、生成温度、检索片段召回量与画布阅读交互',
-        keywords: '外观 推理 强度 effort 温度 temperature top_k 召回 切片 缩放 画布 双指 滚轮',
+        title: L('General', '通用'),
+        desc: L('Language, appearance, layout, and tool permissions', '语言、外观、布局与工具权限'),
+        keywords: 'general 通用 language 语言 english chinese 英文 中文 偏好 常规 外观 主题 浅色 深色 light dark 涨跌 配色 界面 布局 layout 密度 默认 启动 消息 队列 引导 动效 tempo 浏览器 powershell 终端 permissions',
       },
       shortcuts: {
-        title: '快捷键',
-        desc: '问答对话、多模态检索与原文画布的键盘快捷操作一览',
-        keywords: '快捷键 键盘 回车 enter shift 缩放 平移 拖拽',
+        title: L('Shortcuts', '快捷键'),
+        desc: L('Keyboard shortcuts across chat and workspace', '全局与对话键盘快捷键'),
+        keywords: 'shortcuts 快捷键 键盘 keyboard enter shift 缩放 平移 拖拽',
       },
       llm: {
-        title: '提供商',
-        desc: '管理大模型服务商渠道、Base URL、通信协议与 API Key 密钥',
-        keywords: '提供商 渠道 大模型 llm api key 密钥 base url deepseek openai anthropic claude gemini 千问 智谱 硅基流动',
+        title: L('Providers', '提供商'),
+        desc: L('LLM endpoints, protocols, and API keys', '大模型渠道、协议与密钥'),
+        keywords: 'providers 提供商 渠道 大模型 llm api key 密钥 base url deepseek openai anthropic claude gemini 千问 智谱 硅基流动',
       },
       models: {
-        title: '模型',
-        desc: '选择默认问答与属性抽取模型，查看已启用模型的多模态与推理能力',
-        keywords: '模型 默认 推理 视觉 多模态 上下文 模型列表',
+        title: L('Models', '模型'),
+        desc: L('Default model, reasoning effort, and retrieval', '默认模型、思考深度与检索参数'),
+        keywords: 'models 模型 默认 推理 reasoning 视觉 vision 多模态 上下文 思考 深度 effort 温度 temperature top_k 召回 切片',
       },
       embed: {
-        title: '向量引擎',
-        desc: '配置 Embedding 语义向量化渠道与模型，管理后台向量索引任务',
-        keywords: 'embedding 向量 语义 检索 bge 千问 硅基流动 向量化',
+        title: L('Embeddings', '向量引擎'),
+        desc: L('Semantic embedding provider and index sync', '语义向量渠道与索引同步'),
+        keywords: 'embedding embeddings 向量 语义 检索 bge 千问 硅基流动 向量化',
+      },
+      search: {
+        title: L('Web Search', '搜索引擎'),
+        desc: L('Live web search providers and query limits', '联网检索渠道与条数设置'),
+        keywords: 'search 搜索 引擎 联网 web_search web_fetch deepseek 博查 bocha tavily serper google brave exa jina searxng',
       },
       api: {
-        title: '外部 API',
-        desc: '管理外部数据源连接器（REST / GraphQL / JSON-RPC），密钥在运行时安全注入',
-        keywords: '外部 api 连接器 openapi swagger fred 汇率 行情 鉴权 bearer oauth2 hmac',
+        title: L('External APIs', '外部 API'),
+        desc: L('REST, GraphQL, and JSON-RPC connectors', '外部数据源连接器管理'),
+        keywords: 'external api 外部 连接器 connector openapi swagger fred 汇率 行情 鉴权 bearer oauth2 hmac',
       },
       news: {
-        title: '新闻流与情报终端',
-        desc: '管理中/英/俄 RSS 订阅源、OPML 导入导出、独立高速翻译小模型与专有术语表',
-        keywords: '新闻 rss opml 翻译 俄文 英文 中文 情报 终端 术语表 rsshub dashboard 看板',
+        title: L('Markets & News', '行情与新闻'),
+        desc: L('Market sources, proxy, RSS feeds, and glossary', '行情源、代理、RSS 订阅与术语表'),
+        keywords: 'markets news 行情 新闻 rss opml 翻译 translate 代理 proxy yahoo tushare 情报 终端 术语表 glossary rsshub dashboard 看板',
       },
       ocr: {
-        title: '文档与识别',
-        desc: '配置 PaddleOCR-VL 版面识别策略、文件源目录与全库索引重建',
-        keywords: '文档 文字识别 ocr paddle token 扫描件 pdf 智能加速 文件源 文件夹 索引 重建 src_root',
+        title: L('Documents & OCR', '文档与导入'),
+        desc: L('OCR parsing, batch import, and library index', 'OCR 识别、批量导入与索引'),
+        keywords: 'documents ocr 文档 文字识别 paddle token 扫描件 pdf 批量 导入 batch concurrency 并发 快速元数据 文件源 文件夹 索引 重建 src_root',
       },
       storage: {
-        title: '浏览器与存储',
-        desc: '管理 AI 浏览器文件下载存放目录、临时文件自动回收与各类缓存清理',
-        keywords: '浏览器 存储 缓存 下载 临时文件 暂存 uploads 截图 cookie 登录态 清理 空间',
+        title: L('Browser & Storage', '浏览器与存储'),
+        desc: L('Downloads, temp cleanup, and local cache', '下载目录、临时回收与缓存'),
+        keywords: 'browser storage 浏览器 存储 缓存 cache 下载 downloads 临时文件 uploads 截图 cookie 登录态 清理 空间',
       },
       about: {
-        title: '关于',
-        desc: '查看版本信息、SQLite 本地知识库数据库体积与运行环境路径',
-        keywords: '关于 版本 数据库 sqlite 路径 profile',
+        title: L('About', '关于'),
+        desc: L('Cloud activation, version, and local paths', '云端激活、版本与运行路径'),
+        keywords: 'about 关于 激活码 activation 云端 服务器 代理 url key 版本 数据库 sqlite 路径 profile',
       },
-    }
+    }))
     const settingsSection = ref('general')
-    const ocActiveMeta = computed(() => OC_SECTION_META[settingsSection.value] || OC_SECTION_META.general)
+    const ocActiveMeta = computed(() => OC_SECTION_META.value[settingsSection.value] || OC_SECTION_META.value.general)
     function isNavMatched(key) {
       const qStr = (settingsSearch.value || '').trim().toLowerCase()
       if (!qStr) return settingsSection.value === key
-      const m = OC_SECTION_META[key]
+      const m = OC_SECTION_META.value[key]
       if (!m) return false
       return m.title.toLowerCase().includes(qStr)
         || m.desc.toLowerCase().includes(qStr)
@@ -8439,7 +9484,7 @@ const App = {
       return isNavMatched(key)
     }
     function selectSettingsNav(key) {
-      const norm = key === 'index' ? 'ocr' : key
+      const norm = key === 'index' ? 'ocr' : (key === 'appearance' ? 'general' : key)
       settingsSearch.value = ''
       settingsSection.value = norm
       if (norm === 'storage' || norm === 'about') loadCacheStatus()
@@ -8532,10 +9577,6 @@ const App = {
     watch(tab, (next, prev) => {
       if (prev && prev !== 'settings') lastAppTab.value = prev
       if (next === 'settings') loadCacheStatus()
-      else nextTick(() => navSlide.schedule(next))
-    })
-    watch(() => cfg.ui_density, () => {
-      nextTick(() => navSlide.schedule(tab.value))
     })
     watch(() => cfg.browser_download_mode, () => {
       if (cfgReady) setTimeout(loadCacheStatus, 600)
@@ -8603,19 +9644,14 @@ const App = {
       const style = computed(() => ({
         width: box.w + 'px',
         height: box.h + 'px',
-        transform: 'translate(' + box.x + 'px,' + box.y + 'px)',
+        transform: 'translate3d(' + box.x + 'px,' + box.y + 'px,0)',
         opacity: box.on ? 1 : 0,
       }))
-      return { bind, schedule, style, hide() { box.on = false } }
+      return { bind, place, schedule, style, hide() { box.on = false } }
     }
-    const navSlide = createSlider()
     const llmSlide = createSlider()
     const embedSlide = createSlider()
     const apiSlide = createSlider()
-    function bindMainNav(key, el) {
-      navSlide.bind(key, el)
-      if (el && key === tab.value) navSlide.schedule(key)
-    }
     function bindLlmProvider(key, el) {
       llmSlide.bind(key, el)
       if (el && key === settingsPid.value) llmSlide.schedule(key)
@@ -8628,30 +9664,22 @@ const App = {
       apiSlide.bind(key, el)
       if (el && key === settingsApiId.value) apiSlide.schedule(key)
     }
-    function placeNavPill() {
-      if (navs.value.some((n) => n.key === tab.value)) navSlide.schedule(tab.value)
-      else navSlide.hide()
-    }
-    const navPillStyle = navSlide.style
     const llmPillStyle = llmSlide.style
     const embedPillStyle = embedSlide.style
     const apiPillStyle = apiSlide.style
-    watch(tab, placeNavPill)
     watch(settingsPid, (id) => { if (id) llmSlide.schedule(id) })
     watch(settingsEmbedPid, (id) => { if (id) embedSlide.schedule(id) })
     watch(settingsApiId, (id) => { if (id) apiSlide.schedule(id); else apiSlide.hide() })
     onMounted(() => {
       scheduleSettingsPill()
-      placeNavPill()
       window.addEventListener('resize', placeSettingsPill)
-      window.addEventListener('resize', placeNavPill)
     })
     onBeforeUnmount(() => {
       window.removeEventListener('resize', placeSettingsPill)
-      window.removeEventListener('resize', placeNavPill)
     })
     const addProvider = reactive({ open: false, kind: 'custom', name: '', protocol: 'openai', base_url: '', api_key: '' })
     const addEmbedProvider = reactive({ open: false, kind: 'qwen', name: '', protocol: 'openai', base_url: '', api_key: '' })
+    const addSearchProvider = reactive({ open: false, kind: 'bocha', name: '', protocol: 'bocha', base_url: 'https://api.bochaai.com', api_key: '' })
     const addModel = reactive({ open: false, id: '', label: '', target: 'llm' })
     const addApiConnector = reactive({
       open: false,
@@ -8683,6 +9711,13 @@ const App = {
     const currentEmbedProvider = computed(() => (
       (cfg.embed_providers || []).find((p) => p.id === settingsEmbedPid.value) || null
     ))
+    const currentSearchProvider = computed(() => (
+      (cfg.search_providers || []).find((p) => p.id === settingsSearchPid.value) || null
+    ))
+    const activeSearchProvider = computed(() => {
+      const list = cfg.search_providers || []
+      return list.find((p) => p.id === cfg.search_provider_id) || list[0] || null
+    })
     const currentApiConnector = computed(() => (
       (cfg.api_connectors || []).find((c) => c.id === settingsApiId.value) || null
     ))
@@ -8709,10 +9744,11 @@ const App = {
     let hintTimer = 0
 
     function flashSaved() {
-      cfgSaveHint.value = '已保存'
+      const doneText = L('Saved', '已保存')
+      cfgSaveHint.value = doneText
       clearTimeout(hintTimer)
       hintTimer = setTimeout(() => {
-        if (cfgSaveHint.value === '已保存') cfgSaveHint.value = ''
+        if (cfgSaveHint.value === doneText) cfgSaveHint.value = ''
       }, 1600)
     }
 
@@ -8739,9 +9775,12 @@ const App = {
     function embedProvidersPayload(extra) {
       return channelPayload(cfg.embed_providers, extra, 'embedKeyId', 'embedClearId')
     }
+    function searchProvidersPayload(extra) {
+      return channelPayload(cfg.search_providers, extra, 'searchKeyId', 'searchClearId')
+    }
     function apiConnectorsPayload(extra) {
       extra = extra || {}
-      return (cfg.api_connectors || []).map((c) => {
+      return (cfg.api_connectors || []).filter((c) => !c.cloud_managed).map((c) => {
         const o = {
           id: c.id,
           name: c.name,
@@ -8786,6 +9825,10 @@ const App = {
         api_key: '',
         models: (p.models || []).map((m) => ({ ...m })),
       }))
+      const searchProviders = (c.search_providers || []).map((p) => ({
+        ...p,
+        api_key: '',
+      }))
       const apiConnectors = (c.api_connectors || []).map((x) => ({
         ...x,
         api_key: '',
@@ -8796,6 +9839,8 @@ const App = {
       }))
       if (c.protocols && c.protocols.length) protocols.value = c.protocols
       if (c.embed_protocols && c.embed_protocols.length) embedProtocols.value = c.embed_protocols
+      if (c.search_protocols && c.search_protocols.length) searchProtocols.value = c.search_protocols
+      if (c.search_presets && c.search_presets.length) searchPresets.value = c.search_presets
       if (c.api_protocols && c.api_protocols.length) apiProtocols.value = c.api_protocols
       if (c.api_auth_types && c.api_auth_types.length) apiAuthTypes.value = c.api_auth_types
       if (c.api_presets && c.api_presets.length) apiPresets.value = c.api_presets
@@ -8805,6 +9850,18 @@ const App = {
       cfg.web_search_api_key = ''
       cfg.providers = providers
       cfg.embed_providers = embedProviders
+      cfg.search_providers = searchProviders.length ? searchProviders : [{
+        id: 'deepseek',
+        name: 'DeepSeek 官方',
+        preset: 'deepseek',
+        protocol: 'deepseek',
+        base_url: c.web_search_base_url || 'https://api.deepseek.com',
+        url_custom: false,
+        api_key: '',
+        api_key_set: !!c.web_search_api_key_set,
+        requires_key: true,
+      }]
+      cfg.search_provider_id = c.search_provider_id || (cfg.search_providers[0] && cfg.search_providers[0].id) || 'deepseek'
       cfg.api_connectors = apiConnectors
       cfg.embed_use = !!c.embed_use
       cfg.embed_running = !!c.embed_running
@@ -8826,7 +9883,20 @@ const App = {
       cfg.ui_density = c.ui_density || 'default'
       cfg.ui_theme = c.ui_theme === 'dark' ? 'dark' : 'light'
       document.documentElement.dataset.theme = cfg.ui_theme
-      cfg.default_tab = c.default_tab || 'ask'
+      document.documentElement.classList.toggle('dark', cfg.ui_theme === 'dark')
+      const localLang = readSavedLocalLang()
+      if (localLang) {
+        cfg.ui_language = setUiLanguage(localLang, true)
+        if (c.ui_language !== localLang) {
+          api.post('/api/config', { ui_language: localLang }).catch(() => {})
+        }
+      } else if (c.ui_language === 'en' || c.ui_language === 'zh') {
+        cfg.ui_language = setUiLanguage(c.ui_language, true)
+      } else {
+        cfg.ui_language = ''
+        setUiLanguage(detectUserLang(), false)
+      }
+      cfg.default_tab = (c.default_tab === 'markets' ? 'dashboard' : (c.default_tab || 'ask'))
       cfg.followup_mode = c.followup_mode || 'steer'
       cfg.news_enabled = !!c.news_enabled
       cfg.news_auto_translate = c.news_auto_translate !== false
@@ -8835,17 +9905,20 @@ const App = {
       cfg.news_llm_model = c.news_llm_model || ''
       cfg.news_rsshub_base = c.news_rsshub_base || 'https://rsshub.app'
       cfg.news_glossary = Array.isArray(c.news_glossary) ? c.news_glossary.map((g) => ({ ...g })) : []
-      cfg.news_local_embed = c.news_local_embed !== false
-      cfg.news_local_rerank = c.news_local_rerank !== false
       cfg.dashboard_layout = c.dashboard_layout || null
       cfg.market_proxy = c.market_proxy || ''
       cfg.market_source_mode = c.market_source_mode || 'auto'
       cfg.detected_system_proxy = c.detected_system_proxy || ''
-      if (cfg.news_enabled) {
-        loadNewsStatus()
-        loadNewsFeeds()
-        loadDashboardLayout()
-        loadMarketLayout()
+      cfg.activation_url = c.activation_url || ''
+      cfg.activation_code_set = !!c.activation_code_set
+      cfg.activation_active = !!c.activation_active
+      cfg.activation_meta = c.activation_meta && typeof c.activation_meta === 'object' ? c.activation_meta : {}
+      cfg.paddle_via_cloud = !!c.paddle_via_cloud
+      cfg.embed_via_cloud = !!c.embed_via_cloud
+      cfg.web_search_via_cloud = !!c.web_search_via_cloud
+      activationForm.url = cfg.activation_url || ''
+      if (cfg.news_enabled && (tab.value === 'news' || tab.value === 'dashboard' || tab.value === 'markets')) {
+        activateTabData(tab.value)
       }
       loadCustomWidgets()
       cfg.temperature = c.temperature != null ? Number(c.temperature) : 0.1
@@ -8856,6 +9929,9 @@ const App = {
       if (!settingsEmbedPid.value || !embedProviders.some((p) => p.id === settingsEmbedPid.value)) {
         settingsEmbedPid.value = cfg.embed_provider_id || (embedProviders[0] && embedProviders[0].id) || ''
       }
+      if (!settingsSearchPid.value || !(cfg.search_providers || []).some((p) => p.id === settingsSearchPid.value)) {
+        settingsSearchPid.value = cfg.search_provider_id || ((cfg.search_providers || [])[0] && cfg.search_providers[0].id) || ''
+      }
       if (!settingsApiId.value || !apiConnectors.some((x) => x.id === settingsApiId.value)) {
         settingsApiId.value = (apiConnectors[0] && apiConnectors[0].id) || ''
       }
@@ -8863,9 +9939,60 @@ const App = {
       cfgReady = true
     }
 
+    async function verifyActivation() {
+      const url = (activationForm.url || '').trim()
+      const code = (activationForm.code || '').trim()
+      if (!url) {
+        message.warning('请先填写服务器地址 (URL)')
+        return
+      }
+      if (!code && !cfg.activation_code_set) {
+        message.warning('请输入激活码')
+        return
+      }
+      activationForm.busy = true
+      activationForm.error = ''
+      try {
+        const res = await api.post('/api/activation/verify', { url, code })
+        if (!res || !res.ok) {
+          const msg = (res && res.error) || '激活验证失败'
+          activationForm.error = msg
+          message.error(msg)
+          return
+        }
+        activationForm.code = ''
+        await loadConfig()
+        await loadEmbedStatus()
+        await loadStats()
+        const lbl = (res.meta && res.meta.label) ? `（${res.meta.label}）` : ''
+        message.success(`云端激活成功${lbl}，本地配置文件已清空密钥`)
+      } catch (e) {
+        const msg = (e && e.message) || '无法连接激活服务器'
+        activationForm.error = msg
+        message.error(msg)
+      } finally {
+        activationForm.busy = false
+      }
+    }
+
+    async function clearActivation() {
+      activationForm.busy = true
+      try {
+        await api.post('/api/activation/clear', {})
+        activationForm.code = ''
+        activationForm.error = ''
+        await loadConfig()
+        await loadEmbedStatus()
+        await loadStats()
+        message.success('已退出云端激活模式，恢复本地配置')
+      } finally {
+        activationForm.busy = false
+      }
+    }
+
     async function persistConfig(extra) {
       if (!cfgReady) return
-      cfgSaveHint.value = '保存中'
+      cfgSaveHint.value = L('Saving…', '保存中')
       const body = {
         model: cfg.model,
         provider_id: cfg.provider_id,
@@ -8888,6 +10015,7 @@ const App = {
         auto_clean_temp: !!cfg.auto_clean_temp,
         ui_density: cfg.ui_density || 'default',
         ui_theme: cfg.ui_theme === 'dark' ? 'dark' : 'light',
+        ui_language: cfg.ui_language === 'zh' ? 'zh' : (cfg.ui_language === 'en' ? 'en' : (readSavedLocalLang() || '')),
         default_tab: cfg.default_tab || 'ask',
         followup_mode: cfg.followup_mode || 'steer',
         news_enabled: !!cfg.news_enabled,
@@ -8897,8 +10025,6 @@ const App = {
         news_llm_model: cfg.news_llm_model || '',
         news_rsshub_base: cfg.news_rsshub_base || 'https://rsshub.app',
         news_glossary: (cfg.news_glossary || []).map((g) => ({ term: g.term, zh: g.zh, note: g.note || '' })),
-        news_local_embed: !!cfg.news_local_embed,
-        news_local_rerank: !!cfg.news_local_rerank,
         dashboard_layout: cfg.dashboard_layout || null,
         market_proxy: cfg.market_proxy || '',
         market_source_mode: cfg.market_source_mode || 'auto',
@@ -8907,6 +10033,8 @@ const App = {
         embed_model: cfg.embed_model,
         embed_use: !!cfg.embed_use,
         embed_providers: embedProvidersPayload(extra),
+        search_provider_id: cfg.search_provider_id || 'deepseek',
+        search_providers: searchProvidersPayload(extra),
         api_connectors: apiConnectorsPayload(extra),
         ...(extra && extra.paddle_token ? { paddle_token: extra.paddle_token } : {}),
         ...(extra && extra.clear_paddle ? { clear_paddle: true } : {}),
@@ -8937,6 +10065,20 @@ const App = {
       }
       if (extra && extra.embedClearId) {
         const p = (cfg.embed_providers || []).find((x) => x.id === extra.embedClearId)
+        if (p) {
+          p.api_key = ''
+          p.api_key_set = false
+        }
+      }
+      if (extra && extra.api_key && extra.searchKeyId) {
+        const p = (cfg.search_providers || []).find((x) => x.id === extra.searchKeyId)
+        if (p) {
+          p.api_key = ''
+          p.api_key_set = true
+        }
+      }
+      if (extra && extra.searchClearId) {
+        const p = (cfg.search_providers || []).find((x) => x.id === extra.searchClearId)
         if (p) {
           p.api_key = ''
           p.api_key_set = false
@@ -9006,16 +10148,17 @@ const App = {
       cfg.web_search, cfg.web_search_mode, cfg.web_search_read_url, cfg.web_search_count, cfg.web_search_base_url,
       cfg.pdf_ocr_mode, cfg.batch_concurrency, cfg.batch_fast_meta,
       cfg.browser_download_mode, cfg.auto_clean_temp,
-      cfg.ui_density, cfg.ui_theme, cfg.default_tab, cfg.followup_mode,
+      cfg.ui_density, cfg.ui_theme, cfg.ui_language, cfg.default_tab, cfg.followup_mode,
       cfg.news_enabled, cfg.news_auto_translate, cfg.news_refresh_minutes,
       cfg.news_llm_provider_id, cfg.news_llm_model, cfg.news_rsshub_base,
-      cfg.news_local_embed, cfg.news_local_rerank,
       cfg.market_proxy, cfg.market_source_mode,
       JSON.stringify(cfg.news_glossary || []),
       (cfg.providers || []).map((p) => [p.id, p.name, p.protocol, p.base_url, JSON.stringify(p.models)]),
       cfg.embed_use, cfg.embed_provider_id, cfg.embed_model,
       (cfg.embed_providers || []).map((p) => [p.id, p.name, p.protocol, p.base_url, JSON.stringify(p.models)]),
-      (cfg.api_connectors || []).map((c) => [
+      cfg.search_provider_id,
+      (cfg.search_providers || []).map((p) => [p.id, p.name, p.protocol, p.base_url]),
+      (cfg.api_connectors || []).filter((c) => !c.cloud_managed).map((c) => [
         c.id, c.name, c.protocol, c.base_url, c.auth_type, c.auth_prefix,
         c.header_name, c.query_name, c.signature_param, c.signature_in,
         c.signature_encoding, c.token_url, c.allow_write, c.preferred, c.category, c.notes,
@@ -9042,7 +10185,7 @@ const App = {
     function apiConnectorStateText(c) {
       if (!c) return ''
       const proto = String(c.protocol || 'rest').toUpperCase()
-      const auth = c.auth_type === 'none' ? '免费' : (c.api_key_set || c.api_secret_set ? '已配密钥' : '待配密钥')
+      const auth = c.cloud_managed ? '云端托管' : (c.auth_type === 'none' ? '免费' : (c.api_key_set || c.api_secret_set ? '已配密钥' : '待配密钥'))
       return `${c.preferred ? '优先 · ' : ''}${proto} · ${auth}${c.allow_write ? ' · 可写' : ''}`
     }
     function apiKeyLabel(authType) {
@@ -9141,24 +10284,42 @@ const App = {
     }
     function removeApiConnector(c) {
       if (!c) return
-      Modal.confirm({
-        title: `删除外部 API 连接「${c.name}」？`,
-        okText: '删除',
-        okType: 'danger',
-        cancelText: '取消',
-        onOk() {
-          cfg.api_connectors = (cfg.api_connectors || []).filter((x) => x.id !== c.id)
-          if (settingsApiId.value === c.id) {
-            settingsApiId.value = (cfg.api_connectors[0] && cfg.api_connectors[0].id) || ''
+      const list = cfg.api_connectors || []
+      const idx = list.findIndex((x) => x.id === c.id)
+      if (idx < 0) return
+      const removed = list[idx]
+      const prevSelected = settingsApiId.value
+      cfg.api_connectors = list.filter((x) => x.id !== c.id)
+      if (settingsApiId.value === c.id) {
+        settingsApiId.value = (cfg.api_connectors[0] && cfg.api_connectors[0].id) || ''
+      }
+      scheduleSave()
+      pushUndoToast({
+        message: `外部 API 连接「${clipUndoLabel(removed.name || removed.id)}」已被删除`,
+        onUndo() {
+          const cur = (cfg.api_connectors || []).slice()
+          if (!cur.some((x) => x.id === removed.id)) {
+            cur.splice(Math.min(idx, cur.length), 0, removed)
+            cfg.api_connectors = cur
           }
+          if (prevSelected === removed.id) settingsApiId.value = removed.id
           scheduleSave()
         },
       })
     }
     function removeApiEndpoint(c, idx) {
-      if (!c || !Array.isArray(c.endpoints)) return
-      c.endpoints.splice(idx, 1)
+      if (!c || !Array.isArray(c.endpoints) || idx < 0 || idx >= c.endpoints.length) return
+      const [removed] = c.endpoints.splice(idx, 1)
       scheduleSave()
+      const label = clipUndoLabel((removed && (removed.name || removed.path || removed.url)) || '端点')
+      pushUndoToast({
+        message: `API 端点「${label}」已被移除`,
+        onUndo() {
+          if (!Array.isArray(c.endpoints)) c.endpoints = []
+          c.endpoints.splice(Math.min(idx, c.endpoints.length), 0, removed)
+          scheduleSave()
+        },
+      })
     }
     function saveApiConnectorKey(c) {
       if (c && c.api_key) persistConfig({ apiKeyId: c.id, api_key: c.api_key })
@@ -9336,19 +10497,30 @@ const App = {
     }
     function removeProvider(p) {
       if (!p) return
-      Modal.confirm({
-        title: `删除渠道「${p.name}」？`,
-        okText: '删除',
-        okType: 'danger',
-        cancelText: '取消',
-        onOk() {
-          cfg.providers = cfg.providers.filter((x) => x.id !== p.id)
-          if (settingsPid.value === p.id) {
-            settingsPid.value = (cfg.providers[0] && cfg.providers[0].id) || ''
+      const list = cfg.providers || []
+      const idx = list.findIndex((x) => x.id === p.id)
+      if (idx < 0) return
+      const removed = list[idx]
+      const prevSettingsPid = settingsPid.value
+      const prevProviderId = cfg.provider_id
+      cfg.providers = list.filter((x) => x.id !== p.id)
+      if (settingsPid.value === p.id) {
+        settingsPid.value = (cfg.providers[0] && cfg.providers[0].id) || ''
+      }
+      if (cfg.provider_id === p.id) {
+        cfg.provider_id = (cfg.providers[0] && cfg.providers[0].id) || ''
+      }
+      scheduleSave()
+      pushUndoToast({
+        message: `模型渠道「${clipUndoLabel(removed.name || removed.id)}」已被删除`,
+        onUndo() {
+          const cur = (cfg.providers || []).slice()
+          if (!cur.some((x) => x.id === removed.id)) {
+            cur.splice(Math.min(idx, cur.length), 0, removed)
+            cfg.providers = cur
           }
-          if (cfg.provider_id === p.id) {
-            cfg.provider_id = (cfg.providers[0] && cfg.providers[0].id) || ''
-          }
+          if (prevSettingsPid === removed.id) settingsPid.value = removed.id
+          if (prevProviderId === removed.id) cfg.provider_id = removed.id
           scheduleSave()
         },
       })
@@ -9378,8 +10550,23 @@ const App = {
     }
     function removeProviderModel(p, id) {
       if (!p) return
-      p.models = (p.models || []).filter((m) => m.id !== id)
+      const list = p.models || []
+      const idx = list.findIndex((m) => m.id === id)
+      if (idx < 0) return
+      const removed = list[idx]
+      p.models = list.filter((m) => m.id !== id)
       scheduleSave()
+      pushUndoToast({
+        message: `模型「${clipUndoLabel(removed.label || removed.id)}」已被移除`,
+        onUndo() {
+          const cur = (p.models || []).slice()
+          if (!cur.some((m) => m.id === removed.id)) {
+            cur.splice(Math.min(idx, cur.length), 0, removed)
+            p.models = cur
+          }
+          scheduleSave()
+        },
+      })
     }
     async function syncProviderModels(p) {
       if (!p) return
@@ -9475,21 +10662,36 @@ const App = {
     }
     function removeEmbedProvider(p) {
       if (!p) return
-      Modal.confirm({
-        title: `删除渠道「${p.name}」？`,
-        okText: '删除',
-        okType: 'danger',
-        cancelText: '取消',
-        onOk() {
-          cfg.embed_providers = (cfg.embed_providers || []).filter((x) => x.id !== p.id)
-          if (settingsEmbedPid.value === p.id) {
-            const first = cfg.embed_providers[0]
-            settingsEmbedPid.value = (first && first.id) || ''
+      const list = cfg.embed_providers || []
+      const idx = list.findIndex((x) => x.id === p.id)
+      if (idx < 0) return
+      const removed = list[idx]
+      const prevSettingsPid = settingsEmbedPid.value
+      const prevEmbedPid = cfg.embed_provider_id
+      const prevEmbedModel = cfg.embed_model
+      cfg.embed_providers = list.filter((x) => x.id !== p.id)
+      if (settingsEmbedPid.value === p.id) {
+        const first = cfg.embed_providers[0]
+        settingsEmbedPid.value = (first && first.id) || ''
+      }
+      if (cfg.embed_provider_id === p.id) {
+        const first = cfg.embed_providers[0]
+        cfg.embed_provider_id = (first && first.id) || ''
+        cfg.embed_model = (first && first.models && first.models[0] && first.models[0].id) || ''
+      }
+      scheduleSave()
+      pushUndoToast({
+        message: `向量渠道「${clipUndoLabel(removed.name || removed.id)}」已被删除`,
+        onUndo() {
+          const cur = (cfg.embed_providers || []).slice()
+          if (!cur.some((x) => x.id === removed.id)) {
+            cur.splice(Math.min(idx, cur.length), 0, removed)
+            cfg.embed_providers = cur
           }
-          if (cfg.embed_provider_id === p.id) {
-            const first = cfg.embed_providers[0]
-            cfg.embed_provider_id = (first && first.id) || ''
-            cfg.embed_model = (first && first.models && first.models[0] && first.models[0].id) || ''
+          if (prevSettingsPid === removed.id) settingsEmbedPid.value = removed.id
+          if (prevEmbedPid === removed.id) {
+            cfg.embed_provider_id = removed.id
+            cfg.embed_model = prevEmbedModel
           }
           scheduleSave()
         },
@@ -9503,11 +10705,28 @@ const App = {
     }
     function removeEmbedModel(p, id) {
       if (!p) return
-      p.models = (p.models || []).filter((m) => m.id !== id)
+      const list = p.models || []
+      const idx = list.findIndex((m) => m.id === id)
+      if (idx < 0) return
+      const removed = list[idx]
+      const prevEmbedModel = cfg.embed_model
+      p.models = list.filter((m) => m.id !== id)
       if (cfg.embed_model === id) {
         cfg.embed_model = (p.models[0] && p.models[0].id) || ''
       }
       scheduleSave()
+      pushUndoToast({
+        message: `向量模型「${clipUndoLabel(removed.label || removed.id)}」已被移除`,
+        onUndo() {
+          const cur = (p.models || []).slice()
+          if (!cur.some((m) => m.id === removed.id)) {
+            cur.splice(Math.min(idx, cur.length), 0, removed)
+            p.models = cur
+          }
+          if (prevEmbedModel === removed.id) cfg.embed_model = removed.id
+          scheduleSave()
+        },
+      })
     }
     async function syncEmbedModels(p) {
       if (!p) return
@@ -9679,15 +10898,45 @@ const App = {
       batchMode: false,
       batchRunning: false,
       batchItems: [],
+      skipExisting: true,
     })
     let ingestAbort = null
+    let currentBatchId = ''
+    let batchStopRequested = false
+    const batchItemAborts = new Map()
     let batchQueueTimer = 0
     let pendingBatchFiles = []
+    function makeBatchUid(prefix) {
+      return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+    }
+    function sendCancelIngest(payload) {
+      if (!payload || (!payload.batch_id && !payload.task_id)) return
+      try {
+        fetch('/api/docs/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }).catch(() => {})
+      } catch (e) { /* ignore */ }
+    }
     const batchHasGap = computed(() => (
       ingest.batchMode
       && !ingest.batchRunning
       && ingest.batchItems.some((x) => x.state !== 'done' && x.state !== 'skipped')
     ))
+    const batchStats = computed(() => {
+      const items = ingest.batchItems || []
+      const total = items.length
+      const done = items.filter((x) => x.state === 'done').length
+      const skipped = items.filter((x) => x.state === 'skipped').length
+      const settled = done + skipped
+      const left = Math.max(0, total - settled)
+      return { total, done, skipped, settled, left }
+    })
+    const batchActiveFileName = computed(() => {
+      const cur = (ingest.batchItems || []).find((x) => x.state === 'running')
+      return cur ? cur.name : ''
+    })
 
     const projectOptions = computed(() => (facets.projects || []).map((p) => ({ value: p })))
     const folderOptions = computed(() => {
@@ -9779,51 +11028,139 @@ const App = {
       message.success(path ? `已创建文件夹「${proj} / ${path}」` : `已创建项目「${proj}」`)
     }
     function removeFolderNode(proj, path, count) {
-      const label = path ? `文件夹「${proj} / ${path}」` : `项目「${proj}」`
+      const label = path ? `文件夹「${clipUndoLabel(proj + ' / ' + path, 22)}」` : `项目「${clipUndoLabel(proj, 18)}」`
       const n = Number(count) || 0
-      Modal.confirm({
-        title: n > 0 ? `删除${label}及其下 ${n} 份文件？` : `删除空${label}？`,
-        content: n > 0 ? '该目录（含所有子目录）下的文件记录与索引都将被一并删除，此操作不可撤销。' : '',
-        okText: '删除',
-        okType: 'danger',
-        cancelText: '取消',
-        async onOk() {
-          const j = await api.post('/api/folders/delete', {
-            project: proj, path, force: n > 0,
+      const executeDeferred = () => {
+        const prevDocs = docs.value.slice()
+        const prevProject = catProject.value
+        const prevFolder = catFolder.value
+        const prevActiveDocId = activeTreeDocId.value
+        const prevFacetsProjects = (facets.projects || []).slice()
+        const prevFacetsFolders = facets.folders ? JSON.parse(JSON.stringify(facets.folders)) : null
+        const matchesNode = (d) => {
+          if (!d || d.project !== proj) return false
+          if (!path) return true
+          const f = d.folder || ''
+          return f === path || f.startsWith(path + '/')
+        }
+        docs.value = docs.value.filter((d) => !matchesNode(d))
+        if (!path && Array.isArray(facets.projects)) {
+          facets.projects = facets.projects.filter((x) => (typeof x === 'string' ? x !== proj : x && x.name !== proj))
+        }
+        if (facets.folders && Array.isArray(facets.folders[proj])) {
+          facets.folders[proj] = facets.folders[proj].filter((f) => {
+            const fp = typeof f === 'string' ? f : (f && (f.path || f.name)) || ''
+            return path ? !(fp === path || fp.startsWith(path + '/')) : false
           })
-          if (!j.ok) {
-            message.error(j.error || '删除失败')
-            return Promise.reject()
-          }
-          const inScope = catProject.value === proj && (
-            !path || catFolder.value === path || (catFolder.value || '').startsWith(path + '/')
-          )
-          if (inScope) {
-            activeTreeDocId.value = null
-            selectTreeScope(path ? proj : '', '')
-          }
-          await refreshCatalogTree()
-          message.success(n > 0 ? `已删除目录及 ${j.removed_docs || n} 份文件` : '已删除')
-        },
-      })
+        }
+        const inScope = catProject.value === proj && (
+          !path || catFolder.value === path || (catFolder.value || '').startsWith(path + '/')
+        )
+        if (inScope) {
+          activeTreeDocId.value = null
+          selectTreeScope(path ? proj : '', '')
+        }
+        pushUndoToast({
+          message: n > 0 ? `${label}及 ${n} 份文件已被删除` : `${label}已被删除`,
+          onUndo() {
+            docs.value = prevDocs
+            if (Array.isArray(prevFacetsProjects)) facets.projects = prevFacetsProjects
+            if (prevFacetsFolders) facets.folders = prevFacetsFolders
+            if (inScope) {
+              selectTreeScope(prevProject, prevFolder)
+              activeTreeDocId.value = prevActiveDocId
+            }
+          },
+          async onCommit({ flush }) {
+            const j = await postKeepalive('/api/folders/delete', {
+              project: proj, path, force: n > 0,
+            }, flush)
+            if (flush) return
+            if (!j || !j.ok) {
+              docs.value = prevDocs
+              if (Array.isArray(prevFacetsProjects)) facets.projects = prevFacetsProjects
+              if (prevFacetsFolders) facets.folders = prevFacetsFolders
+              message.error((j && j.error) || '删除失败')
+              return
+            }
+            await refreshCatalogTree()
+          },
+        })
+      }
+      if (n > 0) {
+        Modal.confirm({
+          title: `删除${label}及其下 ${n} 份文件？`,
+          content: '确认后仍可在右下角 3 秒内点击 Undo 撤销。',
+          okText: '删除',
+          okType: 'danger',
+          cancelText: '取消',
+          onOk() {
+            executeDeferred()
+          },
+        })
+      } else {
+        executeDeferred()
+      }
     }
     function deleteDocRecord(record) {
       if (!record || !record.id) return
+      const idx = docs.value.findIndex((d) => d.id === record.id)
+      const removed = idx >= 0 ? docs.value[idx] : record
+      const wasActiveTree = activeTreeDocId.value === record.id
+      const wasDrawerOpen = currentDocId.value === record.id && drawerOpen.value
+      if (idx >= 0) docs.value = docs.value.filter((d) => d.id !== record.id)
+      if (wasActiveTree) activeTreeDocId.value = null
+      if (wasDrawerOpen) drawerOpen.value = false
+      const label = clipUndoLabel(record.title || '该文件')
+      pushUndoToast({
+        message: `文档「${label}」已被删除`,
+        onUndo() {
+          if (idx >= 0 && !docs.value.some((d) => d.id === removed.id)) {
+            const next = docs.value.slice()
+            next.splice(Math.min(idx, next.length), 0, removed)
+            docs.value = next
+          }
+          if (wasActiveTree) activeTreeDocId.value = record.id
+          if (wasDrawerOpen) drawerOpen.value = true
+        },
+        async onCommit({ flush }) {
+          const j = await postKeepalive('/api/docs/delete', { doc_ids: [record.id] }, flush)
+          if (flush) return
+          if (!j || !j.ok) {
+            if (idx >= 0 && !docs.value.some((d) => d.id === removed.id)) {
+              const next = docs.value.slice()
+              next.splice(Math.min(idx, next.length), 0, removed)
+              docs.value = next
+            }
+            message.error((j && j.error) || '删除失败')
+            return
+          }
+          await refreshCatalogTree()
+          await loadStats()
+        },
+      })
+    }
+
+    function confirmClearKnowledgeBase() {
       Modal.confirm({
-        title: `确认从知识库中删除「${record.title || '该文件'}」？`,
-        okText: '删除',
+        title: '彻底清空当前 Agent 内的全部知识库资料？',
+        content: '将清空本软件内所有文档记录、全文与向量索引、OCR 缓存及内部托管副本，并将知识库目录切换为内部独立目录（绝不删除你桌面或其它位置的原始文件）。',
+        okText: '确认清空',
         okType: 'danger',
         cancelText: '取消',
         async onOk() {
-          const j = await api.post('/api/docs/delete', { doc_ids: [record.id] })
+          const j = await api.post('/api/kb/clear', { detach_external_src: true, clear_ocr_cache: true })
           if (!j.ok) {
-            message.error(j.error || '删除失败')
+            message.error(j.error || '清空失败')
             return Promise.reject()
           }
-          if (activeTreeDocId.value === record.id) activeTreeDocId.value = null
-          if (currentDocId.value === record.id) drawerOpen.value = false
+          activeTreeDocId.value = null
+          drawerOpen.value = false
+          selectTreeScope('', '')
           await refreshCatalogTree()
-          message.success('已删除')
+          if (typeof loadStats === 'function') await loadStats()
+          if (typeof loadConfig === 'function') await loadConfig()
+          message.success(`已彻底清空 ${j.removed_docs || 0} 份知识库记录`)
         },
       })
     }
@@ -9913,6 +11250,12 @@ const App = {
         ingestAbort.abort()
         ingestAbort = null
       }
+      for (const ctrl of batchItemAborts.values()) {
+        try { ctrl.abort() } catch (e) { /* ignore */ }
+      }
+      batchItemAborts.clear()
+      currentBatchId = ''
+      batchStopRequested = false
       clearTimeout(batchQueueTimer)
       pendingBatchFiles = []
       ingest.open = false
@@ -10031,12 +11374,15 @@ const App = {
       fd.append('project', ingest.project || '')
       fd.append('folder', ingest.folder || '')
       if (relPath) fd.append('rel_path', relPath)
-      if (ingest.doc_id) fd.append('skip_existing', '0')
+      if (ingest.doc_id || !ingest.skipExisting) fd.append('skip_existing', '0')
       if (opts && opts.autoCommit) fd.append('auto_commit', '1')
+      if (opts && opts.batchId) fd.append('batch_id', opts.batchId)
+      if (opts && opts.taskId) fd.append('task_id', opts.taskId)
+      const sig = (opts && opts.signal) || (ingestAbort ? ingestAbort.signal : undefined)
       const r = await fetch('/api/docs/parse', {
         method: 'POST',
         body: fd,
-        signal: ingestAbort ? ingestAbort.signal : undefined,
+        signal: sig,
       })
       const ctype = r.headers.get('content-type') || ''
       if (!ctype.includes('event-stream')) {
@@ -10046,6 +11392,7 @@ const App = {
       }
       let result = null
       let errMsg = ''
+      let errCancelled = false
       await readSse(r, (ev) => {
         if (ev.type === 'progress' && onProg) {
           onProg(ev)
@@ -10053,8 +11400,14 @@ const App = {
           result = ev
         } else if (ev.type === 'error') {
           errMsg = ev.error || '识别失败'
+          if (ev.cancelled) errCancelled = true
         }
       })
+      if (errCancelled) {
+        const err = new Error(errMsg || '已停止导入')
+        err.name = 'AbortError'
+        throw err
+      }
       if (errMsg) throw new Error(errMsg)
       if (result && result.skipped) return result
       if (!result || !result.tmp_id) throw new Error('识别中断')
@@ -10075,10 +11428,12 @@ const App = {
           ingest.progressText = ev.message || ingest.progressText
         })
         if (j.skipped) {
+          const loc = j.existing_location || (j.folder ? `${j.project} / ${j.folder}` : (j.project || ''))
+          const tip = loc ? `已在库（${loc}），可取消勾选“跳过已在库”强制重导` : '这份文件已在库，已跳过'
           ingest.percent = 100
-          ingest.progressText = '这份文件已在库，已跳过'
+          ingest.progressText = tip
           ingest.filename = j.filename || file.name
-          message.info('这份文件已在库，已跳过')
+          message.info(tip)
           return
         }
         applyIngestMeta(j, file)
@@ -10119,7 +11474,40 @@ const App = {
       }
     }
 
+    function stopBatchIngest() {
+      if (!ingest.batchRunning) return
+      batchStopRequested = true
+      if (currentBatchId) sendCancelIngest({ batch_id: currentBatchId })
+      if (ingestAbort) ingestAbort.abort()
+      for (const ctrl of batchItemAborts.values()) {
+        try { ctrl.abort() } catch (e) { /* ignore */ }
+      }
+      batchItemAborts.clear()
+      ingest.progressText = '正在停止批量导入…'
+    }
+
+    function skipBatchItem(item) {
+      if (!item || batchSettled(item)) return
+      item._skippedByUser = true
+      item.state = 'skipped'
+      item.statusText = '已跳过'
+      if (item.taskId) {
+        sendCancelIngest({ task_id: item.taskId })
+        const ctrl = batchItemAborts.get(item.taskId)
+        if (ctrl) {
+          try { ctrl.abort() } catch (e) { /* ignore */ }
+          batchItemAborts.delete(item.taskId)
+        }
+      }
+      const total = ingest.batchItems.length
+      const settledCount = ingest.batchItems.filter((x) => batchSettled(x)).length
+      ingest.percent = total ? Math.round((settledCount / total) * 100) : 100
+    }
+
     function onIngestCancel() {
+      if (currentBatchId && ingest.batchRunning) {
+        sendCancelIngest({ batch_id: currentBatchId })
+      }
       if (ingestAbort) ingestAbort.abort()
       resetIngest()
     }
@@ -10136,14 +11524,36 @@ const App = {
     }
 
     async function ingestBatchItem(item) {
+      if (item._skippedByUser) {
+        item.state = 'skipped'
+        item.statusText = '已跳过'
+        return
+      }
       item.state = 'running'
       item.statusText = '解析中…'
-      const parsed = await parseSingleFileUpload(item.file, item.file.webkitRelativePath || '', (ev) => {
-        item.statusText = ev.message || '识别中…'
-      }, { autoCommit: true })
+      const taskId = makeBatchUid('t')
+      item.taskId = taskId
+      const itemCtrl = new AbortController()
+      batchItemAborts.set(taskId, itemCtrl)
+      let parsed
+      try {
+        parsed = await parseSingleFileUpload(item.file, item.file.webkitRelativePath || '', (ev) => {
+          if (!item._skippedByUser && item.state === 'running') {
+            item.statusText = ev.message || '识别中…'
+          }
+        }, { autoCommit: true, batchId: currentBatchId, taskId, signal: itemCtrl.signal })
+      } finally {
+        batchItemAborts.delete(taskId)
+      }
+      if (item._skippedByUser) {
+        item.state = 'skipped'
+        item.statusText = '已跳过'
+        return
+      }
       if (parsed.skipped) {
         item.state = 'skipped'
-        item.statusText = '已在库'
+        const loc = parsed.existing_location || (parsed.folder ? `${parsed.project} / ${parsed.folder}` : (parsed.project || ''))
+        item.statusText = loc ? `已在库 · ${loc}` : '已在库'
         item.doc_type = parsed.doc_type || item.doc_type
         item.folder = parsed.folder || item.folder
         return
@@ -10206,20 +11616,25 @@ const App = {
       return { done, skipped, left, text: parts.join('，') || '没有文件' }
     }
 
-    async function finishBatchRefresh() {
+    async function finishBatchRefresh(stoppedByUser = false) {
       const total = ingest.batchItems.length
       const sum = batchSummaryText()
       ingest.percent = total ? Math.round(((total - sum.left) / total) * 100) : 100
       ingest.progressText = sum.left
-        ? `已停下：${sum.text}`
+        ? `已停止：${sum.text}`
         : `批量处理完成：${sum.text}`
       ingest.batchRunning = false
       ingestAbort = null
       await loadFacets()
       await loadDocs()
       await loadStats()
-      if (!sum.left && sum.done > 0) message.success(`成功导入 ${sum.done} 份文件`)
-      else if (!sum.left && sum.skipped > 0) message.info(`已在库 ${sum.skipped} 份，已跳过`)
+      if (stoppedByUser && sum.left) {
+        message.info(`已停止批量导入，保留断点（剩余 ${sum.left} 份可随时继续）`)
+      } else if (!sum.left && sum.done > 0) {
+        message.success(`成功导入 ${sum.done} 份文件`)
+      } else if (!sum.left && sum.skipped > 0) {
+        message.info(`已在库 ${sum.skipped} 份，已跳过`)
+      }
       if (!sum.left && !ingest.open) {
         ingest.batchMode = false
         ingest.batchItems = []
@@ -10232,6 +11647,8 @@ const App = {
       if (ingest.batchRunning) return
       if (ingestAbort) ingestAbort.abort()
       ingestAbort = new AbortController()
+      currentBatchId = makeBatchUid('b')
+      batchStopRequested = false
       ingest.batchRunning = true
       const items = ingest.batchItems
       const total = items.length
@@ -10242,27 +11659,35 @@ const App = {
       function refreshOverallProgress(activeName) {
         const settledCount = items.filter((x) => batchSettled(x)).length
         ingest.percent = total ? Math.round((settledCount / total) * 100) : 100
-        if (activeName) {
+        if (activeName && !batchStopRequested) {
           ingest.progressText = `正在并行处理 (${settledCount}/${total} 已完成，${concurrency} 路加速)：${activeName}`
         }
       }
 
       async function worker() {
-        while (!aborted) {
+        while (!aborted && !batchStopRequested) {
           const i = cursor++
           if (i >= total) break
           const item = items[i]
-          if (batchSettled(item)) continue
+          if (batchSettled(item) || item._skippedByUser) continue
           refreshOverallProgress(item.file.name)
           try {
             await ingestBatchItem(item)
           } catch (e) {
-            item.state = 'error'
-            item.statusText = batchFailText(e)
-            if (e && e.name === 'AbortError') {
+            if (item._skippedByUser) {
+              item.state = 'skipped'
+              item.statusText = '已跳过'
+              refreshOverallProgress(item.file.name)
+              continue
+            }
+            if (batchStopRequested || (e && e.name === 'AbortError')) {
+              item.state = 'pending'
+              item.statusText = '已停止'
               aborted = true
               break
             }
+            item.state = 'error'
+            item.statusText = batchFailText(e)
           }
           refreshOverallProgress(item.file.name)
         }
@@ -10274,7 +11699,9 @@ const App = {
         clearTimeout(batchBgRefreshTimer)
         batchBgRefreshTimer = 0
       }
-      await finishBatchRefresh()
+      const wasStopped = batchStopRequested
+      batchStopRequested = false
+      await finishBatchRefresh(wasStopped)
     }
 
     function retryBatchFromBreak() {
@@ -10285,15 +11712,25 @@ const App = {
       if (!item || batchSettled(item) || ingest.batchRunning) return
       if (ingestAbort) ingestAbort.abort()
       ingestAbort = new AbortController()
+      currentBatchId = makeBatchUid('b')
+      batchStopRequested = false
+      item._skippedByUser = false
       ingest.batchRunning = true
       ingest.progressText = `正在重试：${item.file.name}`
       try {
         await ingestBatchItem(item)
       } catch (e) {
-        item.state = 'error'
-        item.statusText = batchFailText(e)
+        if (batchStopRequested || (e && e.name === 'AbortError')) {
+          item.state = 'pending'
+          item.statusText = '已停止'
+        } else {
+          item.state = 'error'
+          item.statusText = batchFailText(e)
+        }
       }
-      await finishBatchRefresh()
+      const wasStopped = batchStopRequested
+      batchStopRequested = false
+      await finishBatchRefresh(wasStopped)
     }
 
     async function runBatchIngest(files) {
@@ -10394,23 +11831,7 @@ const App = {
         return
       }
       if (key === 'delete') {
-        Modal.confirm({
-          title: `确认从知识库中删除「${record.title || '该文件'}」？`,
-          okText: '删除',
-          okType: 'danger',
-          cancelText: '取消',
-          async onOk() {
-            const j = await api.post('/api/docs/delete', { doc_ids: [record.id] })
-            if (!j.ok) {
-              message.error(j.error || '删除失败')
-              return Promise.reject()
-            }
-            message.success('已删除')
-            await loadDocs()
-            await loadFacets()
-            await loadStats()
-          },
-        })
+        deleteDocRecord(record)
         return
       }
       if (key !== '已废止' && key !== '现行' && key !== '试行') return
@@ -10449,13 +11870,24 @@ const App = {
         || list.find((m) => m.id === cfg.model)
         || null
     })
+    function formatEffortLabel(id, fallback = '') {
+      const k = String(id || '').trim().toLowerCase()
+      if (k === 'auto') return L('Auto', '自动')
+      if (k === 'none' || k === 'off') return L('Off', '关')
+      if (k === 'minimal') return L('Minimal', '最低')
+      if (k === 'low') return L('Low', '低')
+      if (k === 'medium') return L('Medium', '中')
+      if (k === 'high') return L('High', '高')
+      if (k === 'xhigh' || k === 'extra_high' || k === 'max') return L('Extra High', '极高')
+      return fallback || id || ''
+    }
     const effortOptions = computed(() => (currentChatModel.value && currentChatModel.value.efforts) || [])
     const effortLabel = computed(() => {
       const opts = effortOptions.value
       const hit = opts.find((e) => e.id === cfg.effort)
-      if (hit) return hit.label
+      if (hit) return formatEffortLabel(hit.id, hit.label)
       const fb = EFFORTS.find((e) => e.id === cfg.effort)
-      return (fb && fb.label) || ''
+      return fb ? formatEffortLabel(fb.id, fb.label) : formatEffortLabel(cfg.effort, '')
     })
     const contextOptions = computed(() => {
       const m = currentChatModel.value
@@ -10471,7 +11903,7 @@ const App = {
     })
     const modelLabel = computed(() => {
       const hit = currentChatModel.value
-      return (hit && hit.label) || cfg.model || '模型'
+      return (hit && hit.label) || cfg.model || L('Model', '模型')
     })
     const modelHasVision = computed(() => {
       const hit = currentChatModel.value
@@ -10484,6 +11916,151 @@ const App = {
       const p = (cfg.providers || []).find((x) => x.id === cfg.provider_id)
       return (p && p.name) || ''
     })
+    function searchProtocolLabel(proto) {
+      const hit = (searchProtocols.value || []).find((x) => x.id === proto)
+      return (hit && hit.label) || proto || 'deepseek'
+    }
+    function searchProtocolRequiresKey(proto) {
+      const hit = (searchProtocols.value || []).find((x) => x.id === proto)
+      return hit ? hit.requires_key !== false : true
+    }
+    function searchUrlPlaceholder(p) {
+      const proto = (p && p.protocol) || 'deepseek'
+      const hit = (searchPresets.value || []).find((x) => x.protocol === proto || x.id === proto)
+      return (hit && hit.base_url) || 'https://api.deepseek.com'
+    }
+    function searchChannelDesc(p) {
+      if (!p) return ''
+      const hit = (searchPresets.value || []).find((x) => x.id === p.preset || x.protocol === p.protocol)
+      return (hit && hit.desc) || '自定义多协议搜索引擎渠道'
+    }
+    function selectSearchChannel(p) {
+      if (!p) return
+      settingsSearchPid.value = p.id
+    }
+    function onSearchProtocolChange(p, proto) {
+      if (!p) return
+      const hit = (searchPresets.value || []).find((x) => x.protocol === proto || x.id === proto)
+      if (hit && !p.url_custom) {
+        p.base_url = hit.base_url
+      }
+      p.requires_key = searchProtocolRequiresKey(proto)
+    }
+    async function saveSearchKey(p) {
+      if (!p) return
+      const k = (p.api_key || '').trim()
+      if (!k) return
+      await persistConfig({ searchKeyId: p.id, api_key: k })
+    }
+    async function clearSearchKey(p) {
+      if (!p) return
+      await persistConfig({ searchClearId: p.id })
+    }
+    function openAddSearchProvider() {
+      const existing = new Set((cfg.search_providers || []).map((x) => x.preset || x.protocol))
+      const nextPreset = (searchPresets.value || []).find((x) => !existing.has(x.id)) || (searchPresets.value || [])[0]
+      addSearchProvider.kind = (nextPreset && nextPreset.id) || 'custom'
+      addSearchProvider.name = ''
+      addSearchProvider.protocol = (nextPreset && nextPreset.protocol) || 'bocha'
+      addSearchProvider.base_url = (nextPreset && nextPreset.base_url) || ''
+      addSearchProvider.api_key = ''
+      addSearchProvider.open = true
+    }
+    function onAddSearchKindChange(kind) {
+      if (kind === 'custom') {
+        addSearchProvider.protocol = 'searxng'
+        addSearchProvider.base_url = ''
+        return
+      }
+      const spec = (searchPresets.value || []).find((x) => x.id === kind)
+      if (spec) {
+        addSearchProvider.protocol = spec.protocol
+        addSearchProvider.base_url = spec.base_url
+      }
+    }
+    function confirmAddSearchProvider() {
+      const kind = addSearchProvider.kind
+      const key = (addSearchProvider.api_key || '').trim()
+      let ch = null
+      if (kind !== 'custom') {
+        const spec = (searchPresets.value || []).find((x) => x.id === kind)
+        if (!spec) return Promise.reject()
+        const hit = (cfg.search_providers || []).find((p) => p.preset === kind || p.id === kind)
+        if (hit) {
+          if ((addSearchProvider.base_url || '').trim()) hit.base_url = addSearchProvider.base_url.trim()
+          settingsSearchPid.value = hit.id
+          addSearchProvider.open = false
+          addSearchProvider.api_key = ''
+          if (key) persistConfig({ searchKeyId: hit.id, api_key: key })
+          else scheduleSave()
+          return
+        }
+        let cid = spec.id
+        if ((cfg.search_providers || []).some((p) => p.id === cid)) {
+          cid = cid + '-' + Date.now().toString(16).slice(-4)
+        }
+        ch = {
+          id: cid,
+          name: spec.name,
+          preset: spec.id,
+          protocol: spec.protocol,
+          base_url: (addSearchProvider.base_url || '').trim() || spec.base_url,
+          url_custom: !!(addSearchProvider.base_url && addSearchProvider.base_url.trim() !== spec.base_url),
+          api_key: '',
+          api_key_set: false,
+          requires_key: spec.requires_key !== false,
+        }
+      } else {
+        const name = (addSearchProvider.name || '').trim()
+        if (!name) return Promise.reject()
+        const proto = addSearchProvider.protocol || 'searxng'
+        ch = {
+          id: 's-' + Date.now().toString(16),
+          name,
+          preset: '',
+          protocol: proto,
+          base_url: (addSearchProvider.base_url || '').trim() || searchUrlPlaceholder({ protocol: proto }),
+          url_custom: true,
+          api_key: '',
+          api_key_set: false,
+          requires_key: searchProtocolRequiresKey(proto),
+        }
+      }
+      cfg.search_providers.push(ch)
+      settingsSearchPid.value = ch.id
+      addSearchProvider.open = false
+      addSearchProvider.api_key = ''
+      if (key) persistConfig({ searchKeyId: ch.id, api_key: key })
+      else scheduleSave()
+    }
+    function removeSearchProvider(p) {
+      if (!p || (cfg.search_providers || []).length <= 1) return
+      const list = cfg.search_providers || []
+      const idx = list.findIndex((x) => x.id === p.id)
+      if (idx < 0) return
+      const removed = list[idx]
+      const prevSettingsPid = settingsSearchPid.value
+      const prevSearchPid = cfg.search_provider_id
+      cfg.search_providers = list.filter((x) => x.id !== p.id)
+      const first = cfg.search_providers[0]
+      if (settingsSearchPid.value === p.id) settingsSearchPid.value = (first && first.id) || ''
+      if (cfg.search_provider_id === p.id) cfg.search_provider_id = (first && first.id) || ''
+      scheduleSave()
+      pushUndoToast({
+        message: `搜索引擎「${clipUndoLabel(removed.name || removed.id)}」已被删除`,
+        onUndo() {
+          const cur = (cfg.search_providers || []).slice()
+          if (!cur.some((x) => x.id === removed.id)) {
+            cur.splice(Math.min(idx, cur.length), 0, removed)
+            cfg.search_providers = cur
+          }
+          if (prevSettingsPid === removed.id) settingsSearchPid.value = removed.id
+          if (prevSearchPid === removed.id) cfg.search_provider_id = removed.id
+          scheduleSave()
+        },
+      })
+    }
+
     const webSearchTesting = ref(false)
     const activeChatProvider = computed(() => {
       const list = cfg.providers || []
@@ -10498,7 +12075,8 @@ const App = {
       return preset === 'deepseek' && !url
     })
     const deepseekSearchAvailable = computed(() => {
-      if (cfg.web_search_api_key_set || cfg.web_search_deepseek_ready) return true
+      const dsCh = (cfg.search_providers || []).find((p) => p && (p.id === 'deepseek' || p.protocol === 'deepseek'))
+      if ((dsCh && dsCh.api_key_set) || cfg.web_search_api_key_set || cfg.web_search_deepseek_ready || cfg.web_search_via_cloud) return true
       return (cfg.providers || []).some((p) => (
         p && p.api_key_set && (
           String(p.base_url || '').toLowerCase().includes('deepseek.com')
@@ -10506,11 +12084,23 @@ const App = {
         )
       ))
     })
+    function isSearchChannelReady(p) {
+      if (!p) return false
+      const proto = p.protocol || 'deepseek'
+      if (proto === 'deepseek') return !!(p.api_key_set || deepseekSearchAvailable.value)
+      if (!searchProtocolRequiresKey(proto)) return !!String(p.base_url || '').trim()
+      return !!p.api_key_set
+    }
     const webSearchEffectiveMode = computed(() => {
+      const sp = activeSearchProvider.value
+      const proto = (sp && sp.protocol) || 'deepseek'
+      if (proto !== 'deepseek') {
+        return isSearchChannelReady(sp) ? 'api' : 'unavailable'
+      }
       const pref = cfg.web_search_mode || 'auto'
       const p = activeChatProvider.value
       const canNative = !!(isCurrentChannelDeepSeek.value && p && p.api_key_set && (p.protocol || 'openai') !== 'gemini')
-      const canApi = deepseekSearchAvailable.value
+      const canApi = isSearchChannelReady(sp)
       if (pref === 'native') return canNative ? 'native' : 'unavailable'
       if (pref === 'api') return canApi ? 'api' : 'unavailable'
       if (canNative) return 'native'
@@ -10519,28 +12109,33 @@ const App = {
     })
     const webSearchActiveReady = computed(() => webSearchEffectiveMode.value !== 'unavailable')
     const webSearchModeBadge = computed(() => {
-      if (!cfg.web_search) return '已关闭'
-      if (webSearchEffectiveMode.value === 'native') return 'DeepSeek 原生搜索'
-      if (webSearchEffectiveMode.value === 'api') return 'DeepSeek Search API'
-      return '需配置 DeepSeek Key'
+      if (!cfg.web_search) return L('Off', '已关闭')
+      const sp = activeSearchProvider.value
+      const rawName = (sp && sp.name) || 'DeepSeek 官方'
+      const name = (isEn.value && rawName === 'DeepSeek 官方') ? 'DeepSeek Official' : rawName
+      if (webSearchEffectiveMode.value === 'native') return L('DeepSeek Native Search', 'DeepSeek 原生搜索')
+      if (webSearchEffectiveMode.value === 'api') return name
+      return L(`Setup ${name}`, `需配置 ${name}`)
     })
     const webSearchBtnTooltip = computed(() => {
-      if (!cfg.web_search) return '联网搜索：已关闭（点击开启）'
-      if (webSearchEffectiveMode.value === 'native') return '联网搜索：已开启（DeepSeek 原生深度搜索）'
-      if (webSearchEffectiveMode.value === 'api') return '联网搜索：已开启（DeepSeek 官方 Search API）'
-      if ((cfg.web_search_mode || 'auto') === 'native') {
-        return '联网搜索：当前渠道不支持原生搜索，请在设置切回「智能自动」'
+      if (!cfg.web_search) return L('Web Search: Off (click to enable)', '联网搜索：已关闭（点击开启）')
+      const sp = activeSearchProvider.value
+      const rawName = (sp && sp.name) || 'DeepSeek 官方'
+      const name = (isEn.value && rawName === 'DeepSeek 官方') ? 'DeepSeek Official' : rawName
+      if (webSearchEffectiveMode.value === 'native') return L('Web Search: On (DeepSeek Native Search)', '联网搜索：已开启（DeepSeek 原生深度搜索）')
+      if (webSearchEffectiveMode.value === 'api') return L(`Web Search: On (${name})`, `联网搜索：已开启（${name}）`)
+      if ((sp && sp.protocol) === 'deepseek' && (cfg.web_search_mode || 'auto') === 'native') {
+        return L('Web Search: Native search unsupported — switch to Smart Auto in Settings → Web Search', '联网搜索：当前渠道不支持原生搜索，请在「设置 → 搜索引擎」切回智能自动')
       }
-      return '联网搜索：已开启，请先在设置中配置 DeepSeek API Key'
+      return L(`Web Search: On — configure ${name} in Settings → Web Search`, `联网搜索：已开启，请先在「设置 → 搜索引擎」配置 ${name}`)
     })
     function toggleWebSearch() {
       cfg.web_search = !cfg.web_search
       if (cfg.web_search && !webSearchActiveReady.value) {
-        message.warning(
-          (cfg.web_search_mode || 'auto') === 'native'
-            ? '当前渠道非 DeepSeek 官方接口，可在「设置 → 联网搜索」改为智能自动模式'
-            : '请先在「设置 → 提供商 → DeepSeek」配置 API Key 以启用联网搜索'
-        )
+        const sp = activeSearchProvider.value
+        const rawName = (sp && sp.name) || L('Web Search', '搜索引擎')
+        const name = (isEn.value && rawName === 'DeepSeek 官方') ? 'DeepSeek Official' : rawName
+        message.warning(L(`Configure "${name}" in Settings → Web Search to enable live search`, `请先在「设置 → 搜索引擎」配置「${name}」以启用联网搜索`))
       }
     }
     async function saveWebSearchKey() {
@@ -10551,16 +12146,23 @@ const App = {
     async function clearWebSearchKey() {
       await persistConfig({ clear_web_search_key: true })
     }
-    async function testWebSearch() {
+    async function testWebSearch(targetProvider) {
       if (webSearchTesting.value) return
-      if ((cfg.web_search_api_key || '').trim()) {
-        await saveWebSearchKey()
+      const sp = (targetProvider && targetProvider.id) ? targetProvider : currentSearchProvider.value || activeSearchProvider.value
+      if (sp && (sp.api_key || '').trim()) {
+        await saveSearchKey(sp)
+      } else {
+        await persistConfig()
       }
       webSearchTesting.value = true
       try {
-        const res = await api.post('/api/web_search/test', { query: 'DeepSeek' })
+        const res = await api.post('/api/web_search/test', {
+          query: 'DeepSeek',
+          provider_id: (sp && sp.id) || cfg.search_provider_id || '',
+        })
         if (res && res.ok) {
-          message.success(`DeepSeek Search API 连通成功（返回 ${res.count || 0} 条结果）`)
+          const pname = res.provider || (sp && sp.name) || '搜索引擎'
+          message.success(`${pname} 连通成功（返回 ${res.count || 0} 条结果）`)
         } else {
           message.error((res && res.error) || '搜索接口测试失败')
         }
@@ -10744,7 +12346,20 @@ const App = {
       addAttachFiles(named)
     }
     function removeAttach(id) {
+      const idx = attachments.value.findIndex((a) => a.id === id)
+      if (idx < 0) return
+      const removed = attachments.value[idx]
       attachments.value = attachments.value.filter((a) => a.id !== id)
+      const label = clipUndoLabel(removed.name || '附件')
+      pushUndoToast({
+        message: `附件「${label}」已被移除`,
+        onUndo() {
+          if (attachments.value.some((a) => a.id === removed.id)) return
+          const next = attachments.value.slice()
+          next.splice(Math.min(idx, next.length), 0, removed)
+          attachments.value = next
+        },
+      })
     }
     function addAttachFiles(list) {
       const files = [...(list || [])]
@@ -10861,12 +12476,12 @@ const App = {
 
     const askBrowserBtnTooltip = computed(() => {
       if (browserState.coPanel.waitingHuman) {
-        return '需要您操作浏览器（' + (browserState.coPanel.humanReason || '完成验证或登录') + '）'
+        return L('Action required in browser (' + (browserState.coPanel.humanReason || 'complete login or verification') + ')', '需要您操作浏览器（' + (browserState.coPanel.humanReason || '完成验证或登录') + '）')
       }
       if (browserState.coPanel.aiActive) {
-        return 'O2 正在操作浏览器' + (browserState.coPanel.aiActionLabel ? ('：' + browserState.coPanel.aiActionLabel) : '')
+        return L('O2 is controlling browser' + (browserState.coPanel.aiActionLabel ? (': ' + browserState.coPanel.aiActionLabel) : ''), 'O2 正在操作浏览器' + (browserState.coPanel.aiActionLabel ? ('：' + browserState.coPanel.aiActionLabel) : ''))
       }
-      return askBrowserOpen.value ? '收起上方协同浏览器' : '展开上方协同浏览器'
+      return askBrowserOpen.value ? L('Hide Co-Browser', '收起上方协同浏览器') : L('Open Co-Browser', '展开上方协同浏览器')
     })
 
     const activeBrowserTab = computed(() => (
@@ -10967,6 +12582,7 @@ const App = {
     }
 
     async function closeAskBrowserByUser() {
+      const wasOpen = browserState.coPanel.open
       await refreshBrowserPreview()
       browserState.coPanel.open = false
       const wasWaiting = browserState.coPanel.waitingHuman
@@ -10980,6 +12596,17 @@ const App = {
         byUser: true,
         humanSignal: wasWaiting ? 'user_closed' : '',
       })
+      if (wasOpen) {
+        pushUndoToast({
+          message: '浏览面板已被关闭',
+          onUndo() {
+            browserState.coPanel.open = true
+            browserState.coPanel.openSource = 'user'
+            runAskBwTransition(350)
+            sendCoPanelPatch({ open: true, openSource: 'user', byUser: true })
+          },
+        })
+      }
     }
 
     function confirmHumanBrowserDone() {
@@ -11155,14 +12782,7 @@ const App = {
     let chatwrapRo = null
     let chatlogRo = null
     let unbindBrowserState = null
-    let chatlogStickBottom = true
     let prevChatlogH = 0
-
-    function onChatlogScroll() {
-      const el = chatlog.value
-      if (!el) return
-      chatlogStickBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) <= 96
-    }
 
     watch(chatlog, (el) => {
       if (chatlogRo) {
@@ -11176,10 +12796,11 @@ const App = {
           const deltaH = prevChatlogH - curH
           prevChatlogH = curH
           if (Math.abs(deltaH) < 1) return
-          if (chatlogStickBottom || asking.value) {
-            el.scrollTop = el.scrollHeight
+          if (chatlogStickBottom.value) {
+            setChatlogScrollTopProgrammatic(el, el.scrollHeight)
           } else if (deltaH !== 0) {
-            el.scrollTop = Math.max(0, el.scrollTop + Math.round(deltaH * 0.5))
+            setChatlogScrollTopProgrammatic(el, Math.max(0, el.scrollTop + Math.round(deltaH * 0.5)))
+            syncScrollBottomBtn(el)
           }
         })
         chatlogRo.observe(el)
@@ -11320,10 +12941,21 @@ const App = {
     }
 
     async function closeBrowserTab(id) {
+      const target = (browserState.tabs || []).find((t) => t.id === id)
+      const snapUrl = target && target.url && target.url !== 'about:blank' ? target.url : ''
+      const snapTitle = clipUndoLabel((target && (target.title || target.url)) || '标签页')
       if (nativeBw) applyBrowserState(await nativeBw.closeTab(id))
       else {
         await api.post('/api/browser/action', { action: 'close_tab', tab_id: id })
         applyBrowserState(await api.get('/api/browser/state'))
+      }
+      if (snapUrl) {
+        pushUndoToast({
+          message: `标签页「${snapTitle}」已被关闭`,
+          onUndo() {
+            newBrowserTab(snapUrl)
+          },
+        })
       }
     }
 
@@ -11364,6 +12996,9 @@ const App = {
 
     onBeforeUnmount(() => {
       cancelAnimationFrame(pumpRaf)
+      if (scrollChatRaf) cancelAnimationFrame(scrollChatRaf)
+      if (chatlogAutoScrollRaf) cancelAnimationFrame(chatlogAutoScrollRaf)
+      clearChatlogSmooth()
       clearTimeout(transitionTimer)
       if (unbindBrowserState) unbindBrowserState()
       if (browserRo) browserRo.disconnect()
@@ -11374,46 +13009,117 @@ const App = {
     })
 
     // ============== 主题切换、终端看板与情报大脑 ==============
-    const clockNow = ref(Date.now())
+    const dashboardAlive = ref(false)
+    const marketsAlive = ref(false)
+    const newsAlive = ref(false)
+    const MARKET_HOUR_SPECS = [
+      { code: 'SSE', ranges: [[90, 210], [300, 420]], label: '09:30-15:00 CST' },
+      { code: 'HKEX', ranges: [[90, 240], [300, 480]], label: '09:30-16:00 HKT' },
+      { code: 'MOEX', ranges: [[420, 940]], label: '10:00-18:40 MSK' },
+      { code: 'LSE', ranges: [[480, 990]], label: '08:00-16:30 UTC' },
+      { code: 'NYSE', ranges: [[870, 1260]], label: '09:30-16:00 EST' },
+      { code: 'NASDAQ', ranges: [[870, 1260]], label: '09:30-16:00 EST' },
+    ]
+    function computeMarketHoursMask(ts) {
+      const d = new Date(ts)
+      const day = d.getUTCDay()
+      if (day === 0 || day === 6) return 0
+      const mins = d.getUTCHours() * 60 + d.getUTCMinutes()
+      let mask = 0
+      for (let i = 0; i < MARKET_HOUR_SPECS.length; i++) {
+        if (MARKET_HOUR_SPECS[i].ranges.some(([a, b]) => mins >= a && mins < b)) {
+          mask |= (1 << i)
+        }
+      }
+      return mask
+    }
+    const marketHoursMask = ref(computeMarketHoursMask(Date.now()))
     let clockTimer = 0
+    let liveFastTimer = 0
+    let liveSlowTimer = 0
+    function syncMarketHoursTick() {
+      if (typeof document !== 'undefined' && document.hidden) return
+      const next = computeMarketHoursMask(Date.now())
+      if (next !== marketHoursMask.value) marketHoursMask.value = next
+    }
+    function autoRefreshFastTick() {
+      if (typeof document !== 'undefined' && document.hidden) return
+      const cur = tab.value
+      try { loadNewsStatus() } catch (e) { /* ignore */ }
+      if (cur === 'dashboard') {
+        if (!marketLoading.value) loadMarketOverview(false)
+        loadMarketSectors(false)
+        if (dashMarketsMode.value) loadMarketMovers(false)
+      }
+      if (cur === 'dashboard' || cur === 'news') {
+        if (!newsLoading.value && !newsSelectedItem.value) loadNewsItems(true)
+        loadNewsEntities()
+      }
+    }
+    function autoRefreshSlowTick() {
+      if (typeof document !== 'undefined' && document.hidden) return
+      const cur = tab.value
+      if (cur === 'dashboard') {
+        loadMacroData(false)
+        loadGeoData(false)
+      }
+      if (cur === 'dashboard' && !dashMarketsMode.value) {
+        loadEntityGraph()
+      }
+    }
+    function onDocVisibilityChange() {
+      syncMarketHoursTick()
+      if (typeof document !== 'undefined' && !document.hidden) {
+        autoRefreshFastTick()
+      }
+    }
     onMounted(() => {
-      clockTimer = setInterval(() => { clockNow.value = Date.now() }, 1000)
+      installDomI18n()
+      clockTimer = setInterval(syncMarketHoursTick, 30000)
+      liveFastTimer = setInterval(autoRefreshFastTick, 60000)
+      liveSlowTimer = setInterval(autoRefreshSlowTick, 300000)
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onDocVisibilityChange)
+      }
     })
     onBeforeUnmount(() => {
       clearInterval(clockTimer)
+      clearInterval(liveFastTimer)
+      clearInterval(liveSlowTimer)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onDocVisibilityChange)
+      }
     })
     const terminalClock = computed(() => {
-      const d = new Date(clockNow.value)
+      const d = new Date()
       const p = (n) => String(n).padStart(2, '0')
       return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
     })
     const marketHours = computed(() => {
-      const d = new Date(clockNow.value)
-      const day = d.getUTCDay()
-      const mins = d.getUTCHours() * 60 + d.getUTCMinutes()
-      const isWknd = day === 0 || day === 6
-      const specs = [
-        { code: 'SSE', ranges: [[90, 210], [300, 420]], label: '09:30-15:00 CST' },
-        { code: 'HKEX', ranges: [[90, 240], [300, 480]], label: '09:30-16:00 HKT' },
-        { code: 'MOEX', ranges: [[420, 940]], label: '10:00-18:40 MSK' },
-        { code: 'LSE', ranges: [[480, 990]], label: '08:00-16:30 UTC' },
-        { code: 'NYSE', ranges: [[870, 1260]], label: '09:30-16:00 EST' },
-        { code: 'NASDAQ', ranges: [[870, 1260]], label: '09:30-16:00 EST' },
-      ]
-      return specs.map((s) => {
-        const open = !isWknd && s.ranges.some(([a, b]) => mins >= a && mins < b)
-        return { code: s.code, open, detail: s.label }
-      })
+      const mask = marketHoursMask.value
+      return MARKET_HOUR_SPECS.map((s, i) => ({
+        code: s.code,
+        open: Boolean(mask & (1 << i)),
+        detail: s.label,
+      }))
     })
 
+    let themeApplyRaf = 0
+    function syncDomTheme(target) {
+      const dark = target === 'dark'
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+      document.documentElement.classList.toggle('dark', dark)
+    }
     function applyThemeWithWipe(nextTheme) {
       const target = nextTheme === 'dark' ? 'dark' : 'light'
-      if (cfg.ui_theme === target) return
-      const dir = target === 'dark' ? 'ltr' : 'rtl'
-      triggerThemeWipe(() => {
+      if (cfg.ui_theme === target && document.documentElement.dataset.theme === target) return
+      // Instant CSS token flip on current frame (no heavy full-page ViewTransition snapshot)
+      syncDomTheme(target)
+      if (themeApplyRaf) cancelAnimationFrame(themeApplyRaf)
+      themeApplyRaf = requestAnimationFrame(() => {
+        themeApplyRaf = 0
         cfg.ui_theme = target
-        document.documentElement.dataset.theme = target
-      }, uiTempo.value, dir)
+      })
     }
     function toggleTheme() {
       applyThemeWithWipe(cfg.ui_theme === 'dark' ? 'light' : 'dark')
@@ -11421,25 +13127,34 @@ const App = {
     function onThemeSelect(val) {
       applyThemeWithWipe(val)
     }
+    function onLanguageSelect(val) {
+      const norm = setUiLanguage(val, true)
+      cfg.ui_language = norm
+      api.post('/api/config', { ui_language: norm }).then(() => {
+        if (cfg.news_enabled && (newsBriefText.value || briefModalOpen.value)) {
+          loadNewsBrief(false)
+        }
+      }).catch(() => {})
+    }
+    watch(() => cfg.ui_language, (val) => {
+      if (val === 'en' || val === 'zh') setUiLanguage(val, true)
+      else if (!readSavedLocalLang()) setUiLanguage(detectUserLang(), false)
+    })
     watch(() => cfg.ui_theme, (val) => {
-      document.documentElement.dataset.theme = val === 'dark' ? 'dark' : 'light'
+      syncDomTheme(val === 'dark' ? 'dark' : 'light')
     }, { immediate: true })
 
     watch(() => cfg.news_enabled, (enabled) => {
-      if (!enabled && (tab.value === 'news' || tab.value === 'dashboard' || tab.value === 'markets')) {
-        tab.value = 'ask'
+      if (!enabled) {
+        dashboardAlive.value = false
+        marketsAlive.value = false
+        newsAlive.value = false
+        if (tab.value === 'news' || tab.value === 'dashboard' || tab.value === 'markets') {
+          tab.value = 'ask'
+        }
+      } else if (tab.value === 'news' || tab.value === 'dashboard' || tab.value === 'markets') {
+        activateTabData(tab.value)
       }
-      if (enabled) {
-        loadNewsStatus()
-        loadNewsFeeds()
-        loadNewsItems(true)
-        loadNewsEntities()
-        loadEntityGraph()
-        loadDashboardLayout()
-        loadMarketLayout()
-        ensureMarketBoot()
-      }
-      nextTick(() => navSlide.schedule(tab.value))
     })
 
     const QUANT_WIDGET_TYPES = new Set([
@@ -11462,7 +13177,9 @@ const App = {
       'ENTITY GRAPH': '实体关系网络',
       'RISK PULSE': '情绪温度计',
       'LIVE WIRE': '实时快讯',
-      'DESK NOTE': '情报简报',
+      'DESK NOTE': 'Golden Note',
+      'DESK NOTE · AI 情报简报': 'Golden Note',
+      'DESK NOTE · AI 简报': 'Golden Note',
       'QUANT LAB [M4]': '量化回测',
       'INDICES': '核心指数',
       'CN LOGISTICS & CORE': 'A 股核心资产',
@@ -11480,34 +13197,34 @@ const App = {
     }
 
     const DASHBOARD_WIDGET_REGISTRY = {
-      watchlist_slot: { type: 'watchlist_slot', badge: 'M', title: '自选与 K 线', defaultW: 16, defaultH: 12, minW: 8, minH: 8 },
-      pro_kline: { type: 'pro_kline', badge: 'PK', title: '多指标共振 K 线', defaultW: 16, defaultH: 14, minW: 8, minH: 9 },
-      rebased_compare: { type: 'rebased_compare', badge: 'RB', title: '多标的相对收益', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-      formula_spread: { type: 'formula_spread', badge: 'FS', title: '跨资产比价与利差', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-      percentile_barcode: { type: 'percentile_barcode', badge: 'PB', title: '全景资产分位数', defaultW: 12, defaultH: 12, minW: 6, minH: 7 },
-      event_study: { type: 'event_study', badge: 'EF', title: '事件因子回测', defaultW: 12, defaultH: 12, minW: 7, minH: 8 },
-      analog_finder: { type: 'analog_finder', badge: 'AN', title: '历史相似形态', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-      capital_flow: { type: 'capital_flow', badge: 'CF', title: '主力资金流向', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-      rotation_quadrant: { type: 'rotation_quadrant', badge: 'RQ', title: '板块轮动四象限', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-      chokepoint_watch: { type: 'chokepoint_watch', badge: 'CP', title: '全球航运咽喉监控', defaultW: 12, defaultH: 10, minW: 5, minH: 6 },
-      divergence_radar: { type: 'divergence_radar', badge: 'DR', title: '跨市场背离雷达', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-      macro_clock: { type: 'macro_clock', badge: 'MC', title: '美林时钟与流动性仪表', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-      corr_matrix: { type: 'corr_matrix', badge: 'CM', title: '跨资产相关性矩阵', defaultW: 10, defaultH: 11, minW: 6, minH: 7 },
-      risk_drawdown: { type: 'risk_drawdown', badge: 'RD', title: '波动率与最大回撤监控', defaultW: 10, defaultH: 10, minW: 5, minH: 6 },
-      market_breadth: { type: 'market_breadth', badge: 'MB', title: '市场广度与赚钱效应', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-      style_factor: { type: 'style_factor', badge: 'SF', title: '风格轮动雷达', defaultW: 10, defaultH: 10, minW: 5, minH: 6 },
-      commodity_dashboard: { type: 'commodity_dashboard', badge: 'CD', title: '大宗商品与通胀链', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-      rate_spread_watch: { type: 'rate_spread_watch', badge: 'RS', title: '利差与汇率压力计', defaultW: 8, defaultH: 9, minW: 5, minH: 6 },
-      intel_catalyst: { type: 'intel_catalyst', badge: 'IC', title: '热点催化与多空脉搏', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      watchlist_slot: { type: 'watchlist_slot', badge: 'M', title: '自选 K 线', defaultW: 16, defaultH: 12, minW: 8, minH: 8 },
+      pro_kline: { type: 'pro_kline', badge: 'PK', title: '专业 K 线', defaultW: 16, defaultH: 14, minW: 8, minH: 9 },
+      rebased_compare: { type: 'rebased_compare', badge: 'RB', title: '收益对比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+      formula_spread: { type: 'formula_spread', badge: 'FS', title: '价差比值', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+      percentile_barcode: { type: 'percentile_barcode', badge: 'PB', title: '历史分位', defaultW: 12, defaultH: 12, minW: 6, minH: 7 },
+      event_study: { type: 'event_study', badge: 'EF', title: '事件回测', defaultW: 12, defaultH: 12, minW: 7, minH: 8 },
+      analog_finder: { type: 'analog_finder', badge: 'AN', title: '走势类比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+      capital_flow: { type: 'capital_flow', badge: 'CF', title: '主力资金', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+      rotation_quadrant: { type: 'rotation_quadrant', badge: 'RQ', title: '板块轮动', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+      chokepoint_watch: { type: 'chokepoint_watch', badge: 'CP', title: '航运咽喉', defaultW: 12, defaultH: 10, minW: 5, minH: 6 },
+      divergence_radar: { type: 'divergence_radar', badge: 'DR', title: '背离雷达', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      macro_clock: { type: 'macro_clock', badge: 'MC', title: '美林时钟', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      corr_matrix: { type: 'corr_matrix', badge: 'CM', title: '相关性矩阵', defaultW: 10, defaultH: 11, minW: 6, minH: 7 },
+      risk_drawdown: { type: 'risk_drawdown', badge: 'RD', title: '风险回撤', defaultW: 10, defaultH: 10, minW: 5, minH: 6 },
+      market_breadth: { type: 'market_breadth', badge: 'MB', title: '市场广度', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      style_factor: { type: 'style_factor', badge: 'SF', title: '风格轮动', defaultW: 10, defaultH: 10, minW: 5, minH: 6 },
+      commodity_dashboard: { type: 'commodity_dashboard', badge: 'CD', title: '大宗商品', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      rate_spread_watch: { type: 'rate_spread_watch', badge: 'RS', title: '利率利差', defaultW: 8, defaultH: 9, minW: 5, minH: 6 },
+      intel_catalyst: { type: 'intel_catalyst', badge: 'IC', title: '催化快讯', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
       custom_echarts: { type: 'custom_echarts', badge: 'AI', title: '自定义图表', defaultW: 12, defaultH: 10, minW: 4, minH: 5 },
       sector_heatmap: { type: 'sector_heatmap', badge: 'H', title: '板块热力图', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
-      macro_curve: { type: 'macro_curve', badge: 'Y', title: '宏观利率与汇率', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
-      geo_odds: { type: 'geo_odds', badge: 'G', title: '地缘事件概率', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-      connector_hub: { type: 'connector_hub', badge: 'A', title: '数据源状态', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-      entity_pulse: { type: 'entity_pulse', badge: 'E', title: '实体关系网络', defaultW: 8, defaultH: 10, minW: 5, minH: 7 },
-      sentiment_gauge: { type: 'sentiment_gauge', badge: 'S', title: '情绪温度计', defaultW: 8, defaultH: 10, minW: 5, minH: 7 },
+      macro_curve: { type: 'macro_curve', badge: 'Y', title: '美债汇率', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
+      geo_odds: { type: 'geo_odds', badge: 'G', title: '预测赔率', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      connector_hub: { type: 'connector_hub', badge: 'A', title: '数据源', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      entity_pulse: { type: 'entity_pulse', badge: 'E', title: '地缘实体', defaultW: 8, defaultH: 10, minW: 5, minH: 7 },
+      sentiment_gauge: { type: 'sentiment_gauge', badge: 'S', title: '市场情绪', defaultW: 8, defaultH: 10, minW: 5, minH: 7 },
       live_wire: { type: 'live_wire', badge: 'N', title: '实时快讯', defaultW: 16, defaultH: 11, minW: 7, minH: 6 },
-      desk_note: { type: 'desk_note', badge: 'D', title: '情报简报', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
+      desk_note: { type: 'desk_note', badge: 'G', title: 'Golden Note', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
     }
 
     const FALLBACK_DASHBOARD_LAYOUT = {
@@ -11527,7 +13244,7 @@ const App = {
             { id: 'w_sector_heatmap', type: 'sector_heatmap', title: '板块热力图', x: 0, y: 12, w: 12, h: 10, minW: 6, minH: 7, enabled: true, config: {} },
             { id: 'w_macro_curve', type: 'macro_curve', title: '宏观利率与汇率', x: 12, y: 12, w: 12, h: 10, minW: 6, minH: 7, enabled: true, config: {} },
             { id: 'w_live_wire', type: 'live_wire', title: '实时快讯', x: 0, y: 22, w: 16, h: 11, minW: 7, minH: 6, enabled: true, config: { limit: 24 } },
-            { id: 'w_desk_note', type: 'desk_note', title: '情报简报', x: 16, y: 22, w: 8, h: 11, minW: 5, minH: 6, enabled: true, config: {} },
+            { id: 'w_desk_note', type: 'desk_note', title: 'Golden Note', x: 16, y: 22, w: 8, h: 11, minW: 5, minH: 6, enabled: true, config: {} },
             { id: 'w_entity_pulse', type: 'entity_pulse', title: '实体关系网络', x: 0, y: 33, w: 8, h: 10, minW: 5, minH: 7, enabled: true, config: {} },
             { id: 'w_geo_odds', type: 'geo_odds', title: '地缘事件概率', x: 8, y: 33, w: 8, h: 10, minW: 5, minH: 6, enabled: true, config: {} },
             { id: 'w_connector_hub', type: 'connector_hub', title: '数据源状态', x: 16, y: 33, w: 8, h: 10, minW: 5, minH: 6, enabled: true, config: {} },
@@ -11538,39 +13255,39 @@ const App = {
 
     const MARKET_WIDGET_REGISTRY = {
       panel_indices: { type: 'panel_indices', badge: 'I', title: '核心指数', panelId: 'indices', defaultW: 8, defaultH: 12, minW: 5, minH: 6 },
-      panel_cn_logistics: { type: 'panel_cn_logistics', badge: 'A', title: 'A 股核心资产', panelId: 'cn_logistics', defaultW: 8, defaultH: 12, minW: 5, minH: 6 },
-      panel_us_hk: { type: 'panel_us_hk', badge: 'U', title: '美港核心资产', panelId: 'us_hk', defaultW: 8, defaultH: 12, minW: 5, minH: 6 },
+      panel_cn_logistics: { type: 'panel_cn_logistics', badge: 'A', title: 'A 股核心', panelId: 'cn_logistics', defaultW: 8, defaultH: 12, minW: 5, minH: 6 },
+      panel_us_hk: { type: 'panel_us_hk', badge: 'U', title: '美港核心', panelId: 'us_hk', defaultW: 8, defaultH: 12, minW: 5, minH: 6 },
       panel_forex: { type: 'panel_forex', badge: 'F', title: '全球外汇', panelId: 'forex', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-      panel_commodities: { type: 'panel_commodities', badge: 'C', title: '大宗商品', panelId: 'commodities', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-      panel_etf_bonds: { type: 'panel_etf_bonds', badge: 'E', title: 'ETF 与债券', panelId: 'etf_bonds', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      panel_commodities: { type: 'panel_commodities', badge: 'C', title: '大宗期货', panelId: 'commodities', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      panel_etf_bonds: { type: 'panel_etf_bonds', badge: 'E', title: 'ETF 债券', panelId: 'etf_bonds', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
       panel_crypto: { type: 'panel_crypto', badge: 'B', title: '加密资产', panelId: 'crypto', defaultW: 12, defaultH: 10, minW: 5, minH: 6 },
-      watchlist: { type: 'watchlist', badge: 'W', title: '自选标的', defaultW: 8, defaultH: 12, minW: 5, minH: 6 },
+      watchlist: { type: 'watchlist', badge: 'W', title: '自选列表', defaultW: 8, defaultH: 12, minW: 5, minH: 6 },
       kline_main: { type: 'kline_main', badge: 'K', title: 'K 线主图', defaultW: 16, defaultH: 14, minW: 8, minH: 8 },
       sector_heatmap: { type: 'sector_heatmap', badge: 'H', title: '板块热力图', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
-      macro_curve: { type: 'macro_curve', badge: 'Y', title: '宏观利率与汇率', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
-      geo_odds: { type: 'geo_odds', badge: 'G', title: '地缘事件概率', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      macro_curve: { type: 'macro_curve', badge: 'Y', title: '美债汇率', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
+      geo_odds: { type: 'geo_odds', badge: 'G', title: '预测赔率', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
       live_wire: { type: 'live_wire', badge: 'N', title: '实时快讯', defaultW: 16, defaultH: 11, minW: 7, minH: 6 },
-      movers_gainers: { type: 'movers_gainers', badge: '▲', title: '领涨异动', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
-      movers_losers: { type: 'movers_losers', badge: '▼', title: '领跌异动', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
+      movers_gainers: { type: 'movers_gainers', badge: '▲', title: '领涨榜', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
+      movers_losers: { type: 'movers_losers', badge: '▼', title: '领跌榜', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
       movers_active: { type: 'movers_active', badge: '⚡', title: '成交活跃', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
-      pro_kline: { type: 'pro_kline', badge: 'PK', title: '多指标共振 K 线', defaultW: 16, defaultH: 14, minW: 8, minH: 9 },
-      rebased_compare: { type: 'rebased_compare', badge: 'RB', title: '多标的相对收益', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-      formula_spread: { type: 'formula_spread', badge: 'FS', title: '跨资产比价与利差', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-      percentile_barcode: { type: 'percentile_barcode', badge: 'PB', title: '全景资产分位数', defaultW: 12, defaultH: 12, minW: 6, minH: 7 },
-      event_study: { type: 'event_study', badge: 'EF', title: '事件因子回测', defaultW: 12, defaultH: 12, minW: 7, minH: 8 },
-      analog_finder: { type: 'analog_finder', badge: 'AN', title: '历史相似形态', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-      capital_flow: { type: 'capital_flow', badge: 'CF', title: '主力资金流向', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-      rotation_quadrant: { type: 'rotation_quadrant', badge: 'RQ', title: '板块轮动四象限', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-      chokepoint_watch: { type: 'chokepoint_watch', badge: 'CP', title: '全球航运咽喉监控', defaultW: 12, defaultH: 10, minW: 5, minH: 6 },
-      divergence_radar: { type: 'divergence_radar', badge: 'DR', title: '跨市场背离雷达', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-      macro_clock: { type: 'macro_clock', badge: 'MC', title: '美林时钟与流动性仪表', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-      corr_matrix: { type: 'corr_matrix', badge: 'CM', title: '跨资产相关性矩阵', defaultW: 10, defaultH: 11, minW: 6, minH: 7 },
-      risk_drawdown: { type: 'risk_drawdown', badge: 'RD', title: '波动率与最大回撤监控', defaultW: 10, defaultH: 10, minW: 5, minH: 6 },
-      market_breadth: { type: 'market_breadth', badge: 'MB', title: '市场广度与赚钱效应', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-      style_factor: { type: 'style_factor', badge: 'SF', title: '风格轮动雷达', defaultW: 10, defaultH: 10, minW: 5, minH: 6 },
-      commodity_dashboard: { type: 'commodity_dashboard', badge: 'CD', title: '大宗商品与通胀链', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-      rate_spread_watch: { type: 'rate_spread_watch', badge: 'RS', title: '利差与汇率压力计', defaultW: 8, defaultH: 9, minW: 5, minH: 6 },
-      intel_catalyst: { type: 'intel_catalyst', badge: 'IC', title: '热点催化与多空脉搏', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      pro_kline: { type: 'pro_kline', badge: 'PK', title: '专业 K 线', defaultW: 16, defaultH: 14, minW: 8, minH: 9 },
+      rebased_compare: { type: 'rebased_compare', badge: 'RB', title: '收益对比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+      formula_spread: { type: 'formula_spread', badge: 'FS', title: '价差比值', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+      percentile_barcode: { type: 'percentile_barcode', badge: 'PB', title: '历史分位', defaultW: 12, defaultH: 12, minW: 6, minH: 7 },
+      event_study: { type: 'event_study', badge: 'EF', title: '事件回测', defaultW: 12, defaultH: 12, minW: 7, minH: 8 },
+      analog_finder: { type: 'analog_finder', badge: 'AN', title: '走势类比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+      capital_flow: { type: 'capital_flow', badge: 'CF', title: '主力资金', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+      rotation_quadrant: { type: 'rotation_quadrant', badge: 'RQ', title: '板块轮动', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+      chokepoint_watch: { type: 'chokepoint_watch', badge: 'CP', title: '航运咽喉', defaultW: 12, defaultH: 10, minW: 5, minH: 6 },
+      divergence_radar: { type: 'divergence_radar', badge: 'DR', title: '背离雷达', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      macro_clock: { type: 'macro_clock', badge: 'MC', title: '美林时钟', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      corr_matrix: { type: 'corr_matrix', badge: 'CM', title: '相关性矩阵', defaultW: 10, defaultH: 11, minW: 6, minH: 7 },
+      risk_drawdown: { type: 'risk_drawdown', badge: 'RD', title: '风险回撤', defaultW: 10, defaultH: 10, minW: 5, minH: 6 },
+      market_breadth: { type: 'market_breadth', badge: 'MB', title: '市场广度', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      style_factor: { type: 'style_factor', badge: 'SF', title: '风格轮动', defaultW: 10, defaultH: 10, minW: 5, minH: 6 },
+      commodity_dashboard: { type: 'commodity_dashboard', badge: 'CD', title: '大宗商品', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+      rate_spread_watch: { type: 'rate_spread_watch', badge: 'RS', title: '利率利差', defaultW: 8, defaultH: 9, minW: 5, minH: 6 },
+      intel_catalyst: { type: 'intel_catalyst', badge: 'IC', title: '催化快讯', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
       custom_echarts: { type: 'custom_echarts', badge: 'AI', title: '自定义图表', defaultW: 12, defaultH: 10, minW: 4, minH: 5 },
     }
 
@@ -11734,6 +13451,10 @@ const App = {
     function deleteDashboardWorkspaceById(wsId) {
       const list = (dashboardLayout.value && dashboardLayout.value.workspaces) || []
       if (list.length <= 1) return
+      const idx = list.findIndex((w) => w.id === wsId)
+      if (idx < 0) return
+      const removed = list[idx]
+      const prevActive = dashboardLayout.value.activeWorkspace
       const next = list.filter((w) => w.id !== wsId)
       dashboardLayout.value.workspaces = next
       if (dashboardLayout.value.activeWorkspace === wsId) {
@@ -11741,11 +13462,29 @@ const App = {
       }
       dashMaximizedId.value = ''
       saveDashboardLayout()
-      message.success('已删除看板工作区')
+      const label = clipUndoLabel(removed.name || '看板工作区')
+      pushUndoToast({
+        message: `看板工作区「${label}」已被删除`,
+        onUndo() {
+          if (!dashboardLayout.value) return
+          const cur = dashboardLayout.value.workspaces || []
+          if (!cur.some((w) => w.id === removed.id)) {
+            const restored = cur.slice()
+            restored.splice(Math.min(idx, restored.length), 0, removed)
+            dashboardLayout.value.workspaces = restored
+          }
+          dashboardLayout.value.activeWorkspace = prevActive || removed.id
+          saveDashboardLayout()
+        },
+      })
     }
     function deleteMarketWorkspaceById(wsId) {
       const list = (marketLayout.value && marketLayout.value.workspaces) || []
       if (list.length <= 1) return
+      const idx = list.findIndex((w) => w.id === wsId)
+      if (idx < 0) return
+      const removed = list[idx]
+      const prevActive = marketLayout.value.activeWorkspace
       const next = list.filter((w) => w.id !== wsId)
       marketLayout.value.workspaces = next
       if (marketLayout.value.activeWorkspace === wsId) {
@@ -11753,23 +13492,67 @@ const App = {
       }
       mktMaximizedId.value = ''
       saveMarketLayout()
-      message.success('已删除行情工作区')
+      const label = clipUndoLabel(removed.name || '行情工作区')
+      pushUndoToast({
+        message: `行情工作区「${label}」已被删除`,
+        onUndo() {
+          if (!marketLayout.value) return
+          const cur = marketLayout.value.workspaces || []
+          if (!cur.some((w) => w.id === removed.id)) {
+            const restored = cur.slice()
+            restored.splice(Math.min(idx, restored.length), 0, removed)
+            marketLayout.value.workspaces = restored
+          }
+          marketLayout.value.activeWorkspace = prevActive || removed.id
+          saveMarketLayout()
+        },
+      })
     }
     function removeDashboardWidget(wid) {
       const ws = activeWorkspaceObj.value
       if (!ws || !Array.isArray(ws.widgets)) return
+      const target = ws.widgets.find((w) => w.id === wid)
+      if (!target) return
+      const wsId = ws.id
+      const prevWidgets = JSON.parse(JSON.stringify(ws.widgets))
       ws.widgets = ws.widgets.filter((w) => w.id !== wid)
       if (dashMaximizedId.value === wid) dashMaximizedId.value = ''
       compactWorkspaceWidgets(ws)
       saveDashboardLayout()
+      const meta = widgetMeta(target.type)
+      const label = clipUndoLabel(target.title || (meta && meta.title) || target.type || '组件')
+      pushUndoToast({
+        message: `组件「${label}」已被移除`,
+        onUndo() {
+          const targetWs = ((dashboardLayout.value && dashboardLayout.value.workspaces) || []).find((x) => x.id === wsId)
+          if (!targetWs) return
+          targetWs.widgets = prevWidgets
+          saveDashboardLayout()
+        },
+      })
     }
     function removeMarketWidget(wid) {
       const ws = activeMarketWorkspaceObj.value
       if (!ws || !Array.isArray(ws.widgets)) return
+      const target = ws.widgets.find((w) => w.id === wid)
+      if (!target) return
+      const wsId = ws.id
+      const prevWidgets = JSON.parse(JSON.stringify(ws.widgets))
       ws.widgets = ws.widgets.filter((w) => w.id !== wid)
       if (mktMaximizedId.value === wid) mktMaximizedId.value = ''
       compactWorkspaceWidgets(ws)
       saveMarketLayout()
+      const meta = MARKET_WIDGET_REGISTRY[target.type]
+      const label = clipUndoLabel(target.title || (meta && meta.title) || target.type || '行情组件')
+      pushUndoToast({
+        message: `行情组件「${label}」已被移除`,
+        onUndo() {
+          const targetWs = ((marketLayout.value && marketLayout.value.workspaces) || []).find((x) => x.id === wsId)
+          if (!targetWs) return
+          targetWs.widgets = prevWidgets
+          saveMarketLayout()
+        },
+      })
     }
 
     const dashPulseWidth = computed({
@@ -11838,10 +13621,21 @@ const App = {
       clearTimeout(dashSaveTimer)
       dashSaveTimer = setTimeout(saveDashboardLayout, 280)
     }
+    function scrollActiveWsTabIntoView() {
+      nextTick(() => {
+        document.querySelectorAll('.ws-tab-strip .ws-tab.on').forEach((el) => {
+          if (el && el.offsetParent && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' })
+          }
+        })
+      })
+    }
     function switchDashboardWorkspace(wsId) {
       if (!dashboardLayout.value) return
+      dashMarketsMode.value = false
       dashMaximizedId.value = ''
       dashboardLayout.value.activeWorkspace = wsId
+      scrollActiveWsTabIntoView()
       saveDashboardLayout()
     }
     function toggleDashboardLock() {
@@ -11862,6 +13656,7 @@ const App = {
         ],
       }
       dashboardLayout.value.workspaces.push(ws)
+      dashMarketsMode.value = false
       dashboardLayout.value.activeWorkspace = id
       dashMaximizedId.value = ''
       saveDashboardLayout()
@@ -11884,13 +13679,7 @@ const App = {
     function deleteDashboardWorkspace() {
       const list = (dashboardLayout.value && dashboardLayout.value.workspaces) || []
       if (list.length <= 1) return
-      const curId = dashboardLayout.value.activeWorkspace
-      const next = list.filter((w) => w.id !== curId)
-      dashboardLayout.value.workspaces = next
-      dashboardLayout.value.activeWorkspace = next[0].id
-      dashMaximizedId.value = ''
-      saveDashboardLayout()
-      message.success('已删除工作区')
+      deleteDashboardWorkspaceById(dashboardLayout.value.activeWorkspace)
     }
     function moveDashboardWidget(idx, delta) {
       const ws = activeWorkspaceObj.value
@@ -11994,6 +13783,7 @@ const App = {
       if (type.startsWith('movers_')) loadMarketMovers(false)
       if (type === 'kline_main' && !mktKlineData.value) loadMarketKline(mktSelectedSecid.value, false)
       saveMarketLayout()
+      scrollActiveWsTabIntoView()
     }
     async function loadMarketLayout() {
       try {
@@ -12028,11 +13818,13 @@ const App = {
         if (ws.widgets.some((w) => w.type === 'kline_main' && w.enabled !== false) && !mktKlineData.value) loadMarketKline(mktSelectedSecid.value, false)
       }
       saveMarketLayout()
+      scrollActiveWsTabIntoView()
     }
     function toggleMarketLock() {
       if (!marketLayout.value) return
       marketLayout.value.locked = !marketLayout.value.locked
       saveMarketLayout()
+      scrollActiveWsTabIntoView()
     }
     function createMarketWorkspace() {
       if (!marketLayout.value) return
@@ -12070,13 +13862,7 @@ const App = {
     function deleteMarketWorkspace() {
       const list = (marketLayout.value && marketLayout.value.workspaces) || []
       if (list.length <= 1) return
-      const curId = marketLayout.value.activeWorkspace
-      const next = list.filter((w) => w.id !== curId)
-      marketLayout.value.workspaces = next
-      marketLayout.value.activeWorkspace = next[0].id
-      mktMaximizedId.value = ''
-      saveMarketLayout()
-      message.success('已删除行情工作区')
+      deleteMarketWorkspaceById(marketLayout.value.activeWorkspace)
     }
     async function resetMarketLayout() {
       try {
@@ -12096,6 +13882,47 @@ const App = {
     const widgetGalleryOpen = ref(false)
     const widgetGalleryScope = ref('dashboard')
 
+    const LEGACY_TITLE_MAP = {
+      '自选与 K 线': '自选 K 线',
+      '跨市场背离雷达': '背离雷达',
+      '风格轮动雷达': '风格轮动',
+      'A股板块资金热力': '板块热力图',
+      'A 股行业板块热力图': '板块热力图',
+      '美债收益率与汇率': '美债汇率',
+      '全球宏观预测市场赔率': '预测赔率',
+      'Polymarket 预测赔率': '预测赔率',
+      '地缘事件与实体脉络': '地缘实体',
+      '全球态势 · 因果传导': '地缘实体',
+      '新闻热点与事件脉冲': '催化快讯',
+      '专业 K 线 · 指标工作台': '专业 K 线',
+      '全球咽喉点航运监控': '航运咽喉',
+      '周期轮动 · 美林时钟': '美林时钟',
+      '跨资产相关性矩阵': '相关性矩阵',
+      '组合风险与回撤诊断': '风险回撤',
+      '全市场涨跌广度': '市场广度',
+      '全球大宗商品看板': '大宗商品',
+      'AI 数据源状态': '数据源',
+      '主图 K 线': '主图 K 线',
+      '板块热力': '板块热力图',
+    }
+
+    function displayWidgetTitle(w) {
+      if (!w) return ''
+      const raw = String(w.title || '').trim()
+      if (LEGACY_TITLE_MAP[raw]) return LEGACY_TITLE_MAP[raw]
+      if (w.type === 'custom_echarts' && w.config && w.config.widget_id) {
+        const hit = (customWidgets.value || []).find((x) => x && x.id === w.config.widget_id)
+        if (hit && hit.title && raw.length > 14 && (raw.includes('：') || raw.includes(':'))) {
+          return hit.title
+        }
+      }
+      if (raw.length > 14 && (raw.includes('：') || raw.includes(':'))) {
+        const head = raw.split(/[：:]/)[0].trim()
+        if (head.length >= 2 && head.length <= 12) return head
+      }
+      return raw
+    }
+
     async function loadCustomWidgets() {
       try {
         const res = await api.get('/api/widgets')
@@ -12105,7 +13932,34 @@ const App = {
       } catch (e) { /* ignore */ }
     }
 
+    function captureVisibleWidgetThumbs() {
+      if (typeof document === 'undefined') return
+      const bg = cfg.ui_theme === 'dark' ? '#131924' : '#ffffff'
+      const heads = document.querySelectorAll('.ft-panel-head[data-wtype]')
+      heads.forEach((hd) => {
+        const wtype = hd.getAttribute('data-wtype')
+        if (!wtype || wtype === 'custom_echarts') return
+        const panel = hd.parentElement
+        if (!panel || !panel.offsetParent) return
+        const cvs = panel.querySelector('canvas')
+        if (cvs && cvs.width > 40 && cvs.height > 40) {
+          try {
+            const url = cvs.toDataURL('image/png')
+            if (url && url.length > 800) saveLiveWidgetThumb(wtype, url)
+          } catch (_e) {}
+          return
+        }
+        const svg = panel.querySelector('svg[viewBox]')
+        if (svg && svg.clientWidth > 60 && svg.clientHeight > 40) {
+          captureSvgElementToPng(svg, bg).then((url) => {
+            if (url) saveLiveWidgetThumb(wtype, url)
+          })
+        }
+      })
+    }
+
     function openWidgetGallery(scope) {
+      captureVisibleWidgetThumbs()
       widgetGalleryScope.value = scope || (tab.value === 'markets' ? 'markets' : 'dashboard')
       ensureMarketBoot()
       loadCustomWidgets()
@@ -12115,9 +13969,9 @@ const App = {
     function appendWidgetToScope(scope, entry) {
       const isMkt = scope === 'markets'
       const ws = isMkt ? activeMarketWorkspaceObj.value : activeWorkspaceObj.value
-      if (!ws) return
+      if (!ws) return null
       const maxY = (ws.widgets || []).reduce((m, it) => Math.max(m, (Number(it.y) || 0) + (Number(it.h) || 8)), 0)
-      ws.widgets = [...(ws.widgets || []), {
+      const created = {
         id: (isMkt ? 'mw_' : 'w_') + entry.type + '_' + Date.now().toString(36),
         type: entry.type,
         title: entry.title,
@@ -12129,9 +13983,11 @@ const App = {
         minH: entry.minH || 6,
         enabled: true,
         config: entry.config || {},
-      }]
+      }
+      ws.widgets = [...(ws.widgets || []), created]
       if (isMkt) saveMarketLayout()
       else saveDashboardLayout()
+      return created
     }
 
     function onAddBuiltinFromGallery(meta) {
@@ -12171,23 +14027,146 @@ const App = {
     const widgetCfgOpen = ref(false)
     const widgetCfgScope = ref('dashboard')
     const widgetCfgId = ref('')
+    const widgetCfgChatVisual = ref(null)
     const widgetCfgTarget = computed(() => {
+      if (widgetCfgScope.value === 'chat') {
+        const v = widgetCfgChatVisual.value
+        if (!v) return null
+        if (v.mode === 'echarts') {
+          return {
+            id: 'chat_' + (v.id || v.savedWidgetId || 'vis'),
+            type: 'custom_echarts',
+            title: v.title || 'AI 图表',
+            config: {
+              customWidgetId: v.savedWidgetId || '',
+              description: v.description || '',
+              option: v.option,
+              code: v.code || '',
+              params: v.params || {},
+              refreshPolicy: v.refreshPolicy || v.refresh_policy || (v.code ? 'daily' : 'manual'),
+              lastRunAt: Number(v.lastRunAt || v.last_run_at || 0),
+              fitMode: v.fitMode || 'auto',
+            },
+          }
+        }
+        return {
+          id: 'chat_' + (v.id || 'cite'),
+          type: v.widget_type || 'pro_kline',
+          title: v.title || v.widget_type || '实时模块',
+          config: v.config || {},
+        }
+      }
       if (!widgetCfgId.value) return null
       const ws = widgetCfgScope.value === 'markets' ? activeMarketWorkspaceObj.value : activeWorkspaceObj.value
       return (ws && Array.isArray(ws.widgets) ? ws.widgets.find((x) => x.id === widgetCfgId.value) : null) || null
     })
     function openWidgetConfig(scope, w) {
       if (!w || !w.id) return
+      widgetCfgChatVisual.value = null
       widgetCfgScope.value = scope || 'dashboard'
       widgetCfgId.value = w.id
       widgetCfgOpen.value = true
     }
+    function onOpenVisualSettings({ visual }) {
+      if (!visual || visual.mode === 'topic_board') return
+      widgetCfgScope.value = 'chat'
+      widgetCfgId.value = ''
+      widgetCfgChatVisual.value = visual
+      widgetCfgOpen.value = true
+    }
+    function syncCustomConfigAcrossViews(wid, title, cfgPatch) {
+      if (!wid) return
+      const allWs = [
+        ...((dashboardLayout.value && dashboardLayout.value.workspaces) || []),
+        ...((marketLayout.value && marketLayout.value.workspaces) || []),
+      ]
+      let touchedDash = false
+      let touchedMkt = false
+      const dashWsSet = new Set((dashboardLayout.value && dashboardLayout.value.workspaces) || [])
+      for (const ws of allWs) {
+        for (const w of (ws.widgets || [])) {
+          if (w && w.config && w.config.customWidgetId === wid) {
+            if (title !== undefined) w.title = title
+            if (cfgPatch && typeof cfgPatch === 'object') {
+              w.config = { ...w.config, ...cfgPatch }
+            }
+            if (dashWsSet.has(ws)) touchedDash = true
+            else touchedMkt = true
+          }
+        }
+      }
+      if (touchedDash) saveDashboardLayoutDebounced()
+      if (touchedMkt) saveMarketLayoutDebounced()
+      for (const m of (messages.value || [])) {
+        for (const v of (m && m.visuals) || []) {
+          if (v && v.savedWidgetId === wid) {
+            if (title !== undefined) v.title = title
+            if (cfgPatch && typeof cfgPatch === 'object') {
+              if (cfgPatch.option !== undefined) v.option = cfgPatch.option
+              if (cfgPatch.code !== undefined) v.code = cfgPatch.code
+              if (cfgPatch.params !== undefined) v.params = cfgPatch.params
+              if (cfgPatch.refreshPolicy !== undefined) v.refreshPolicy = cfgPatch.refreshPolicy
+              if (cfgPatch.lastRunAt !== undefined) v.lastRunAt = Number(cfgPatch.lastRunAt)
+              if (cfgPatch.fitMode !== undefined) v.fitMode = cfgPatch.fitMode
+            }
+          }
+        }
+      }
+    }
     function onPatchWidgetFromDrawer(patch) {
+      if (!patch) return
+      if (widgetCfgScope.value === 'chat') {
+        const v = widgetCfgChatVisual.value
+        if (!v) return
+        if (patch.title !== undefined) v.title = patch.title
+        if (patch.config && typeof patch.config === 'object') {
+          if (v.mode === 'echarts') {
+            if (patch.config.option !== undefined) v.option = patch.config.option
+            if (patch.config.code !== undefined) v.code = patch.config.code
+            if (patch.config.params !== undefined) v.params = patch.config.params
+            if (patch.config.refreshPolicy !== undefined) v.refreshPolicy = patch.config.refreshPolicy
+            if (patch.config.lastRunAt !== undefined) v.lastRunAt = Number(patch.config.lastRunAt)
+            if (patch.config.fitMode !== undefined) v.fitMode = patch.config.fitMode
+            if (v.savedWidgetId) {
+              syncCustomConfigAcrossViews(v.savedWidgetId, patch.title, patch.config)
+              api.post('/api/widgets/save', {
+                id: v.savedWidgetId,
+                title: v.title || 'AI 图表模块',
+                description: v.description || '',
+                category: v.category || 'ai',
+                renderer: 'echarts',
+                spec: visualEchartsSpec(v),
+              }).then(() => loadCustomWidgets()).catch(() => {})
+            }
+          } else {
+            v.config = { ...(v.config || {}), ...patch.config }
+            if (v.pinnedBoardWidgetId) {
+              const allDash = (dashboardLayout.value && dashboardLayout.value.workspaces) || []
+              for (const ws of allDash) {
+                const hit = (ws.widgets || []).find((x) => x.id === v.pinnedBoardWidgetId)
+                if (hit) {
+                  if (patch.title !== undefined) hit.title = patch.title
+                  hit.config = { ...(hit.config || {}), ...patch.config }
+                  saveDashboardLayoutDebounced()
+                }
+              }
+            }
+          }
+        } else if (patch.title !== undefined && v.savedWidgetId) {
+          syncCustomConfigAcrossViews(v.savedWidgetId, patch.title, null)
+        }
+        saveChat()
+        return
+      }
       const target = widgetCfgTarget.value
-      if (!target || !patch) return
+      if (!target) return
       if (patch.title !== undefined) target.title = patch.title
       if (patch.config && typeof patch.config === 'object') {
         target.config = { ...(target.config || {}), ...patch.config }
+      }
+      const cid = target.config && target.config.customWidgetId
+      if (cid) {
+        syncCustomConfigAcrossViews(cid, patch.title, patch.config)
       }
       if (widgetCfgScope.value === 'markets') saveMarketLayoutDebounced()
       else saveDashboardLayoutDebounced()
@@ -12195,19 +14174,31 @@ const App = {
     async function onSaveWidgetAsCustom(w) {
       if (!w) return
       const isEcharts = w.type === 'custom_echarts'
+      const cfgObj = w.config || {}
+      const echartsSpec = { option: cfgObj.option || {} }
+      if (cfgObj.code) {
+        echartsSpec.code = cfgObj.code
+        echartsSpec.params = cfgObj.params || {}
+        echartsSpec.refreshPolicy = cfgObj.refreshPolicy || 'daily'
+        if (cfgObj.lastRunAt) echartsSpec.lastRunAt = Number(cfgObj.lastRunAt)
+      }
       try {
         const res = await api.post('/api/widgets/save', {
           title: w.title || '自定义模块',
-          description: '从当前工作区保存的自定义模块配置',
+          description: cfgObj.description || '从当前工作区保存的自定义模块配置',
           category: 'custom',
           renderer: isEcharts ? 'echarts' : w.type,
           spec: isEcharts
-            ? { option: (w.config && w.config.option) || {} }
-            : { widgetType: w.type, config: { ...(w.config || {}) } },
+            ? echartsSpec
+            : { widgetType: w.type, config: { ...cfgObj } },
           defaultW: w.w || 12,
           defaultH: w.h || 10,
         })
         if (res && res.ok) {
+          if (widgetCfgScope.value === 'chat' && widgetCfgChatVisual.value && res.item && res.item.id) {
+            widgetCfgChatVisual.value.savedWidgetId = res.item.id
+            saveChat()
+          }
           await loadCustomWidgets()
           message.success(`已将「${w.title}」存入模块库`)
         }
@@ -12218,10 +14209,20 @@ const App = {
 
     function onAddCustomFromGallery(cw) {
       if (!cw) return
-      const isEcharts = cw.renderer === 'echarts'
+      const isEcharts = cw.renderer === 'echarts' || cw.renderer === 'lightweight'
       const bType = isEcharts ? 'custom_echarts' : ((cw.spec && cw.spec.widgetType) || cw.renderer || 'pro_kline')
       const bCfg = isEcharts
-        ? { customWidgetId: cw.id, description: cw.description || '', option: cw.spec && cw.spec.option }
+        ? {
+            customWidgetId: cw.id,
+            description: cw.description || '',
+            option: cw.spec && cw.spec.option,
+            ...((cw.spec && cw.spec.code) ? {
+              code: cw.spec.code,
+              params: cw.spec.params || {},
+              refreshPolicy: cw.spec.refreshPolicy || 'daily',
+              lastRunAt: cw.spec.lastRunAt || 0,
+            } : {}),
+          }
         : { ...((cw.spec && cw.spec.config) || {}), customWidgetId: cw.id }
       appendWidgetToScope(widgetGalleryScope.value, {
         type: bType,
@@ -12253,15 +14254,31 @@ const App = {
     }
 
     async function onDeleteCustomWidget(id) {
-      try {
-        const res = await api.post('/api/widgets/delete', { id })
-        if (res && res.ok) {
-          customWidgets.value = customWidgets.value.filter((x) => x.id !== id)
-          message.success('已从模块库移除')
-        }
-      } catch (e) {
-        message.error(String(e))
-      }
+      const idx = customWidgets.value.findIndex((x) => x.id === id)
+      if (idx < 0) return
+      const target = customWidgets.value[idx]
+      customWidgets.value = customWidgets.value.filter((x) => x.id !== id)
+      const label = clipUndoLabel(target.title || target.name || '自定义模块')
+      pushUndoToast({
+        message: `模块「${label}」已被移除`,
+        onUndo() {
+          if (customWidgets.value.some((x) => x.id === target.id)) return
+          const next = customWidgets.value.slice()
+          next.splice(Math.min(idx, next.length), 0, target)
+          customWidgets.value = next
+        },
+        async onCommit({ flush }) {
+          const res = await postKeepalive('/api/widgets/delete', { id }, flush)
+          if (!flush && res && !res.ok) {
+            if (!customWidgets.value.some((x) => x.id === target.id)) {
+              const next = customWidgets.value.slice()
+              next.splice(Math.min(idx, next.length), 0, target)
+              customWidgets.value = next
+            }
+            message.error(res.error || '移除模块失败')
+          }
+        },
+      })
     }
 
     async function onUpdateCustomThumb({ id, thumbnail }) {
@@ -12271,6 +14288,17 @@ const App = {
       try {
         await api.post('/api/widgets/save', { ...target, thumbnail })
       } catch (e) { /* ignore */ }
+    }
+
+    function visualEchartsSpec(visual) {
+      const spec = { option: visual.option }
+      if (visual && visual.code) {
+        spec.code = visual.code
+        spec.params = visual.params || {}
+        spec.refreshPolicy = visual.refreshPolicy || visual.refresh_policy || 'daily'
+        if (visual.lastRunAt || visual.last_run_at) spec.lastRunAt = Number(visual.lastRunAt || visual.last_run_at)
+      }
+      return spec
     }
 
     async function onSaveVisualToLibrary({ visual, thumbnail }) {
@@ -12284,7 +14312,7 @@ const App = {
           renderer: visual.mode === 'cite_widget' ? visual.widget_type : 'echarts',
           spec: visual.mode === 'cite_widget'
             ? { widgetType: visual.widget_type, config: visual.config || {} }
-            : { option: visual.option },
+            : visualEchartsSpec(visual),
           thumbnail: thumbnail || '',
           defaultW: 12,
           defaultH: 10,
@@ -12292,8 +14320,26 @@ const App = {
         if (res && res.ok && res.item) {
           visual.savedWidgetId = res.item.id
           await loadCustomWidgets()
+          saveChat()
           message.success(`已存入模块库：「${res.item.title}」`)
         }
+      } catch (e) {
+        message.error(String(e))
+      }
+    }
+
+    async function onUnsaveVisualFromLibrary({ visual, id }) {
+      const targetId = id || (visual && visual.savedWidgetId) || ''
+      if (visual) visual.savedWidgetId = ''
+      if (!targetId) {
+        message.info('已取消收藏')
+        return
+      }
+      try {
+        await api.post('/api/widgets/delete', { id: targetId })
+        await loadCustomWidgets()
+        saveChat()
+        message.info('已从模块库取消收藏')
       } catch (e) {
         message.error(String(e))
       }
@@ -12303,6 +14349,7 @@ const App = {
       if (!visual) return
       let savedId = visual.savedWidgetId || ''
       if (visual.mode === 'echarts') {
+        const spec = visualEchartsSpec(visual)
         try {
           const res = await api.post('/api/widgets/save', {
             id: savedId,
@@ -12310,7 +14357,7 @@ const App = {
             description: visual.description || '由 AI 问答生成的交互式可视化模块',
             category: visual.category || 'ai',
             renderer: 'echarts',
-            spec: { option: visual.option },
+            spec,
             thumbnail: thumbnail || '',
             defaultW: 12,
             defaultH: 10,
@@ -12321,26 +14368,66 @@ const App = {
             await loadCustomWidgets()
           }
         } catch (e) { /* ignore */ }
-        appendWidgetToScope('dashboard', {
+        const created = appendWidgetToScope('dashboard', {
           type: 'custom_echarts',
           title: visual.title || 'AI 图表',
           defaultW: 12,
           defaultH: 10,
           minW: 4,
           minH: 5,
-          config: { customWidgetId: savedId, description: visual.description || '', option: visual.option },
+          config: {
+            customWidgetId: savedId,
+            description: visual.description || '',
+            option: visual.option,
+            ...(spec.code ? {
+              code: spec.code,
+              params: spec.params || {},
+              refreshPolicy: spec.refreshPolicy || 'daily',
+              lastRunAt: spec.lastRunAt || 0,
+            } : {}),
+          },
         })
+        visual.pinned = true
+        if (created && created.id) visual.pinnedBoardWidgetId = created.id
       } else if (visual.mode === 'cite_widget') {
         const gm = GALLERY_MAP[visual.widget_type] || {}
-        appendWidgetToScope('dashboard', {
+        const created = appendWidgetToScope('dashboard', {
           type: visual.widget_type,
           title: visual.title || gm.title || visual.widget_type,
           defaultW: gm.defaultW || 12,
           defaultH: gm.defaultH || 10,
           config: visual.config || {},
         })
+        visual.pinned = true
+        if (created && created.id) visual.pinnedBoardWidgetId = created.id
       }
+      saveChat()
       message.success('已钉选到当前看板工作区')
+    }
+
+    function onUnpinVisualFromDashboard({ visual }) {
+      if (!visual) return
+      const wsList = (dashboardLayout.value && dashboardLayout.value.workspaces) || []
+      let removed = 0
+      const targetBoardId = visual.pinnedBoardWidgetId || ''
+      const targetCustomId = visual.savedWidgetId || ''
+      for (const ws of wsList) {
+        if (!Array.isArray(ws.widgets)) continue
+        const before = ws.widgets.length
+        ws.widgets = ws.widgets.filter((w) => {
+          if (!w) return false
+          if (targetBoardId && w.id === targetBoardId) return false
+          if (visual.mode === 'echarts' && targetCustomId && w.config && w.config.customWidgetId === targetCustomId) return false
+          if (!targetBoardId && visual.mode === 'cite_widget' && w.type === visual.widget_type && w.title === visual.title) return false
+          return true
+        })
+        removed += (before - ws.widgets.length)
+      }
+      visual.pinned = false
+      visual.pinnedBoardWidgetId = ''
+      if (removed > 0) saveDashboardLayout()
+      saveChat()
+      message.info('已取消添加到看板')
     }
 
     async function onCreateTopicBoard(visual) {
@@ -12362,9 +14449,93 @@ const App = {
       }
     }
 
+    function applyWidgetUpdateInPlace(rec) {
+      if (!rec || !rec.id) return
+      const wid = rec.id
+      const spec = (rec.spec && typeof rec.spec === 'object') ? rec.spec : {}
+      const idx = customWidgets.value.findIndex((x) => x.id === wid)
+      if (idx >= 0) {
+        const next = customWidgets.value.slice()
+        next[idx] = rec
+        customWidgets.value = next
+      } else {
+        customWidgets.value = [rec, ...customWidgets.value]
+      }
+      const wsList = (dashboardLayout.value && dashboardLayout.value.workspaces) || []
+      for (const ws of wsList) {
+        for (const w of (ws.widgets || [])) {
+          if (w && w.config && w.config.customWidgetId === wid) {
+            if (rec.title) w.title = rec.title
+            const nextCfg = { ...w.config }
+            if (spec.option) nextCfg.option = spec.option
+            if (spec.code !== undefined) nextCfg.code = spec.code
+            if (spec.params) nextCfg.params = spec.params
+            if (spec.refreshPolicy) nextCfg.refreshPolicy = spec.refreshPolicy
+            if (spec.lastRunAt) nextCfg.lastRunAt = Number(spec.lastRunAt)
+            nextCfg.lastError = spec.lastError || ''
+            w.config = nextCfg
+          }
+        }
+      }
+      for (const m of (messages.value || [])) {
+        for (const v of (m && m.visuals) || []) {
+          if (v && v.savedWidgetId === wid) {
+            if (rec.title) v.title = rec.title
+            if (spec.option) v.option = spec.option
+            if (spec.code !== undefined) v.code = spec.code
+            if (spec.params) v.params = spec.params
+            if (spec.refreshPolicy) v.refreshPolicy = spec.refreshPolicy
+            if (spec.lastRunAt) v.lastRunAt = Number(spec.lastRunAt)
+          }
+        }
+      }
+    }
+
+    async function onEditVisualWithAi({ visual, thumbnail }) {
+      if (!visual) return
+      let wid = visual.savedWidgetId || ''
+      if (!wid && visual.mode === 'echarts') {
+        try {
+          const res = await api.post('/api/widgets/save', {
+            title: visual.title || 'AI 图表模块',
+            description: visual.description || '由 AI 问答生成的交互式可视化模块',
+            category: visual.category || 'ai',
+            renderer: 'echarts',
+            spec: visualEchartsSpec(visual),
+            thumbnail: thumbnail || '',
+            defaultW: 12,
+            defaultH: 10,
+          })
+          if (res && res.ok && res.item) {
+            wid = res.item.id
+            visual.savedWidgetId = wid
+            await loadCustomWidgets()
+          }
+        } catch (e) { /* ignore */ }
+      }
+      const title = visual.title || '当前图表'
+      const refTag = wid ? `(widget_id: ${wid})` : ''
+      question.value = `请原地改造模块「${title}」${refTag}：`
+      tab.value = 'ask'
+      nextTick(() => {
+        const inp = document.querySelector('.composer textarea, textarea.composer-input, .chat-input textarea')
+        if (inp && typeof inp.focus === 'function') inp.focus()
+      })
+    }
+
+    function onChatVisualUpdated({ visual, item }) {
+      if (item && item.id) {
+        applyWidgetUpdateInPlace(item)
+      }
+    }
+
     function onAskAiFromWidget(promptText) {
       question.value = promptText || ''
       tab.value = 'ask'
+      nextTick(() => {
+        const inp = document.querySelector('.composer textarea, textarea.composer-input, .chat-input textarea')
+        if (inp && typeof inp.focus === 'function') inp.focus()
+      })
     }
     function jumpToConnectorSettings(cid) {
       tab.value = 'settings'
@@ -12480,22 +14651,30 @@ const App = {
       return mx
     })
 
+    const ENT_ICONS = {
+      loc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a13.5 13.5 0 0 0 0 18M12 3a13.5 13.5 0 0 1 0 18"/></svg>',
+      org: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1m4 0h1M9 11h1m4 0h1M9 15h1m4 0h1M10 21v-3h4v3"/></svg>',
+      per: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>',
+      asset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>',
+      other: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg>',
+    }
     function entityTypeMeta(t) {
       const k = String(t || 'ORG').toUpperCase()
-      if (k === 'LOC' || k === 'GPE' || k === 'GEO') return { cls: 'loc', label: '地区', title: `地区/国家 (${k})` }
-      if (k === 'ORG') return { cls: 'org', label: '机构', title: '组织/机构 (ORG)' }
-      if (k === 'PER' || k === 'PERSON') return { cls: 'per', label: '人物', title: '关键人物 (PER)' }
-      if (k === 'ASSET' || k === 'COMMODITY' || k === 'TICKER' || k === 'EQUITY') return { cls: 'asset', label: '资产', title: `资产/大宗 (${k})` }
-      return { cls: '', label: k.slice(0, 4), title: k }
+      if (k === 'LOC' || k === 'GPE' || k === 'GEO') return { cls: 'loc', label: '地区', title: `地区 / 国家 (${k})`, icon: ENT_ICONS.loc }
+      if (k === 'ORG') return { cls: 'org', label: '机构', title: '组织 / 机构 (ORG)', icon: ENT_ICONS.org }
+      if (k === 'PER' || k === 'PERSON') return { cls: 'per', label: '人物', title: '关键人物 (PER)', icon: ENT_ICONS.per }
+      if (k === 'ASSET' || k === 'COMMODITY' || k === 'TICKER' || k === 'EQUITY') return { cls: 'asset', label: '资产', title: `资产 / 大宗 (${k})`, icon: ENT_ICONS.asset }
+      return { cls: '', label: k.slice(0, 4), title: k, icon: ENT_ICONS.other }
     }
 
     const newsBriefText = ref('')
+    const newsBriefMeta = ref(null)
     const newsBriefLoading = ref(false)
     const briefModalOpen = ref(false)
 
     const askNewsOpen = ref(false)
-    const askNewsMode = ref('dock')
-    const askNewsPos = reactive({ x: 80, y: 80 })
+    const askNewsMode = ref('float')
+    const askNewsPos = reactive({ x: -1, y: 68 })
     const askNewsPicked = ref({})
     const citedNews = ref([])
 
@@ -12606,13 +14785,15 @@ const App = {
       const n = Number(ts) || 0
       if (!n) return ''
       const d = new Date(n * 1000)
-      const diff = Math.floor((Date.now() - d.getTime()) / 1000)
-      if (diff >= 0 && diff < 60) return '刚刚'
-      if (diff >= 60 && diff < 3600) return Math.floor(diff / 60) + 'm'
-      if (diff >= 3600 && diff < 86400) return Math.floor(diff / 3600) + 'h'
+      const now = new Date()
       const mm = String(d.getMonth() + 1).padStart(2, '0')
       const dd = String(d.getDate()).padStart(2, '0')
-      return `${mm}-${dd}`
+      const hh = String(d.getHours()).padStart(2, '0')
+      const mi = String(d.getMinutes()).padStart(2, '0')
+      if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) {
+        return `${hh}:${mi}`
+      }
+      return `${mm}-${dd} ${hh}:${mi}`
     }
 
     async function loadNewsStatus() {
@@ -12717,8 +14898,11 @@ const App = {
       const p = entityProfile.value
       if (!p) return
       entityDrawerOpen.value = false
-      const co = (p.co_entities || []).slice(0, 6).map((c) => c.canonical_name).join('、')
-      question.value = `请调用 entity_brief 与 search_docs 对实体「${p.canonical_name}」进行深度研判：结合近7天多语种外部新闻态势（当前共提及 ${p.mentions} 次，净情绪 ${p.net_sentiment}，共现实体：${co || '无'}）以及我方本地文档库/制度规范，分析潜在机遇与风险。`
+      const dispName = entityName(p)
+      const co = (p.co_entities || []).slice(0, 6).map((c) => entityName(c)).join(isEn.value ? ', ' : '、')
+      question.value = isEn.value
+        ? `Use entity_brief and search_docs to analyze "${dispName}": combine 7-day multilingual wire coverage (${p.mentions} mentions, net tone ${p.net_sentiment}, co-mentioned: ${co || 'none'}) with local documents to identify opportunities and risks.`
+        : `请调用 entity_brief 与 search_docs 对实体「${p.canonical_name}」进行深度研判：结合近7天多语种外部新闻态势（当前共提及 ${p.mentions} 次，净情绪 ${p.net_sentiment}，共现实体：${co || '无'}）以及本地文件，分析潜在机遇与风险。`
       tab.value = 'ask'
     }
     const newsListEl = ref(null)
@@ -12871,12 +15055,48 @@ const App = {
         newsReindexing.value = false
       }
     }
+    function buildActiveDashboardBriefPayload() {
+      const ws = activeWorkspaceObj.value
+      if (!ws || !Array.isArray(ws.widgets)) return { workspace_name: '', dashboard_widgets: null }
+      const compact = ws.widgets
+        .filter((w) => w && w.enabled !== false && w.type !== 'desk_note' && w.type !== 'connector_hub')
+        .map((w) => {
+          const c = (w.config && typeof w.config === 'object') ? w.config : {}
+          const slimCfg = {}
+          for (const k of ['secid', 'secidName', 'name', 'interval', 'preset', 'secid_a', 'secid_b', 'op', 'group', 'corrGroup', 'corrLimit', 'riskLimit', 'factor_pack', 'sensitivity', 'styleView', 'redline', 'redlineLabel', 'customWidgetId', 'widget_id', 'description']) {
+            if (c[k] !== undefined && c[k] !== '') slimCfg[k] = c[k]
+          }
+          return {
+            id: w.id || '',
+            type: w.type || '',
+            title: displayWidgetTitle(w) || w.title || '',
+            enabled: true,
+            config: slimCfg,
+          }
+        })
+      return { workspace_name: ws.name || '当前看板', dashboard_widgets: compact }
+    }
+
     async function loadNewsBrief(force) {
       newsBriefLoading.value = true
       try {
-        const res = await api.post('/api/news/brief', { hours: 24, force: !!force })
-        if (res && res.ok) newsBriefText.value = res.brief || ''
-        else message.error((res && res.error) || '简报生成失败')
+        const ctxPayload = buildActiveDashboardBriefPayload()
+        const res = await api.post('/api/news/brief', {
+          hours: 24,
+          force: !!force,
+          workspace_name: ctxPayload.workspace_name,
+          dashboard_widgets: ctxPayload.dashboard_widgets,
+          lang: i18nStore.lang,
+        })
+        if (res && res.ok) {
+          newsBriefText.value = res.brief || ''
+          newsBriefMeta.value = {
+            workspace_name: res.workspace_name || ctxPayload.workspace_name,
+            included_modules: Array.isArray(res.included_modules) ? res.included_modules : [],
+          }
+        } else {
+          message.error((res && res.error) || '简报生成失败')
+        }
       } catch (e) {
         message.error(String(e))
       } finally {
@@ -12946,9 +15166,9 @@ const App = {
     async function translateNewsFull(itemId, fetchFull) {
       newsDetailLoading.value = true
       try {
-        const res = await api.post('/api/news/translate', { id: itemId, fetch_full: !!fetchFull })
+        const res = await api.post('/api/news/translate', { id: itemId, fetch_full: !!fetchFull, lang: i18nStore.lang })
         if (!res || !res.ok) {
-          message.error((res && res.error) || '正文精翻失败')
+          message.error((res && res.error) || L('Full translation failed', '正文精翻失败'))
           return
         }
         if (res.item) {
@@ -12956,7 +15176,7 @@ const App = {
           const idx = newsItems.value.findIndex((x) => x.id === res.item.id)
           if (idx >= 0) Object.assign(newsItems.value[idx], res.item)
         }
-        message.success('已完成正文精翻并缓存')
+        message.success(L('Full translation cached', '已完成正文精翻并缓存'))
         loadNewsStatus()
       } catch (e) {
         message.error(String(e))
@@ -13000,11 +15220,34 @@ const App = {
       }
     }
     async function deleteNewsFeed(fd) {
-      const res = await api.post('/api/news/feeds/delete', { id: fd.id })
-      if (res && res.ok) {
-        message.success('已删除订阅源：' + fd.name)
-        await Promise.all([loadNewsFeeds(), loadNewsStatus()])
-      }
+      if (!fd || !fd.id) return
+      const idx = (newsFeeds.value || []).findIndex((x) => x.id === fd.id)
+      const removed = idx >= 0 ? newsFeeds.value[idx] : fd
+      newsFeeds.value = (newsFeeds.value || []).filter((x) => x.id !== fd.id)
+      const label = clipUndoLabel(removed.name || removed.url || '订阅源')
+      pushUndoToast({
+        message: `订阅源「${label}」已被删除`,
+        onUndo() {
+          const cur = (newsFeeds.value || []).slice()
+          if (cur.some((x) => x.id === removed.id)) return
+          cur.splice(Math.min(idx >= 0 ? idx : cur.length, cur.length), 0, removed)
+          newsFeeds.value = cur
+        },
+        async onCommit({ flush }) {
+          const res = await postKeepalive('/api/news/feeds/delete', { id: fd.id }, flush)
+          if (flush) return
+          if (!res || !res.ok) {
+            const cur = (newsFeeds.value || []).slice()
+            if (!cur.some((x) => x.id === removed.id)) {
+              cur.splice(Math.min(idx >= 0 ? idx : cur.length, cur.length), 0, removed)
+              newsFeeds.value = cur
+            }
+            message.error((res && res.error) || '删除订阅源失败')
+            return
+          }
+          await Promise.all([loadNewsFeeds(), loadNewsStatus()])
+        },
+      })
     }
     async function importPresetFeeds() {
       const res = await api.post('/api/news/feeds/import_presets', {})
@@ -13060,8 +15303,18 @@ const App = {
     }
     function removeGlossaryTerm(idx) {
       const next = (cfg.news_glossary || []).slice()
-      next.splice(idx, 1)
+      if (idx < 0 || idx >= next.length) return
+      const [removed] = next.splice(idx, 1)
       cfg.news_glossary = next
+      const label = clipUndoLabel((removed && (removed.term || removed.zh)) || '术语')
+      pushUndoToast({
+        message: `术语「${label}」已被移除`,
+        onUndo() {
+          const cur = (cfg.news_glossary || []).slice()
+          cur.splice(Math.min(idx, cur.length), 0, removed)
+          cfg.news_glossary = cur
+        },
+      })
     }
 
     function openNewsSettings() {
@@ -13080,6 +15333,10 @@ const App = {
     function toggleAskNews() {
       askNewsOpen.value = !askNewsOpen.value
       if (askNewsOpen.value) {
+        if (askNewsPos.x < 0 && typeof window !== 'undefined') {
+          askNewsPos.x = Math.max(16, window.innerWidth - 396)
+          askNewsPos.y = 64
+        }
         loadNewsStatus()
         loadNewsItems(true)
       }
@@ -13092,7 +15349,20 @@ const App = {
       askNewsPicked.value = cur
     }
     function removeCitedNews(id) {
+      const idx = citedNews.value.findIndex((x) => x.id === id)
+      if (idx < 0) return
+      const removed = citedNews.value[idx]
       citedNews.value = citedNews.value.filter((x) => x.id !== id)
+      const label = clipUndoLabel(newsTitle(removed) || removed.title || L('Cited wire', '引用快讯'))
+      pushUndoToast({
+        message: L(`Removed cited wire "${label}"`, `引用快讯「${label}」已被移除`),
+        onUndo() {
+          if (citedNews.value.some((x) => x.id === removed.id)) return
+          const next = citedNews.value.slice()
+          next.splice(Math.min(idx, next.length), 0, removed)
+          citedNews.value = next
+        },
+      })
     }
     function citeSelectedNewsToAsk(sendNow) {
       const picked = Object.values(askNewsPicked.value).filter(Boolean)
@@ -13123,7 +15393,6 @@ const App = {
       tab.value = 'ask'
     }
     function onAskNewsDragStart(e) {
-      if (askNewsMode.value !== 'float') return
       const sx = e.clientX
       const sy = e.clientY
       const ox = askNewsPos.x
@@ -13148,6 +15417,10 @@ const App = {
     const marketMovers = reactive({ gainers: [], losers: [], active: [] })
     const macroData = reactive({ treasury: { date: '', rates: [] }, fx: { date: '', rates: {} }, cbr: { date: '', items: {} }, fred: [] })
     const geoData = reactive({ events: [], chokepoints: [] })
+    const geoExpandedIds = reactive({})
+    function toggleGeoExpand(id) {
+      geoExpandedIds[id] = !geoExpandedIds[id]
+    }
 
     const chartOpts = reactive({ ma: true, vol: true, markers: true })
     const dashWlSelected = ref({ secid: '1.000001', symbol: '000001.SH', name: '上证指数' })
@@ -13236,16 +15509,29 @@ const App = {
       return { r10, r2, s10_2: Math.round((r10 - r2) * 100) }
     })
 
+    function fmtTechNum(v) {
+      const n = Number(v)
+      if (!Number.isFinite(n)) return '-'
+      const a = Math.abs(n)
+      if (a >= 1000) return n.toFixed(1)
+      if (a >= 10) return n.toFixed(2)
+      return n.toFixed(3).replace(/\.?0+$/, '') || '0'
+    }
     const mktTechSummary = computed(() => {
       const kd = mktKlineData.value
       if (!kd || !kd.indicators) return null
       const rsiArr = kd.indicators.rsi14 || []
       const macdArr = kd.indicators.macd || []
-      const rsi = rsiArr.length ? rsiArr[rsiArr.length - 1].value : '-'
+      const rsiRaw = rsiArr.length ? Number(rsiArr[rsiArr.length - 1].value) : null
       const m = macdArr.length ? macdArr[macdArr.length - 1] : null
+      const histRaw = m && Number.isFinite(Number(m.hist)) ? Number(m.hist) : null
       return {
-        rsi,
-        macd: m ? `${m.dif} / ${m.dea} (${m.hist >= 0 ? '+' : ''}${m.hist})` : '-',
+        rsi: rsiRaw != null && Number.isFinite(rsiRaw) ? rsiRaw.toFixed(1) : '-',
+        rsiNum: rsiRaw,
+        dif: m ? fmtTechNum(m.dif) : '-',
+        dea: m ? fmtTechNum(m.dea) : '-',
+        hist: histRaw != null ? ((histRaw >= 0 ? '+' : '') + fmtTechNum(histRaw)) : '-',
+        histNum: histRaw != null ? histRaw : 0,
       }
     })
 
@@ -13341,12 +15627,11 @@ const App = {
       } catch (e) { /* ignore */ }
     }
     function ensureMarketBoot() {
-      if (marketBooted) return
       marketBooted = true
-      loadMarketOverview(false)
-      loadMarketSectors(false)
-      loadMacroData(false)
-      loadGeoData(false)
+      runWithTtl('mkt_overview', 60000, () => loadMarketOverview(false))
+      runWithTtl('mkt_sectors', 60000, () => loadMarketSectors(false))
+      runWithTtl('mkt_macro', 300000, () => loadMacroData(false))
+      runWithTtl('mkt_geo', 180000, () => loadGeoData(false))
     }
     async function refreshDashboardAll() {
       await Promise.all([
@@ -13356,6 +15641,14 @@ const App = {
         loadMarketSectors(true),
         loadMacroData(true),
         loadGeoData(true),
+      ])
+    }
+    async function refreshMarketAll() {
+      await Promise.all([
+        loadMarketOverview(true),
+        loadMarketKline(mktSelectedSecid.value, true),
+        loadMarketSectors(true),
+        loadMarketMovers(true),
       ])
     }
     const widgetKlineMap = reactive({})
@@ -13401,7 +15694,12 @@ const App = {
       if (w && w.config && (w.config.secid || w.config.interval)) {
         const sel = getDashWlSelected(w)
         const iv = getDashWlInterval(w)
-        if (sel && sel.secid) loadWidgetKlineById(w.id, sel.secid, iv, sel.name, false)
+        if (sel && sel.secid) {
+          const reqKey = `${sel.secid}|${iv || '1d'}`
+          if (widgetKlineReqMap[w.id] !== reqKey) {
+            queueMicrotask(() => loadWidgetKlineById(w.id, sel.secid, iv, sel.name, false))
+          }
+        }
         return widgetKlineMap[w.id] || dashKlineData.value
       }
       return dashKlineData.value
@@ -13409,10 +15707,13 @@ const App = {
     function loadDashKlineFor(w, force) {
       if (w && w.config && (w.config.secid || w.config.interval)) {
         const sel = getDashWlSelected(w)
-        if (sel && sel.secid) loadWidgetKlineById(w.id, sel.secid, getDashWlInterval(w), sel.name, !!force)
-        return
+        if (sel && sel.secid) return loadWidgetKlineById(w.id, sel.secid, getDashWlInterval(w), sel.name, !!force)
+        return Promise.resolve()
       }
-      loadDashKline(force)
+      return loadDashKline(force)
+    }
+    function refreshDashWatchlistPanel(w) {
+      return Promise.all([loadMarketOverview(true), loadDashKlineFor(w, true)])
     }
     function selectDashWatchItemFor(w, it) {
       if (!it || !it.secid) return
@@ -13442,7 +15743,12 @@ const App = {
         const sid = w.config.secid || mktSelectedSecid.value
         const nm = w.config.secidName || mktSelectedName.value
         const iv = getMktWidgetInterval(w)
-        if (sid) loadWidgetKlineById(w.id, sid, iv, nm, false)
+        if (sid) {
+          const reqKey = `${sid}|${iv || '1d'}`
+          if (widgetKlineReqMap[w.id] !== reqKey) {
+            queueMicrotask(() => loadWidgetKlineById(w.id, sid, iv, nm, false))
+          }
+        }
         return widgetKlineMap[w.id] || mktKlineData.value
       }
       return mktKlineData.value
@@ -13538,7 +15844,10 @@ const App = {
       loadMarketKline(it.secid, false)
     }
     function openMarketDetail(it) {
-      tab.value = 'markets'
+      dashMarketsMode.value = true
+      marketsAlive.value = true
+      tab.value = 'dashboard'
+      activateTabData('markets')
       selectMarketSymbol(it)
     }
     async function onPickKlineNewsMarker(ev) {
@@ -13576,24 +15885,94 @@ const App = {
     function isInWatchlist(secid) {
       return (marketOverview.watchlist || []).some((w) => w.secid === secid)
     }
+    function closeMktDetail() {
+      if (!mktDetailOpen.value) return
+      const label = clipUndoLabel(mktSelectedName.value || mktSelectedSymbol.value || '行情详情')
+      mktDetailOpen.value = false
+      pushUndoToast({
+        message: `行情详情「${label}」已被关闭`,
+        onUndo() {
+          mktDetailOpen.value = true
+        },
+      })
+    }
     async function toggleWatchlistSymbol(it) {
       if (!it || !it.secid) return
       const remove = isInWatchlist(it.secid)
-      const res = await api.post('/api/market/watchlist', {
-        action: remove ? 'remove' : 'add',
-        secid: it.secid,
-        symbol: it.symbol || it.secid,
-        name: it.name || it.symbol || it.secid,
-      })
-      if (res && res.ok) {
-        await loadMarketOverview(true)
-        message.success(remove ? '已移出自选' : '已加入自选')
+      const prevList = (marketOverview.watchlist || []).slice()
+      if (remove) {
+        const idx = prevList.findIndex((w) => w.secid === it.secid)
+        const removed = idx >= 0 ? prevList[idx] : it
+        marketOverview.watchlist = prevList.filter((w) => w.secid !== it.secid)
+        const label = clipUndoLabel(removed.name || removed.symbol || it.secid)
+        pushUndoToast({
+          message: `自选「${label}」已被移出`,
+          onUndo() {
+            const cur = (marketOverview.watchlist || []).slice()
+            if (cur.some((w) => w.secid === removed.secid)) return
+            cur.splice(Math.min(idx >= 0 ? idx : 0, cur.length), 0, removed)
+            marketOverview.watchlist = cur
+          },
+          async onCommit({ flush }) {
+            const res = await postKeepalive('/api/market/watchlist', {
+              action: 'remove',
+              secid: it.secid,
+              symbol: it.symbol || it.secid,
+              name: it.name || it.symbol || it.secid,
+            }, flush)
+            if (!flush && res && !res.ok) {
+              const cur = (marketOverview.watchlist || []).slice()
+              if (!cur.some((w) => w.secid === removed.secid)) {
+                cur.splice(Math.min(idx >= 0 ? idx : 0, cur.length), 0, removed)
+                marketOverview.watchlist = cur
+              }
+              message.error(res.error || '自选更新失败')
+            }
+          },
+        })
+        return
+      }
+      const existingQuote = (marketOverview.panels || [])
+        .flatMap((p) => p.items || [])
+        .find((x) => x.secid === it.secid)
+      const entry = existingQuote
+        ? { ...existingQuote }
+        : {
+            secid: it.secid,
+            symbol: it.symbol || it.secid,
+            name: it.name || it.symbol || it.secid,
+            price: it.price ?? null,
+            chg: it.chg ?? null,
+            pct: it.pct ?? null,
+            spark: it.spark || [],
+          }
+      marketOverview.watchlist = [entry, ...prevList]
+      message.success('已加入自选')
+      try {
+        const res = await api.post('/api/market/watchlist', {
+          action: 'add',
+          secid: it.secid,
+          symbol: it.symbol || it.secid,
+          name: it.name || it.symbol || it.secid,
+        })
+        if (!res || !res.ok) {
+          marketOverview.watchlist = prevList
+          message.error((res && res.error) || '自选更新失败')
+          return
+        }
+        const added = (marketOverview.watchlist || []).find((w) => w.secid === it.secid)
+        if (!added || added.price == null) {
+          loadMarketOverview(false)
+        }
+      } catch (e) {
+        marketOverview.watchlist = prevList
+        message.error('自选更新失败')
       }
     }
     function askAiAboutSymbol(sym) {
       if (!sym || !sym.secid) return
       const nm = sym.name || sym.symbol || sym.secid
-      question.value = `请调用 market_query（secid="${sym.secid}"）获取「${nm}」最新行情、K线与技术指标，并结合 search_news 与本地文档库进行多维度研判：`
+      question.value = `请调用 market_query（secid="${sym.secid}"）获取「${nm}」最新行情、K线与技术指标，并结合 search_news 与本地文件进行多维度研判：`
       tab.value = 'ask'
     }
     function askAiMacro() {
@@ -13601,72 +15980,112 @@ const App = {
       tab.value = 'ask'
     }
     function askAiGeo() {
-      question.value = '请调用 macro_query(action="geopolitics") 获取地缘预测赔率与港口航运态势，结合俄/英/中新闻流与本地制度规范分析供应链及市场影响：'
+      question.value = '请调用 macro_query(action="geopolitics") 获取地缘预测赔率与港口航运态势，结合俄/英/中新闻流与本地文件进行研判分析：'
       tab.value = 'ask'
     }
 
-    watch(tab, (next) => {
-      if (next === 'news' || next === 'dashboard') {
-        loadNewsStatus()
-        loadNewsFeeds()
-        loadNewsItems(true)
-        loadNewsEntities()
-        if (next === 'dashboard') {
-          loadDashboardLayout()
-          loadEntityGraph()
-          ensureMarketBoot()
+    const _tabFreshAt = Object.create(null)
+    const _tabInFlight = Object.create(null)
+    function runWithTtl(key, ttlMs, fn) {
+      const now = Date.now()
+      if (_tabInFlight[key]) return _tabInFlight[key]
+      if (_tabFreshAt[key] && (now - _tabFreshAt[key]) < ttlMs) return Promise.resolve()
+      const p = Promise.resolve().then(fn).then((res) => {
+        _tabFreshAt[key] = Date.now()
+        return res
+      }).finally(() => {
+        delete _tabInFlight[key]
+      })
+      _tabInFlight[key] = p
+      return p
+    }
+    function activateTabData(next) {
+      if (next === 'news') {
+        newsAlive.value = true
+        runWithTtl('news_status', 30000, () => loadNewsStatus())
+        runWithTtl('news_feeds', 120000, () => loadNewsFeeds())
+        runWithTtl('news_items', 30000, () => loadNewsItems(true))
+        runWithTtl('news_entities', 60000, () => loadNewsEntities())
+      } else if (next === 'dashboard') {
+        dashboardAlive.value = true
+        runWithTtl('dash_layout', 300000, () => loadDashboardLayout())
+        runWithTtl('news_status', 30000, () => loadNewsStatus())
+        runWithTtl('news_feeds', 120000, () => loadNewsFeeds())
+        runWithTtl('news_items', 30000, () => loadNewsItems(true))
+        runWithTtl('news_entities', 60000, () => loadNewsEntities())
+        runWithTtl('entity_graph', 60000, () => loadEntityGraph())
+        ensureMarketBoot()
+        if (dashMarketsMode.value) {
+          marketsAlive.value = true
+          runWithTtl('mkt_layout', 300000, () => loadMarketLayout())
+          if (!mktKlineData.value) runWithTtl('mkt_kline_init', 30000, () => loadMarketKline(mktSelectedSecid.value, false))
+          runWithTtl('mkt_movers', 45000, () => loadMarketMovers(false))
         }
       } else if (next === 'markets') {
-        loadMarketLayout()
+        marketsAlive.value = true
+        runWithTtl('mkt_layout', 300000, () => loadMarketLayout())
         ensureMarketBoot()
-        if (!mktKlineData.value) loadMarketKline(mktSelectedSecid.value, false)
-        loadMarketMovers(false)
+        if (!mktKlineData.value) runWithTtl('mkt_kline_init', 30000, () => loadMarketKline(mktSelectedSecid.value, false))
+        runWithTtl('mkt_movers', 45000, () => loadMarketMovers(false))
       }
+    }
+
+    watch(tab, (next) => {
+      activateTabData(next)
     })
 
     loadStats()
     loadFacets()
-    loadDocs()
+    if (tab.value === 'catalog') loadDocs()
     loadKb()
     loadConfig()
     loadModels()
     syncBackendChats()
     hydrateActiveSync(true)
+    if (tab.value === 'news' || tab.value === 'dashboard' || tab.value === 'markets') {
+      activateTabData(tab.value)
+    }
 
     return {
       quantSyncStore,
-      tab, q, loading, results, searched, filters, facets, stats,
+      tab, navTab, switchNavTab, q, loading, results, searched, filters, facets, stats,
       theme, zhCN, ICO, EFFORTS, protocols, navs, recent, askExamples, pageTitle, pickExample, askExample,
       paneOn, settingsOn, chunkOn,
       hasNativeBrowser, browserStage, askBrowserStage, askBrowserWin, chatwrapEl, askBrowserOpen, askBwScale, askBwDragging, askBwTransitioning,
       askBrowserWindowStyle, askBrowserBtnTooltip, onAskBwResizeStart,
-      toggleAskBrowserByUser, closeAskBrowserByUser, confirmHumanBrowserDone, stepAskBwScale, resetAskBwScale, onAskBrowserWheel, onChatlogScroll,
+      toggleAskBrowserByUser, closeAskBrowserByUser, confirmHumanBrowserDone, stepAskBwScale, resetAskBwScale, onAskBrowserWheel,
+      onChatlogScroll, onChatlogWheel, onChatlogTouchStart, onChatlogTouchMove, onChatlogTouchEnd, showScrollBottom, scrollChatToBottom,
       browserState, browserUrlInput, browserPreviewUrl,
       activeBrowserTab, browserOccluded, onBrowserUrlFocus, onBrowserUrlBlur, submitBrowserUrl,
       newBrowserTab, switchBrowserTab, closeBrowserTab, browserBack, browserForward, browserReloadOrStop, browserDevTools,
       doSearch, pageUrl,
       messages, question, asking, chatlog, chatAscii: CHAT_ASCII, turns, send, stopAsk, newChat, clearChat, onEnter,
-      searchInputEl, askInputEl, currentQueued, removeQueuedFollowup,
+      searchInputEl, askInputEl, currentQueued, removeQueuedFollowup, steerQueuedFollowup, editQueuedFollowup, clearQueuedFollowups,
       shortcutGroups, recordingShortcutId, hasCustomShortcuts, getShortcutCombo, isShortcutModified, shortcutTokens,
       onShortcutContext, resetShortcut, resetAllShortcuts, onAskKeydown, onSearchKeydown,
       chatId, histMode, histPicked, histGroups, histPickCount, histPaneTitle, histPinLabel, runningIds,
       histSearchQuery, allSessionChats, filteredSessionChats,
       pinnedSessionChats, unpinnedSessionChats, pinnedFilteredChats, unpinnedFilteredChats,
-      togglePinSessionById, PDF_ZOOM_ITEMS, docOpItems, convTurnCount, convRelTime, closeSessionTab,
+      togglePinSessionById, deleteSessionById, canContinueChat, continueInterruptedChat, PDF_ZOOM_ITEMS, docOpItems, convTurnCount, convRelTime, closeSessionTab,
       openHistManage, openHistBrowse, closeHistManage, openHistChat, onHistRow, togglePick, pinPicked, deletePicked,
       renderAnswer, onAnswerClick, displaySources, toggleSrc, toggleWebSrc, citedWebCount, sortedWebSources, webSourceHost, openWebSource, bindAnswer, scheduleAnswer, blockDelay, msgDelay,
       webSearchTesting, webSearchEffectiveMode, webSearchActiveReady, webSearchModeBadge, webSearchBtnTooltip,
       toggleWebSearch, saveWebSearchKey, clearWebSearchKey, testWebSearch,
+      searchProtocols, searchPresets, settingsSearchPid, addSearchProvider, currentSearchProvider, activeSearchProvider,
+      searchProtocolLabel, searchProtocolRequiresKey, searchUrlPlaceholder, searchChannelDesc, isSearchChannelReady,
+      selectSearchChannel, onSearchProtocolChange, saveSearchKey, clearSearchKey,
+      openAddSearchProvider, onAddSearchKindChange, confirmAddSearchProvider, removeSearchProvider,
       toolDotClass, toolLabel, toolMeta, sbfWindowH, sbfOffset, sbfItemClass,
       attachments, attachInput, attachOver, pickAttach, onAttachPicked,
       onAttachEnter, onAttachLeave, onAttachDrop, onAttachPaste, removeAttach,
-      menuOpen, menuPanel, modelWrap, modelQuery, modelPill, modelLabel, channelLabel, modelHasVision, effortLabel,
+      menuOpen, menuPanel, modelWrap, modelQuery, modelPill, modelLabel, channelLabel, modelHasVision, effortLabel, formatEffortLabel,
       effortOptions, contextLabel, contextOptions, groupedModels, filteredModels,
       toggleModelMenu, openPanel, setEffort, setContext, setChatModel, modelList,
       settingsPid, settingsEmbedPid, settingsApiId, settingsPrimary, settingsSection, settingsPillStyle, bindSettingsNav,
       settingsSearch, ocSettingsGroups, ocActiveMeta, isNavMatched, showSettingsSec, selectSettingsNav, exitSettings, onSettingsModelPick,
+      activationForm, verifyActivation, clearActivation,
       cacheReport, cacheClearing, formatBytes, loadCacheStatus, clearCacheTarget, openCacheDir,
-      navPillStyle, llmPillStyle, embedPillStyle, apiPillStyle, bindMainNav, bindLlmProvider, bindEmbedProvider, bindApiConnector,
+      llmPillStyle, embedPillStyle, apiPillStyle, bindLlmProvider, bindEmbedProvider, bindApiConnector,
       currentProvider, currentEmbedProvider, currentApiConnector, addProvider, addEmbedProvider, addModel, addApiConnector,
       urlPlaceholder, embedUrlPlaceholder, embedProtocols, embedStatusText,
       apiProtocols, apiAuthTypes, apiCategories, apiConnectorGroups, apiPresets, apiTesting, apiTestHint, apiDiscovering,
@@ -13687,14 +16106,14 @@ const App = {
       scopeTotalCount, scopeDocTypeCapsules, filteredDocs, catalogRows, dynamicColumns, columns,
       docTypeLabel, docTypeColor, chunkProfileLabel, extBadgeText, extBadgeClass,
       recordMetaVal, recordPills, docMetaPills, recordSummary, renderChunkTable,
-      catalogAlive,
+      catalogAlive, dashboardAlive, marketsAlive, newsAlive,
       isProjExpanded, selectTreeScope, setCatDocType,
       cursorTreeRows, dropTargetKey, activeTreeDocId, kbOff, toggleProjectKb,
       onTreeRowClick, toggleTreeNodeExpand, drillUpTree, refreshCatalogTree,
       toggleExpandCollapseAll, openIngestInScope, openRenameFolderModal, deleteDocRecord,
       onTreeDragStart, onTreeDragOver, onTreeDragLeave, onTreeDrop, onTreeDragEnd,
       tableCard, tableY, loadDocs, rowClick,
-      drawerOpen, drawerWidth, doc, docLoading, activeSeq, currentDocId,
+      drawerOpen, onDocDrawerClose, drawerWidth, doc, docLoading, activeSeq, currentDocId,
       docView, canPdf, originPage, activeChunk, pageScroll, pageList,
       hitPage, activeChunkId, pageReady, pageShown, onImgMount, onPageScroll, onPageImgError, onPageLoaded, jumpToHit,
       pdfScale, pdfPanning, zoomLabel, zoomIn, zoomOut, onZoomPreset, resetPdfZoom,
@@ -13703,12 +16122,16 @@ const App = {
       cfg, cfgSaveHint, saveApiKey, savePaddle, clearKey, clearPaddle, rebuild,
       ingest, projectOptions, folderOptions, deptOptions,
       folderModal, metaModal,
-      openFolderModal, confirmCreateFolder, removeFolderNode, organizeCurrentProject,
+      openFolderModal, confirmCreateFolder, removeFolderNode, confirmClearKnowledgeBase, organizeCurrentProject,
       openEditMeta, confirmSaveMeta, onIngestTypeChange,
       triggerFolderUpload, onFolderInputPicked,
       openIngest, onIngestFile, onIngestOk, resetIngest, onIngestCancel, onIngestDismiss,
-      batchHasGap, retryBatchFromBreak, retryBatchItem, shortBatchStatus, onDocOp,
-      toggleTheme, onThemeSelect, uiTempo, terminalClock, marketHours,
+      batchHasGap, batchStats, batchActiveFileName, stopBatchIngest, skipBatchItem,
+      retryBatchFromBreak, retryBatchItem, shortBatchStatus, onDocOp,
+      toggleTheme, onThemeSelect, onLanguageSelect, antdLocale, i18nStore, isEn, L,
+      newsTitle, newsSummary, newsContent, entityName, geoTitle, geoOutcome, geoTopOutcome, translateTextToEn,
+      dashMarketsMode, openDashboardMarketsPage, refreshMarketAll,
+      uiTempo, terminalClock, marketHours, marketColorStore,
       dashboardLayout, dashCustomizeOpen, dashCompact, dashPulseOpen, dashTickerMode, dashMaximizedId, dashPulseWidth, dashWatchlistWidth,
       editingWsKey, editingWsName, startWsRename, commitWsRename, cancelWsRename, deleteDashboardWorkspaceById, deleteMarketWorkspaceById,
       removeDashboardWidget, removeMarketWidget,
@@ -13721,20 +16144,21 @@ const App = {
       mktWidgetMeta, marketPanelItems, marketMoverItems, addMarketWidget, loadMarketLayout, saveMarketLayout, saveMarketLayoutDebounced,
       switchMarketWorkspace, toggleMarketLock, createMarketWorkspace, duplicateMarketWorkspace, deleteMarketWorkspace, resetMarketLayout,
       customWidgets, widgetGalleryOpen, widgetGalleryScope, isQuantWidgetType,
-      loadCustomWidgets, openWidgetGallery, onAddBuiltinFromGallery, onAddCustomFromGallery, onUpdateWidgetConfig,
+      loadCustomWidgets, displayWidgetTitle, openWidgetGallery, onAddBuiltinFromGallery, onAddCustomFromGallery, onUpdateWidgetConfig,
       widgetCfgOpen, widgetCfgScope, widgetCfgTarget, openWidgetConfig, onPatchWidgetFromDrawer, onSaveWidgetAsCustom, pinWatchlistSymbol,
       onSaveCustomFromStudio, onDeleteCustomWidget, onUpdateCustomThumb,
-      onSaveVisualToLibrary, onPinVisualToDashboard, onCreateTopicBoard, onAskAiFromWidget,
-      marketOverview, marketLoading, marketSectors, marketSectorsMeta, marketMovers, macroData, geoData, macroFxGrid, macroSpreadSummary,
+      onSaveVisualToLibrary, onUnsaveVisualFromLibrary, onPinVisualToDashboard, onUnpinVisualFromDashboard, onOpenVisualSettings, onCreateTopicBoard, onAskAiFromWidget,
+      onEditVisualWithAi, onChatVisualUpdated,
+      marketOverview, marketLoading, marketSectors, marketSectorsMeta, marketMovers, macroData, geoData, geoExpandedIds, toggleGeoExpand, macroFxGrid, macroSpreadSummary,
       chartOpts, dashWlSelected, dashWlInterval, dashKlineData,
-      getDashWlSelected, getDashWlInterval, getDashKlineData, loadDashKlineFor, selectDashWatchItemFor, setDashWlInterval,
+      getDashWlSelected, getDashWlInterval, getDashKlineData, loadDashKlineFor, refreshDashWatchlistPanel, selectDashWatchItemFor, setDashWlInterval,
       getMktWidgetInterval, getMktKlineData, setMktWidgetSymbol, clearMktWidgetSymbol, setMktWidgetInterval,
       liveWireLang, setLiveWireLang, liveWireItemsFor, addSymbolToWatchlistAndPick, onDashboardQuickPickSymbol,
       mktView, mktInterval, mktDetailOpen, mktSelectedSecid, mktSelectedSymbol, mktSelectedName, mktKlineData, mktTechSummary,
       mktSearchQuery, mktSearchHits, mktSearchOpen, mktProxyTesting, testMarketProxy,
       fmtPrice, fmtPct, fmtCompact,
       loadMarketOverview, loadDashKline, loadMarketKline, loadMarketSectors, loadMarketMovers, loadMacroData, loadGeoData,
-      refreshDashboardAll, selectDashWatchItem, selectMarketSymbol, openMarketDetail,
+      refreshDashboardAll, selectDashWatchItem, selectMarketSymbol, openMarketDetail, closeMktDetail,
       onPickKlineNewsMarker, onPickSector, onMktSearchInput, isInWatchlist, toggleWatchlistSymbol,
       askAiAboutSymbol, askAiMacro, askAiGeo,
       newsStatus, newsFeeds, newsItems, newsTotal, newsLoading, newsLoadingMore, newsHasMore, newsFetching, newsTranslating, newsEmbedding,
@@ -13745,7 +16169,7 @@ const App = {
       entityDrawerOpen, entityProfile, entityLoading,
       panelRefreshing, panelJustRefreshed, panelRefreshedAt, refreshPanel, refreshEntityPulse, setEntityPulseHours,
       sentimentGauge, sentimentSignals, toneRatio,
-      newsBriefText, newsBriefLoading, briefModalOpen,
+      newsBriefText, newsBriefMeta, newsBriefLoading, briefModalOpen,
       newFeedForm, newGlossaryForm, opmlInput, newsModelSelectVal, onNewsModelPick,
       sentimentLabel, langPct, formatNewsTime,
       loadNewsStatus, loadNewsFeeds, loadNewsItems, runNewsSearch, markAllNewsRead, embedNewsNow,
@@ -13763,6 +16187,14 @@ const App = {
 const MATRIX = { cols: 3, rows: 3, duration: 1500 }
 const matrixNodes = new Set()
 let matrixRaf = 0
+let matrixReduceMotion = false
+if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+  const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+  matrixReduceMotion = !!mq.matches
+  const onMq = (e) => { matrixReduceMotion = !!e.matches }
+  if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMq)
+  else if (typeof mq.addListener === 'function') mq.addListener(onMq)
+}
 
 function matrixRemap(val) {
   const base = 0.08
@@ -13787,14 +16219,15 @@ function matrixFrame(now) {
     matrixRaf = 0
     return
   }
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const reduce = matrixReduceMotion
   const p = reduce ? 0 : (now % MATRIX.duration) / MATRIX.duration
   const p2 = p * Math.PI * 2
   const { cols, rows } = MATRIX
   for (const canvas of matrixNodes) {
-    const ctx = canvas.getContext('2d')
+    const ctx = canvas._ctx || (canvas._ctx = canvas.getContext('2d'))
+    if (!ctx) continue
     const dpr = canvas._dpr || 1
-    const size = canvas.clientWidth || canvas.width / dpr
+    const size = canvas._size || (canvas.width / dpr) || 13
     const gap = Math.max(1, size * 0.1)
     const dot = (size - (cols - 1) * gap) / cols
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -13820,6 +16253,8 @@ function matrixBind(canvas) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
   const size = canvas.clientWidth || 13
   canvas._dpr = dpr
+  canvas._size = size
+  canvas._ctx = canvas.getContext('2d')
   canvas.width = Math.round(size * dpr)
   canvas.height = Math.round(size * dpr)
   canvas.style.width = '1em'
@@ -13896,6 +16331,7 @@ const SparkLine = {
 }
 
 const KlineChart = {
+  components: { KlineDrawBar },
   props: {
     data: { type: Object, default: null },
     theme: { type: String, default: 'light' },
@@ -13910,6 +16346,7 @@ const KlineChart = {
     const elRef = ref(null)
     let chart = null
     let candleSeries = null
+    let markersApi = null
     let volSeries = null
     let ma5Series = null
     let ma20Series = null
@@ -13917,67 +16354,171 @@ const KlineChart = {
     let bollDnSeries = null
     let activePriceLines = []
     let ro = null
+    let rafId = 0
     let markersByTime = {}
+    let lastFitKey = ''
+    let lastDrawingKey = ''
+    const activeMarker = ref(null)
+    const pinnedMarker = ref(false)
+    const drawCtrl = createKlineDrawingController({ persist: true })
 
     function chartOptsTheme() {
       const dark = props.theme === 'dark'
       return {
         layout: {
-          background: { type: ColorType.Solid, color: dark ? '#0b0f17' : '#ffffff' },
-          textColor: dark ? '#94a3b8' : '#475569',
+          attributionLogo: false,
+          background: { type: ColorType.Solid, color: dark ? '#131924' : '#ffffff' },
+          textColor: dark ? '#94a3b8' : '#64748b',
           fontSize: 10,
+          fontFamily: '"PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, sans-serif',
         },
         grid: {
-          vertLines: { color: dark ? '#1e293b' : '#f1f5f9' },
-          horzLines: { color: dark ? '#1e293b' : '#f1f5f9' },
+          vertLines: { color: dark ? 'rgba(255,255,255,0.045)' : 'rgba(15,23,42,0.045)' },
+          horzLines: { color: dark ? 'rgba(255,255,255,0.045)' : 'rgba(15,23,42,0.045)' },
         },
         crosshair: { mode: CrosshairMode.Normal },
-        rightPriceScale: { borderColor: dark ? '#1e293b' : '#e2e8f0' },
-        timeScale: { borderColor: dark ? '#1e293b' : '#e2e8f0', timeVisible: false },
+        rightPriceScale: {
+          borderColor: dark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.08)',
+          scaleMargins: { top: 0.12, bottom: 0.18 },
+        },
+        timeScale: {
+          borderColor: dark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.08)',
+          timeVisible: false,
+          rightOffset: 10,
+          minBarSpacing: 1.5,
+        },
+        handleScroll: {
+          mouseWheel: true,
+          pressedMouseMove: true,
+          horzTouchDrag: true,
+          vertTouchDrag: false,
+        },
+        handleScale: {
+          axisPressedMouseMove: true,
+          mouseWheel: true,
+          pinch: true,
+        },
       }
+    }
+
+    function zoomChart(factor) {
+      if (!chart) return
+      const ts = chart.timeScale()
+      const range = ts.getVisibleLogicalRange()
+      if (!range) return
+      const center = (range.from + range.to) / 2
+      const half = Math.max(4, ((range.to - range.from) / 2) * factor)
+      ts.setVisibleLogicalRange({ from: center - half, to: center + half })
+    }
+    function resetZoom() {
+      if (chart) chart.timeScale().fitContent()
+    }
+
+    function toLwcTime(t) {
+      if (typeof t === 'number') return t
+      const s = String(t || '').trim()
+      if (s.length <= 10) return s
+      const iso = s.replace(' ', 'T') + (s.length === 16 ? ':00Z' : 'Z')
+      const ms = Date.parse(iso)
+      return Number.isFinite(ms) ? Math.floor(ms / 1000) : s.slice(0, 10)
     }
 
     function dedupSort(list) {
       const seen = new Set()
-      return (list || []).slice().sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0)).filter((x) => {
-        if (!x || !x.time || seen.has(x.time)) return false
-        seen.add(x.time)
-        return true
-      })
+      return (list || [])
+        .filter((x) => x && x.time)
+        .map((x) => ({ ...x, _rawTime: x.time, time: toLwcTime(x.time) }))
+        .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
+        .filter((x) => {
+          if (seen.has(x.time)) return false
+          seen.add(x.time)
+          return true
+        })
+    }
+
+    let lastRenderedData = null
+    let lastRenderedBars = []
+    let lastColorScheme = ''
+    let lastThemeApplied = ''
+
+    function applyChartThemeAndColors() {
+      if (!chart) return
+      const upHex = marketColorStore.upHex
+      const dnHex = marketColorStore.downHex
+      const tKey = `${props.theme}|${marketColorStore.scheme}`
+      if (lastThemeApplied === tKey) return
+      lastThemeApplied = tKey
+      chart.applyOptions(chartOptsTheme())
+      if (candleSeries) {
+        candleSeries.applyOptions({
+          upColor: upHex,
+          downColor: dnHex,
+          wickUpColor: upHex,
+          wickDownColor: dnHex,
+        })
+      }
     }
 
     function ensureChart() {
       const el = elRef.value
       if (!el || !el.clientWidth || !el.clientHeight) return
+      const upHex = marketColorStore.upHex
+      const dnHex = marketColorStore.downHex
       if (!chart) {
         chart = createChart(el, {
           width: el.clientWidth,
           height: el.clientHeight,
           ...chartOptsTheme(),
         })
-        candleSeries = chart.addCandlestickSeries({
-          upColor: '#10b981',
-          downColor: '#ef4444',
+        lastThemeApplied = `${props.theme}|${marketColorStore.scheme}`
+        candleSeries = chart.addSeries(CandlestickSeries, {
+          upColor: upHex,
+          downColor: dnHex,
           borderVisible: false,
-          wickUpColor: '#10b981',
-          wickDownColor: '#ef4444',
+          wickUpColor: upHex,
+          wickDownColor: dnHex,
         })
-        volSeries = chart.addHistogramSeries({
+        markersApi = createSeriesMarkers(candleSeries, [])
+        volSeries = chart.addSeries(HistogramSeries, {
           priceFormat: { type: 'volume' },
           priceScaleId: '',
         })
         volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } })
-        ma5Series = chart.addLineSeries({ color: '#3b82f6', lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
-        ma20Series = chart.addLineSeries({ color: '#f59e0b', lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
-        bollUpSeries = chart.addLineSeries({ color: '#38bdf8', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false })
-        bollDnSeries = chart.addLineSeries({ color: '#38bdf8', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false })
+        ma5Series = chart.addSeries(LineSeries, { color: '#007aff', lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
+        ma20Series = chart.addSeries(LineSeries, { color: '#f59e0b', lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
+        bollUpSeries = chart.addSeries(LineSeries, { color: '#38bdf8', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false })
+        bollDnSeries = chart.addSeries(LineSeries, { color: '#38bdf8', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false })
+        drawCtrl.attach(chart, candleSeries, () => lastRenderedBars)
         chart.subscribeClick((param) => {
-          if (!param || !param.time) return
-          const mk = markersByTime[String(param.time)]
-          if (mk) emit('pick-marker', mk)
+          if (!param || !param.time) {
+            pinnedMarker.value = false
+            activeMarker.value = null
+            return
+          }
+          const mk = markersByTime[normLwcTimeKey(param.time)]
+          if (mk) {
+            if (mk.events && mk.events.length > 1) {
+              activeMarker.value = mk
+              pinnedMarker.value = true
+            } else {
+              emit('pick-marker', mk)
+            }
+          } else {
+            pinnedMarker.value = false
+            activeMarker.value = null
+          }
+        })
+        chart.subscribeCrosshairMove((param) => {
+          if (pinnedMarker.value) return
+          if (!param || !param.time) {
+            activeMarker.value = null
+            return
+          }
+          const mk = markersByTime[normLwcTimeKey(param.time)]
+          activeMarker.value = mk || null
         })
       } else {
-        chart.applyOptions(chartOptsTheme())
+        applyChartThemeAndColors()
       }
       renderData()
     }
@@ -13985,15 +16526,26 @@ const KlineChart = {
     function renderData() {
       if (!chart || !candleSeries) return
       const d = props.data
-      const bars = dedupSort((d && d.bars) || [])
-      candleSeries.setData(bars.map((b) => ({
-        time: b.time, open: b.open, high: b.high, low: b.low, close: b.close,
-      })))
+      const dataChanged = d !== lastRenderedData
+      const schemeChanged = marketColorStore.scheme !== lastColorScheme
+      if (dataChanged) {
+        lastRenderedData = d
+        lastRenderedBars = dedupSort((d && d.bars) || [])
+        const isIntraday = lastRenderedBars.some((b) => typeof b.time === 'number')
+        chart.applyOptions({ timeScale: { timeVisible: isIntraday, secondsVisible: false } })
+        candleSeries.setData(lastRenderedBars.map((b) => ({
+          time: b.time, open: b.open, high: b.high, low: b.low, close: b.close,
+        })))
+      }
+      lastColorScheme = marketColorStore.scheme
+      const bars = lastRenderedBars
+      const upVol = marketColorStore.isCn ? 'rgba(225,29,72,0.34)' : 'rgba(16,185,129,0.34)'
+      const dnVol = marketColorStore.isCn ? 'rgba(16,185,129,0.34)' : 'rgba(225,29,72,0.34)'
       if (volSeries) {
         volSeries.setData(props.showVol ? bars.map((b) => ({
           time: b.time,
           value: b.volume || 0,
-          color: b.close >= b.open ? 'rgba(16,185,129,0.35)' : 'rgba(239,68,68,0.35)',
+          color: b.close >= b.open ? upVol : dnVol,
         })) : [])
       }
       const ind = (d && d.indicators) || {}
@@ -14003,37 +16555,51 @@ const KlineChart = {
       if (bollUpSeries) bollUpSeries.setData(bollArr.map((x) => ({ time: x.time, value: x.upper })).filter((x) => Number.isFinite(x.value)))
       if (bollDnSeries) bollDnSeries.setData(bollArr.map((x) => ({ time: x.time, value: x.lower })).filter((x) => Number.isFinite(x.value)))
 
-      // 更新多条自定义预警线
-      for (const pl of activePriceLines) {
-        try { candleSeries.removePriceLine(pl) } catch (e) { /* ignore */ }
-      }
-      activePriceLines = []
-      for (const rl of (props.redlines || [])) {
-        const pr = Number(rl && rl.price)
-        if (!Number.isFinite(pr)) continue
-        try {
-          activePriceLines.push(candleSeries.createPriceLine({
-            price: pr,
-            color: (rl && rl.color) || '#f43f5e',
-            lineWidth: 1,
-            lineStyle: 2,
-            axisLabelVisible: true,
-            title: (rl && rl.label) || '预警线',
-          }))
-        } catch (e) { /* ignore */ }
+      if (dataChanged || schemeChanged || activePriceLines.length !== (props.redlines || []).length) {
+        for (const pl of activePriceLines) {
+          try { candleSeries.removePriceLine(pl) } catch (e) { /* ignore */ }
+        }
+        activePriceLines = []
+        for (const rl of (props.redlines || [])) {
+          const pr = Number(rl && rl.price)
+          if (!Number.isFinite(pr)) continue
+          try {
+            activePriceLines.push(candleSeries.createPriceLine({
+              price: pr,
+              color: (rl && rl.color) || '#f43f5e',
+              lineWidth: 1,
+              lineStyle: 2,
+              axisLabelVisible: true,
+              title: (rl && rl.label) || '价格线',
+            }))
+          } catch (e) { /* ignore */ }
+        }
       }
 
       markersByTime = {}
-      const rawMarkers = props.showMarkers ? ((d && d.markers) || []) : []
+      const rawMarkers = props.showMarkers
+        ? ((d && d.markers) || []).map((m) => ({ ...m, time: toLwcTime(m.time) })).filter((m) => m && m.time != null)
+        : []
       for (const m of rawMarkers) {
-        if (m && m.time && !markersByTime[m.time]) markersByTime[m.time] = m
+        const k = normLwcTimeKey(m.time)
+        if (k && !markersByTime[k]) markersByTime[k] = m
       }
-      candleSeries.setMarkers(rawMarkers)
-      if (bars.length) chart.timeScale().fitContent()
+      if (markersApi) markersApi.setMarkers(rawMarkers)
+      const dSecid = (d && d.secid) || ''
+      const dInterval = (d && d.interval) || '1d'
+      const drawKey = `${dSecid}|${dInterval}`
+      if (dSecid && drawKey !== lastDrawingKey) {
+        lastDrawingKey = drawKey
+        drawCtrl.load(dSecid, dInterval)
+      }
+      const fitKey = `${dSecid}|${dInterval}|${bars.length}|${bars.length ? bars[bars.length - 1].time : ''}`
+      if (bars.length && fitKey !== lastFitKey) {
+        lastFitKey = fitKey
+        chart.timeScale().fitContent()
+      }
     }
 
     onMounted(() => {
-      let rafId = 0
       nextTick(() => {
         ensureChart()
         if (elRef.value && typeof ResizeObserver !== 'undefined') {
@@ -14053,25 +16619,53 @@ const KlineChart = {
           ro.observe(elRef.value)
         }
       })
-      onBeforeUnmount(() => {
-        if (rafId) cancelAnimationFrame(rafId)
-      })
     })
-    watch(() => [props.data, props.showMa, props.showBoll, props.showVol, props.showMarkers, props.redlines], () => nextTick(ensureChart), { deep: true })
-    watch(() => props.theme, () => nextTick(ensureChart))
+    watch(() => [props.data, props.showMa, props.showBoll, props.showVol, props.showMarkers, props.redlines, marketColorStore.scheme], () => nextTick(ensureChart))
+    watch(() => props.theme, () => nextTick(applyChartThemeAndColors))
     onBeforeUnmount(() => {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0 }
       if (ro) ro.disconnect()
+      drawCtrl.detach()
+      markersApi = null
       if (chart) { chart.remove(); chart = null }
     })
 
-    return { elRef }
+    function onPickClusterEvent(ev) {
+      pinnedMarker.value = false
+      activeMarker.value = null
+      emit('pick-marker', { news_id: ev.id, id: ev.id, time: ev.time, title: ev.title })
+    }
+    return { elRef, drawCtrl, zoomChart, resetZoom, activeMarker, pinnedMarker, onPickClusterEvent }
   },
-  template: '<div ref="elRef" style="width:100%;height:100%;min-height:0"></div>',
+  template: `
+    <div class="kl-wrap" style="position:relative;width:100%;height:100%;min-height:0" @wheel.stop>
+      <div ref="elRef" style="width:100%;height:100%;min-height:0"></div>
+      <kline-draw-bar :ctrl="drawCtrl" />
+      <div v-if="activeMarker && activeMarker.events && activeMarker.events.length" class="kl-ev-pop" @click.stop>
+        <div class="kl-ev-head">
+          <span class="ft-mono">{{ activeMarker.time }}</span>
+          <span v-if="activeMarker.anomaly" class="kl-ev-anom">异动催化</span>
+          <span class="hint ft-mono" style="margin-left:auto">{{ activeMarker.events.length }} 条</span>
+          <button v-if="pinnedMarker" type="button" class="kl-ev-x" @click="pinnedMarker = false; activeMarker = null">×</button>
+        </div>
+        <div v-for="ev in activeMarker.events" :key="ev.id" class="kl-ev-row" @click="onPickClusterEvent(ev)">
+          <span class="kl-ev-dot" :style="{ background: ev.sentiment === 'bullish' ? 'var(--up)' : (ev.sentiment === 'bearish' ? 'var(--down)' : '#3b82f6') }"></span>
+          <span class="kl-ev-ttl">{{ ev.title }}</span>
+        </div>
+      </div>
+      <div class="kl-zoom-tools">
+        <button type="button" class="kl-z-btn" title="放大" aria-label="放大" @click.stop="zoomChart(0.72)">+</button>
+        <button type="button" class="kl-z-btn" title="缩小" aria-label="缩小" @click.stop="zoomChart(1.38)">−</button>
+        <button type="button" class="kl-z-btn" style="width:auto;padding:0 5px;font-size:10px" title="还原缩放视图" aria-label="还原缩放视图" @click.stop="resetZoom">1:1</button>
+      </div>
+    </div>
+  `,
 }
 
 const SectorTreemap = {
   props: {
     items: { type: Array, default: () => [] },
+    config: { type: Object, default: () => ({}) },
     theme: { type: String, default: 'light' },
     height: { type: String, default: '100%' },
   },
@@ -14082,8 +16676,23 @@ const SectorTreemap = {
     let ro = null
     let rafId = 0
 
-    function pctColor(pct) {
-      const p = Number(pct) || 0
+    function metricColor(val, mode) {
+      const isCn = marketColorStore.isCn
+      let p = Number(val) || 0
+      if (mode === 'net_inflow') {
+        // Normalize net inflow (in 100M RMB) to pct-equivalent intensity buckets
+        const yi = p / 1e8
+        p = yi >= 20 ? 3.5 : (yi >= 5 ? 1.5 : (yi > 0 ? 0.5 : (yi <= -20 ? -3.5 : (yi <= -5 ? -1.5 : (yi < 0 ? -0.5 : 0)))))
+      }
+      if (isCn) {
+        if (p >= 3) return '#be123c'
+        if (p >= 1) return '#e11d48'
+        if (p > 0) return '#f43f5e'
+        if (p <= -3) return '#047857'
+        if (p <= -1) return '#059669'
+        if (p < 0) return '#10b981'
+        return '#64748b'
+      }
       if (p >= 3) return '#059669'
       if (p >= 1) return '#10b981'
       if (p > 0) return '#34d399'
@@ -14102,18 +16711,42 @@ const SectorTreemap = {
           if (p && p.data && p.data.raw) emit('pick', p.data.raw)
         })
       }
-      const data = (props.items || []).map((it) => ({
-        name: it.name,
-        value: Math.max(1, Number(it.mkt_cap) || 1),
-        pct: it.pct,
-        inflow: it.net_inflow,
-        raw: it,
-        itemStyle: {
-          color: pctColor(it.pct),
-          borderColor: props.theme === 'dark' ? '#0b0f17' : '#ffffff',
-          borderWidth: 1,
-        },
-      }))
+      const cfg = props.config || {}
+      const sizeBy = cfg.sizeBy || 'mkt_cap'
+      const colorBy = cfg.colorBy || 'pct'
+      const filterMode = cfg.filterMode || 'all'
+      const labelMode = cfg.labelMode || 'pct'
+      const lim = Math.max(4, Math.min(60, Number(cfg.limit) || 36))
+
+      let src = (props.items || []).slice()
+      if (filterMode === 'up') src = src.filter((x) => (Number(x.pct) || 0) > 0)
+      else if (filterMode === 'down') src = src.filter((x) => (Number(x.pct) || 0) < 0)
+      if (sizeBy === 'amount') src.sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0))
+      else if (sizeBy === 'net_inflow') src.sort((a, b) => Math.abs(Number(b.net_inflow) || 0) - Math.abs(Number(a.net_inflow) || 0))
+      src = src.slice(0, lim)
+
+      const data = src.map((it) => {
+        let val = 1
+        if (sizeBy === 'equal') val = 1
+        else if (sizeBy === 'amount') val = Math.max(1, Number(it.amount) || 1)
+        else if (sizeBy === 'net_inflow') val = Math.max(1, Math.abs(Number(it.net_inflow) || 0) || Math.max(1, Number(it.amount) || 1) * 0.01)
+        else val = Math.max(1, Number(it.mkt_cap) || 1)
+        const cVal = colorBy === 'net_inflow' && it.net_inflow != null ? it.net_inflow : it.pct
+        const cMode = colorBy === 'net_inflow' && it.net_inflow != null ? 'net_inflow' : 'pct'
+        return {
+          name: it.name,
+          value: val,
+          pct: it.pct,
+          inflow: it.net_inflow,
+          raw: it,
+          itemStyle: {
+            color: metricColor(cVal, cMode),
+            borderColor: props.theme === 'dark' ? '#131924' : '#ffffff',
+            borderWidth: 1.2,
+            borderRadius: 3,
+          },
+        }
+      })
       inst.setOption({
         animationDurationUpdate: 180,
         tooltip: {
@@ -14129,13 +16762,13 @@ const SectorTreemap = {
               lines.push(`主力净流: ${inf >= 0 ? '+' : ''}${inf.toFixed(2)}亿`)
             }
             if ((raw.up_count || 0) + (raw.down_count || 0) > 0) {
-              lines.push(`涨跌家数: ${raw.up_count || 0}涨 / ${raw.down_count || 0}跌`)
+              lines.push(`涨跌家数: ${raw.up_count || 0} / ${raw.down_count || 0}`)
             } else if (raw.stock_count > 0) {
-              lines.push(`成分股: ${raw.stock_count}只`)
+              lines.push(`成分股: ${raw.stock_count}`)
             }
             if (raw.lead_stock) {
               const lp = Number(raw.lead_pct || 0)
-              lines.push(`领涨: ${raw.lead_stock} (${lp >= 0 ? '+' : ''}${lp.toFixed(2)}%)`)
+              lines.push(`领涨: ${raw.lead_stock} ${lp >= 0 ? '+' : ''}${lp.toFixed(2)}%`)
             }
             return lines.join('<br/>')
           },
@@ -14151,13 +16784,22 @@ const SectorTreemap = {
             color: '#fff',
             fontSize: el.clientWidth < 320 || el.clientHeight < 180 ? 9.5 : 11,
             formatter(p) {
+              const raw = (p.data && p.data.raw) || {}
+              if (labelMode === 'inflow' && raw.net_inflow != null && Number.isFinite(Number(raw.net_inflow))) {
+                const inf = Number(raw.net_inflow) / 1e8
+                return `${p.name}\n${inf >= 0 ? '+' : ''}${inf.toFixed(1)}亿`
+              }
+              if (labelMode === 'lead' && raw.lead_stock) {
+                const lp = Number(raw.lead_pct || 0)
+                return `${p.name}\n${raw.lead_stock} ${lp >= 0 ? '+' : ''}${lp.toFixed(1)}%`
+              }
               const pct = Number((p.data && p.data.pct) || 0)
               return `${p.name}\n${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`
             },
           },
           data,
         }],
-      })
+      }, { notMerge: true })
     }
 
     onMounted(() => {
@@ -14179,7 +16821,7 @@ const SectorTreemap = {
         }
       })
     })
-    watch(() => [props.items, props.theme], () => nextTick(draw))
+    watch(() => [props.items, props.config, props.theme, marketColorStore.scheme], () => nextTick(draw), { deep: true })
     onBeforeUnmount(() => {
       if (rafId) cancelAnimationFrame(rafId)
       if (ro) ro.disconnect()
@@ -14572,10 +17214,9 @@ const EntityNetworkGraph = {
             const ns = Number(r.net_sentiment) || 0
             const nsTxt = (ns > 0 ? '+' : '') + ns.toFixed(2)
             const nsCol = sentimentColor(ns)
-            return `<div style="font-weight:700;margin-bottom:3px">${esc(r.canonical_name)} <span style="font-weight:500;font-size:10px;opacity:.75">[${esc(r.entity_type || 'ORG')}]</span></div>`
-              + `<div>提及次数：<b>${r.mentions || 0}</b>（多 ${r.bullish || 0} / 中 ${r.neutral || 0} / 空 ${r.bearish || 0}）</div>`
-              + `<div>净情绪：<b style="color:${nsCol}">${nsTxt}</b></div>`
-              + `<div style="margin-top:3px;font-size:10px;opacity:.7">点击查看实体详情档案</div>`
+            return `<div style="font-weight:700;margin-bottom:3px">${esc(r.canonical_name)}</div>`
+              + `<div>提及 <b>${r.mentions || 0}</b> · 多 ${r.bullish || 0} / 中 ${r.neutral || 0} / 空 ${r.bearish || 0}</div>`
+              + `<div>净情绪 <b style="color:${nsCol}">${nsTxt}</b></div>`
           },
         },
         series: [{
@@ -14597,7 +17238,7 @@ const EntityNetworkGraph = {
             scale: 1.18,
             lineStyle: {
               width: 2.6,
-              color: '#3b82f6',
+              color: '#007aff',
               opacity: 0.95,
             },
           },
@@ -14670,9 +17311,8 @@ const EntityNetworkGraph = {
     <div style="position:relative;width:100%;height:100%">
       <div ref="elRef" style="width:100%;height:100%"></div>
       <div v-if="isRoamed" class="ep-graph-tools">
-        <button type="button" class="ep-mini-btn" @click.stop="resetView" title="重置缩放与位置">重置视角</button>
+        <button type="button" class="ep-mini-btn" @click.stop="resetView">重置视角</button>
       </div>
-      <div class="ep-graph-hint">滚轮缩放 · 悬停高亮关联 · 点击看档案</div>
     </div>
   `,
 }
@@ -14825,20 +17465,24 @@ const FreeGrid = {
       }
     })
 
+    const lastHud = ref('')
+    function updateHud(val) {
+      if (!val) return
+      lastHud.value = `${val.mode === 'drag' ? '移动' : '缩放'} · ${val.title} · X:${val.x} Y:${val.y} · ${val.w}/${props.cols}列 × ${val.h}行`
+    }
+
     function itemStyle(it) {
       if (props.maximizedId && props.maximizedId === it.id) return {}
       if (active.value && active.value.id === it.id) {
         return {
-          left: active.value.left + 'px',
-          top: active.value.top + 'px',
+          transform: `translate3d(${active.value.left}px, ${active.value.top}px, 0)`,
           width: active.value.width + 'px',
           height: active.value.height + 'px',
         }
       }
       const p = itemPx(it)
       return {
-        left: p.left + 'px',
-        top: p.top + 'px',
+        transform: `translate3d(${p.left}px, ${p.top}px, 0)`,
         width: p.width + 'px',
         height: p.height + 'px',
       }
@@ -14848,8 +17492,7 @@ const FreeGrid = {
       if (!active.value) return null
       const p = itemPx(active.value)
       return {
-        left: p.left + 'px',
-        top: p.top + 'px',
+        transform: `translate3d(${p.left}px, ${p.top}px, 0)`,
         width: p.width + 'px',
         height: p.height + 'px',
       }
@@ -14873,20 +17516,26 @@ const FreeGrid = {
         left: orig.left, top: orig.top, width: orig.width, height: orig.height,
         x: it.x, y: it.y, w: it.w, h: it.h,
       }
+      updateHud(active.value)
 
-      function onMove(ev) {
+      let moveRaf = 0
+      let pendingEv = null
+      function flushMove() {
+        moveRaf = 0
+        const ev = pendingEv
+        if (!ev || !active.value) return
         const dx = ev.clientX - startX
         const dy = ev.clientY - startY
         const nextLeft = Math.max(0, Math.min(Math.max(0, canvasW.value - orig.width), orig.left + dx))
         const nextTop = Math.max(0, orig.top + dy)
         const gx = Math.max(0, Math.min(props.cols - it.w, Math.round(nextLeft / (cw + g))))
         const gy = Math.max(0, Math.round(nextTop / (rh + g)))
-        if (active.value) {
-          active.value.left = nextLeft
-          active.value.top = nextTop
-          active.value.x = gx
-          active.value.y = gy
-        }
+        const gridChanged = gx !== active.value.x || gy !== active.value.y
+        active.value.left = nextLeft
+        active.value.top = nextTop
+        active.value.x = gx
+        active.value.y = gy
+        if (gridChanged) updateHud(active.value)
         if (gx !== it.x || gy !== it.y) {
           it.x = gx
           it.y = gy
@@ -14894,7 +17543,16 @@ const FreeGrid = {
         }
       }
 
+      function onMove(ev) {
+        pendingEv = ev
+        if (!moveRaf) moveRaf = requestAnimationFrame(flushMove)
+      }
+
       function onUp() {
+        if (moveRaf) {
+          cancelAnimationFrame(moveRaf)
+          moveRaf = 0
+        }
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onUp)
         window.removeEventListener('pointercancel', onUp)
@@ -14932,8 +17590,14 @@ const FreeGrid = {
         left: orig.left, top: orig.top, width: orig.width, height: orig.height,
         x: it.x, y: it.y, w: it.w, h: it.h,
       }
+      updateHud(active.value)
 
-      function onMove(ev) {
+      let moveRaf = 0
+      let pendingEv = null
+      function flushMove() {
+        moveRaf = 0
+        const ev = pendingEv
+        if (!ev || !active.value) return
         const dx = ev.clientX - startX
         const dy = ev.clientY - startY
         let nextLeft = orig.left
@@ -14959,14 +17623,14 @@ const FreeGrid = {
           gh = Math.max(minH, Math.round((nextHpx + g) / (rh + g)))
         }
 
-        if (active.value) {
-          active.value.left = nextLeft
-          active.value.width = nextWpx
-          active.value.height = nextHpx
-          active.value.x = gx
-          active.value.w = gw
-          active.value.h = gh
-        }
+        const gridChanged = gx !== active.value.x || gw !== active.value.w || gh !== active.value.h
+        active.value.left = nextLeft
+        active.value.width = nextWpx
+        active.value.height = nextHpx
+        active.value.x = gx
+        active.value.w = gw
+        active.value.h = gh
+        if (gridChanged) updateHud(active.value)
         if (gx !== it.x || gw !== it.w || gh !== it.h) {
           it.x = gx
           it.w = gw
@@ -14975,7 +17639,16 @@ const FreeGrid = {
         }
       }
 
+      function onMove(ev) {
+        pendingEv = ev
+        if (!moveRaf) moveRaf = requestAnimationFrame(flushMove)
+      }
+
       function onUp() {
+        if (moveRaf) {
+          cancelAnimationFrame(moveRaf)
+          moveRaf = 0
+        }
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onUp)
         window.removeEventListener('pointercancel', onUp)
@@ -15021,13 +17694,6 @@ const FreeGrid = {
       if (ro) ro.disconnect()
       window.removeEventListener('keydown', onKeyEsc)
     })
-
-    const lastHud = ref('')
-    watch(active, (val) => {
-      if (val) {
-        lastHud.value = `${val.mode === 'drag' ? '移动' : '缩放'} · ${val.title} · X:${val.x} Y:${val.y} · ${val.w}/${props.cols}列 × ${val.h}行`
-      }
-    }, { deep: true })
 
     return {
       canvasRef, active, lastHud, canvasStyle, ghostStyle, itemStyle,

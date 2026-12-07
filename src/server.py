@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import io
 import json
 import os
@@ -18,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import activation as activation_mod
 import agent as agent_mod
 import api_tool as api_mod
 import attach as attach_mod
@@ -35,6 +37,7 @@ import embed as embed_mod
 import unified_db as udb_mod
 import web_search_tool as web_search_mod
 import widget_tool as widget_mod
+import widget_runtime as widget_rt_mod
 
 APP_TITLE = "O2"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -191,6 +194,8 @@ class State:
         self.config = cfg_mod.Config(os.path.join(self.base, "config.json"))
         self.lock = threading.Lock()
         self.rebuilding = False
+        self.managed_docs_dir = os.path.join(self.base, "data", "docs")
+        os.makedirs(self.managed_docs_dir, exist_ok=True)
         self.src_root = self._guess_src()
         self.news = news_mod.NewsManager(self.db_path, self.config)
         self.news.start_background()
@@ -199,6 +204,7 @@ class State:
             self.config,
             news_mgr=self.news,
         )
+        self.market.start_background()
         self.quant = quant_mod.QuantManager(
             self.base,
             self.db_path,
@@ -206,10 +212,24 @@ class State:
             market_mgr=self.market,
         )
         self.widgets = widget_mod.WidgetStore(os.path.join(self.base, "data", "widgets.json"))
+        self.widget_scheduler = widget_rt_mod.WidgetScheduler(
+            self.widgets,
+            self.widget_ctx,
+            interval_sec=180.0,
+            pinned_ids_fn=lambda: widget_mod.list_pinned_widget_ids(self.config),
+            on_refreshed=lambda rec: widget_mod.sync_widget_to_dashboard(self.config, rec),
+        )
+        self.widget_scheduler.start()
         catalog_mod.init(os.path.join(self.base, "build"))
         threading.Thread(target=catalog_mod.refresh, daemon=True).start()
+        if activation_mod.is_active(self.config.data):
+            threading.Thread(
+                target=activation_mod.refresh_silent,
+                args=(self.config.data,),
+                daemon=True,
+            ).start()
         try:
-            with self.con() as con:
+            with self.db() as con:
                 build_mod.ensure_schema(con)
                 embed_mod.ensure_schema(con)
         except sqlite3.Error:
@@ -224,22 +244,27 @@ class State:
                 target=embed_mod.start_job, args=(self.config, self.db_path), daemon=True
             ).start()
 
+    def widget_ctx(self) -> widget_rt_mod.WidgetContext:
+        return widget_rt_mod.WidgetContext(
+            cfg=self.config,
+            market_engine=self.market,
+            news_engine=self.news,
+            db_path=self.db_path,
+        )
+
     def _guess_src(self) -> str:
-        saved = os.path.join(self.base, "config.json")
-        try:
-            with open(saved, encoding="utf-8") as f:
-                p = json.load(f).get("src_root")
-                if p and os.path.isdir(p):
-                    return p
-        except (OSError, ValueError):
-            pass
-        cand = os.path.join(self.base, "docs")
-        if os.path.isdir(cand):
-            return cand
-        return cand
+        p = (self.config.data or {}).get("src_root") if hasattr(self, "config") else ""
+        if p and os.path.isdir(p):
+            return p
+        managed = os.path.join(self.base, "data", "docs")
+        os.makedirs(managed, exist_ok=True)
+        return managed
 
     def con(self) -> sqlite3.Connection:
         return udb_mod.connect(self.db_path, readonly=False)
+
+    def db(self):
+        return udb_mod.borrow(self.db_path, readonly=False)
 
     def doc_path(self, rel_path: str, abs_path: str) -> str:
         rel = (rel_path or "").replace("/", os.sep).replace("\\", os.sep).lstrip("\\/")
@@ -261,6 +286,49 @@ STATE = State()
 _PAGE_CACHE: OrderedDict[tuple, bytes] = OrderedDict()
 _PAGE_CACHE_LOCK = threading.Lock()
 _PAGE_CACHE_MAX = 80
+
+_STATIC_CACHE: OrderedDict[str, tuple[int, int, str, bytes, bytes | None]] = OrderedDict()
+_STATIC_CACHE_LOCK = threading.Lock()
+_STATIC_CACHE_MAX = 64
+_CHATS_LOCK = threading.Lock()
+_CHATS_CACHE: tuple[str, int, int, list, str] | None = None
+_COMPRESSIBLE_CTYPES = (
+    "application/javascript",
+    "application/json",
+    "text/",
+    "image/svg+xml",
+)
+
+
+def _is_compressible(ctype: str) -> bool:
+    ct = (ctype or "").lower()
+    return any(ct.startswith(p) for p in _COMPRESSIBLE_CTYPES)
+
+
+def _static_read_cached(cand: str, ctype: str, want_gz: bool = False) -> tuple[bytes, bytes | None, str]:
+    st = os.stat(cand)
+    mtime_ns = st.st_mtime_ns
+    size = st.st_size
+    etag = f'W/"{mtime_ns:x}-{size:x}"'
+    with _STATIC_CACHE_LOCK:
+        hit = _STATIC_CACHE.get(cand)
+        if hit and hit[0] == mtime_ns and hit[1] == size:
+            _STATIC_CACHE.move_to_end(cand)
+            if not want_gz or hit[4] is not None or len(hit[3]) < 1024 or not _is_compressible(ctype):
+                return hit[3], hit[4], hit[2]
+            raw = hit[3]
+            gz = gzip.compress(raw, compresslevel=5)
+            _STATIC_CACHE[cand] = (mtime_ns, size, etag, raw, gz)
+            return raw, gz, etag
+    with open(cand, "rb") as f:
+        raw = f.read()
+    gz = gzip.compress(raw, compresslevel=5) if (want_gz and len(raw) >= 1024 and _is_compressible(ctype)) else None
+    with _STATIC_CACHE_LOCK:
+        _STATIC_CACHE[cand] = (mtime_ns, size, etag, raw, gz)
+        _STATIC_CACHE.move_to_end(cand)
+        while len(_STATIC_CACHE) > _STATIC_CACHE_MAX:
+            _STATIC_CACHE.popitem(last=False)
+    return raw, gz, etag
 
 
 def _page_cache_get(key: tuple) -> bytes | None:
@@ -302,19 +370,55 @@ def _pixmap_to_jpeg(pix) -> bytes:
 class Handler(BaseHTTPRequestHandler):
     server_version = "O2/1.0"
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
+    timeout = 45
 
     def log_message(self, fmt: str, *args) -> None:
         if os.environ.get("O2_DEBUG"):
             super().log_message(fmt, *args)
 
+    def _is_loopback(self) -> bool:
+        addr = self.client_address[0] if self.client_address else ""
+        return addr in ("127.0.0.1", "::1", "localhost")
+
+    def _accepts_gzip(self) -> bool:
+        # 本机回环带宽数 GB/s，跳过昂贵的实时 gzip 压缩/解压开销
+        if self._is_loopback():
+            return False
+        ae = self.headers.get("Accept-Encoding") or ""
+        return "gzip" in ae.lower()
+
     def _send(self, code: int, body: bytes, ctype: str = "application/json; charset=utf-8",
-              cache: bool = False) -> None:
+              cache: bool = False, etag: str | None = None,
+              gz_body: bytes | None = None, cache_control: str | None = None) -> None:
+        if etag and self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_control or "no-cache")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        use_gz = False
+        payload = body
+        if self._accepts_gzip() and _is_compressible(ctype) and len(body) >= 1024:
+            if gz_body is not None:
+                payload = gz_body
+                use_gz = True
+            else:
+                payload = gzip.compress(body, compresslevel=5)
+                use_gz = True
         self.send_response(code)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")
+        if use_gz:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        if etag:
+            self.send_header("ETag", etag)
+        self.send_header("Content-Length", str(len(payload)))
+        cc = cache_control if cache_control is not None else ("private, max-age=86400" if cache else "no-store")
+        self.send_header("Cache-Control", cc)
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(payload)
 
     def _json(self, obj, code: int = 200) -> None:
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
@@ -353,10 +457,12 @@ class Handler(BaseHTTPRequestHandler):
             }.get(ext, "application/octet-stream")
             return self._serve_static(rel, ctype)
         if path == "/api/facets":
-            with STATE.con() as con:
+            with STATE.db() as con:
                 return self._json(search_mod.facets(con))
         if path == "/api/stats":
             return self._stats()
+        if path == "/api/usage/summary":
+            return self._usage_summary(qs)
         if path == "/api/config":
             return self._config()
         if path == "/api/docs":
@@ -365,7 +471,7 @@ class Handler(BaseHTTPRequestHandler):
             folder = (qs.get("folder") or [""])[0]
             doc_type = (qs.get("doc_type") or [""])[0]
             q_filter = (qs.get("q") or [""])[0]
-            with STATE.con() as con:
+            with STATE.db() as con:
                 return self._json(
                     search_mod.list_docs(
                         con, dept=dept, project=project,
@@ -426,30 +532,52 @@ class Handler(BaseHTTPRequestHandler):
             return self._market_search(qs)
         if path == "/api/market/watchlist":
             return self._market_watchlist_get()
+        if path == "/api/market/drawings":
+            return self._market_drawings_get(qs)
         if path == "/api/market/quant":
             return self._market_quant(qs)
+        if path == "/api/data_hub/health":
+            return self._data_hub_health()
+        if path == "/api/data_hub/schemas":
+            return self._data_hub_schemas()
+        if path == "/api/data_hub/context":
+            return self._data_hub_context(qs)
+        if path == "/api/data_hub/fundamentals":
+            return self._data_hub_fundamentals(qs)
+        if path == "/api/data_hub/moneyflow":
+            return self._data_hub_moneyflow(qs)
+        if path == "/api/data_hub/announcements":
+            return self._data_hub_announcements(qs)
+        if path == "/api/data_hub/quality":
+            return self._data_hub_quality()
         if path == "/api/quant/status":
             return self._quant_status(qs)
         if path == "/api/quant/sync/active":
             return self._quant_sync_active()
+        if path == "/api/quant/auto_sync":
+            return self._quant_auto_sync_get()
         if path == "/api/quant/factors":
             return self._quant_factors()
         if path == "/api/quant/leaderboard":
             return self._quant_leaderboard(qs)
         if path == "/api/quant/symbols":
             return self._quant_symbols()
+        if path == "/api/quant/bars":
+            return self._quant_bars(qs)
         if path == "/api/quant/jobs":
             return self._quant_jobs(qs)
         if path.startswith("/api/quant/job/"):
             return self._quant_job_detail(path.rsplit("/", 1)[1])
         if path == "/api/widgets":
             return self._widgets_list()
+        if path == "/api/widgets/sdk":
+            return self._widgets_sdk()
         if path.startswith("/api/doc/"):
             try:
                 did = int(path.rsplit("/", 1)[1])
             except ValueError:
                 return self._err("doc id 无效")
-            with STATE.con() as con:
+            with STATE.db() as con:
                 doc = search_mod.get_doc(con, did)
             if not doc:
                 return self._err("未找到该文件", 404)
@@ -464,12 +592,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._chat_title()
         if u.path == "/api/config":
             return self._save_config()
+        if u.path == "/api/activation/verify":
+            return self._activation_verify()
+        if u.path == "/api/activation/clear":
+            return self._activation_clear()
         if u.path == "/api/open":
             return self._open_file()
         if u.path == "/api/rebuild":
             return self._rebuild()
         if u.path == "/api/docs/parse":
             return self._docs_parse()
+        if u.path == "/api/docs/cancel":
+            return self._docs_cancel()
         if u.path == "/api/docs/commit":
             return self._docs_commit()
         if u.path == "/api/docs/status":
@@ -486,6 +620,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._folders_delete()
         if u.path == "/api/kb":
             return self._kb_set()
+        if u.path == "/api/kb/clear":
+            return self._kb_clear()
         if u.path == "/api/folders/move":
             return self._folders_move()
         if u.path == "/api/attach":
@@ -544,12 +680,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._market_layout_save()
         if u.path == "/api/market/watchlist":
             return self._market_watchlist_post()
+        if u.path == "/api/market/drawings":
+            return self._market_drawings_post()
         if u.path == "/api/market/test_proxy":
             return self._market_test_proxy()
+        if u.path == "/api/data_hub/reset_breakers":
+            return self._data_hub_reset_breakers()
         if u.path == "/api/quant/sync":
             return self._quant_sync()
+        if u.path == "/api/quant/sync/incremental":
+            return self._quant_sync_incremental()
         if u.path == "/api/quant/sync/stop":
             return self._quant_sync_stop()
+        if u.path == "/api/quant/auto_sync":
+            return self._quant_auto_sync_post()
         if u.path == "/api/quant/factor_eval":
             return self._quant_factor_eval()
         if u.path == "/api/quant/backtest":
@@ -564,6 +708,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._quant_job_delete()
         if u.path == "/api/widgets/save":
             return self._widgets_save()
+        if u.path == "/api/widgets/run":
+            return self._widgets_run()
         if u.path == "/api/widgets/delete":
             return self._widgets_delete()
         if u.path == "/api/widgets/topic_board":
@@ -579,14 +725,28 @@ class Handler(BaseHTTPRequestHandler):
             if not cand.startswith(os.path.normpath(base)):
                 continue
             if os.path.isfile(cand):
-                with open(cand, "rb") as f:
-                    return self._send(200, f.read(), ctype)
+                cc = "public, max-age=604800" if rel.startswith("vendor/") else "no-cache"
+                try:
+                    st = os.stat(cand)
+                    etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
+                    if self.headers.get("If-None-Match") == etag:
+                        self.send_response(304)
+                        self.send_header("ETag", etag)
+                        self.send_header("Cache-Control", cc)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    raw, gz, etag = _static_read_cached(cand, ctype, want_gz=self._accepts_gzip())
+                except OSError:
+                    break
+                # 字体与 vendor 静态资源允许长期缓存；主入口用 ETag 强校验（304 零传输）
+                return self._send(200, raw, ctype, etag=etag, gz_body=gz, cache_control=cc)
         self._send(404, f"{rel} 不存在".encode("utf-8"), "text/plain; charset=utf-8")
 
     def _stats(self) -> None:
         out = {"docs": 0, "chunks": 0, "built_at": "", "src_root": STATE.src_root}
         try:
-            with STATE.con() as con:
+            with STATE.db() as con:
                 out["docs"] = con.execute("SELECT COUNT(*) FROM docs").fetchone()[0]
                 out["chunks"] = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
                 row = con.execute("SELECT v FROM meta WHERE k='built_at'").fetchone()
@@ -608,7 +768,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._err("参数无效")
         zoom = max(1.0, min(zoom, 2.0))
 
-        with STATE.con() as con:
+        with STATE.db() as con:
             row = con.execute(
                 "SELECT rel_path, abs_path FROM docs WHERE id=?", (doc_id,)
             ).fetchone()
@@ -682,9 +842,12 @@ class Handler(BaseHTTPRequestHandler):
                 pix = page.get_pixmap(
                     matrix=pymupdf.Matrix(zoom, zoom),
                     colorspace=pymupdf.csRGB,
-                    alpha=True,
+                    alpha=False,
                 )
-                data = _pixmap_to_jpeg(pix)
+                try:
+                    data = pix.tobytes("jpeg", jpg_quality=78)
+                except TypeError:
+                    data = _pixmap_to_jpeg(pix)
         except Exception as e:                  # noqa: BLE001
             return self._err(f"渲染失败: {e}", 500)
 
@@ -692,7 +855,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, data, "image/jpeg", cache=True)
 
     def _kb_list(self) -> None:
-        with STATE.con() as con:
+        with STATE.db() as con:
             build_mod.ensure_schema(con)
             return self._json({"disabled": search_mod.kb_disabled(con)})
 
@@ -729,7 +892,7 @@ class Handler(BaseHTTPRequestHandler):
                     limit = n
             except ValueError:
                 limit = None
-        with STATE.con() as con:
+        with STATE.db() as con:
             rs = search_mod.search(
                 con, q,
                 dept=g("dept"), status=g("status"), category=g("category"),
@@ -750,6 +913,8 @@ class Handler(BaseHTTPRequestHandler):
         provider_id = (body.get("provider_id") or "").strip()
         raw_ws = body.get("web_search")
         web_search = None if raw_ws is None else bool(raw_ws)
+        raw_bw_ctx = body.get("browser_context")
+        browser_context = raw_bw_ctx if isinstance(raw_bw_ctx, dict) else None
         if not isinstance(messages, list) or not messages:
             return self._err("消息为空")
         if not isinstance(prior_sources, list):
@@ -777,9 +942,7 @@ class Handler(BaseHTTPRequestHandler):
                 if closed:
                     return False
                 try:
-                    self.wfile.write(f"{len(data):X}\r\n".encode("ascii"))
-                    self.wfile.write(data)
-                    self.wfile.write(b"\r\n")
+                    self.wfile.write(f"{len(data):X}\r\n".encode("ascii") + data + b"\r\n")
                     self.wfile.flush()
                     return True
                 except (BrokenPipeError, ConnectionResetError, OSError):
@@ -796,10 +959,12 @@ class Handler(BaseHTTPRequestHandler):
                     effort=effort or None,
                     provider_id=provider_id or None,
                     web_search=web_search,
+                    browser_context=browser_context,
                     news_mgr=STATE.news,
                     market_mgr=STATE.market,
                     quant_mgr=STATE.quant,
                     widget_store=STATE.widgets,
+                    widget_ctx=STATE.widget_ctx(),
                 )
             finally:
                 con.close()
@@ -828,8 +993,20 @@ class Handler(BaseHTTPRequestHandler):
             STATE.config, question, answer,
             provider_id=provider_id or None,
             model=model or None,
+            db_path=STATE.db_path,
         )
         return self._json({"title": title, "summarized": bool(summarized)})
+
+    def _usage_summary(self, qs: dict) -> None:
+        try:
+            hours = max(1, min(24 * 90, int((qs.get("hours") or ["24"])[0] or 24)))
+        except (TypeError, ValueError):
+            hours = 24
+        try:
+            limit = max(1, min(200, int((qs.get("limit") or ["30"])[0] or 30)))
+        except (TypeError, ValueError):
+            limit = 30
+        return self._json(udb_mod.query_llm_usage_summary(STATE.db_path, hours=hours, limit_recent=limit))
 
     def _config(self) -> None:
         d = dict(STATE.config.data)
@@ -842,7 +1019,15 @@ class Handler(BaseHTTPRequestHandler):
             for pid, spec in prov_mod.PRESETS.items()
         ]
         d["api_key_set"] = prov_mod.any_key(STATE.config.data)
-        d["paddle_token_set"] = bool(d.get("paddle_token"))
+        d["activation_url"] = activation_mod.normalize_url(d.get("activation_url") or "")
+        d["activation_code"] = ""
+        d["activation_code_set"] = bool((STATE.config.data.get("activation_code") or "").strip())
+        d["activation_active"] = activation_mod.is_active(STATE.config.data)
+        d["activation_meta"] = activation_mod.get_meta(STATE.config.data)
+        d["paddle_via_cloud"] = activation_mod.ocr_enabled(STATE.config.data)
+        d["embed_via_cloud"] = activation_mod.embed_enabled(STATE.config.data)
+        d["web_search_via_cloud"] = activation_mod.web_search_enabled(STATE.config.data)
+        d["paddle_token_set"] = bool(d.get("paddle_token") or d["paddle_via_cloud"])
         d["web_search_api_key_set"] = bool(d.get("web_search_api_key"))
         d["web_search_deepseek_ready"] = web_search_mod.deepseek_ready(STATE.config.data)
         d["api_key"] = ""
@@ -854,8 +1039,25 @@ class Handler(BaseHTTPRequestHandler):
             {"id": pid, "name": spec["name"]}
             for pid, spec in embed_mod.PRESETS.items()
         ]
+        web_search_mod.migrate(STATE.config.data)
+        d["search_provider_id"] = STATE.config.data.get("search_provider_id") or "deepseek"
+        d["search_providers"] = [
+            web_search_mod.public_channel(p) for p in (STATE.config.data.get("search_providers") or [])
+        ]
+        d["search_protocols"] = web_search_mod.PROTOCOLS
+        d["search_presets"] = [
+            {
+                "id": pid,
+                "name": spec["name"],
+                "protocol": spec["protocol"],
+                "base_url": spec["base_url"],
+                "requires_key": bool(spec.get("requires_key", True)),
+                "desc": spec.get("desc") or "",
+            }
+            for pid, spec in web_search_mod.PRESETS.items()
+        ]
         d["api_connectors"] = [
-            api_mod.public_connector(c) for c in (d.get("api_connectors") or [])
+            api_mod.public_connector(c) for c in api_mod.merged_connectors(STATE.config.data)
         ]
         d["api_protocols"] = api_mod.PROTOCOLS
         d["api_auth_types"] = api_mod.AUTH_TYPE_LABELS
@@ -934,7 +1136,7 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     def _embed_status(self) -> None:
-        with STATE.con() as con:
+        with STATE.db() as con:
             return self._json(embed_mod.status(STATE.config, con))
 
     def _embed_start(self) -> None:
@@ -944,12 +1146,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(str(e))
         except Exception as e:  # noqa: BLE001
             return self._err(str(e))
-        with STATE.con() as con:
+        with STATE.db() as con:
             return self._json(embed_mod.status(STATE.config, con))
 
     def _embed_stop(self) -> None:
         embed_mod.stop(STATE.config)
-        with STATE.con() as con:
+        with STATE.db() as con:
             return self._json(embed_mod.status(STATE.config, con))
 
     def _embed_models_sync(self) -> None:
@@ -1026,8 +1228,14 @@ class Handler(BaseHTTPRequestHandler):
                     ch["api_key"] = ""
         if "embed_providers" in body or "embed_provider_id" in body or "embed_model" in body or "embed_use" in body:
             embed_mod.merge_save(STATE.config.data, body)
+        if "search_providers" in body or "search_provider_id" in body:
+            web_search_mod.merge_save(STATE.config.data, body)
         if "api_connectors" in body:
             api_mod.merge_save(STATE.config.data, body)
+            try:
+                STATE.market.refresh_hub_providers()
+            except Exception:
+                pass
         if body.get("paddle_token"):
             STATE.config.data["paddle_token"] = body["paddle_token"]
         if body.get("clear_paddle"):
@@ -1043,7 +1251,7 @@ class Handler(BaseHTTPRequestHandler):
         for bool_k in (
             "shell", "browser", "api_call", "web_search", "web_search_read_url",
             "batch_fast_meta", "auto_clean_temp",
-            "news_enabled", "news_auto_translate", "news_local_embed", "news_local_rerank",
+            "news_enabled", "news_auto_translate",
         ):
             if bool_k in body and body[bool_k] is not None:
                 STATE.config.data[bool_k] = bool(body[bool_k])
@@ -1056,15 +1264,19 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         prev_mkt_proxy = str(STATE.config.data.get("market_proxy") or "")
         prev_mkt_mode = str(STATE.config.data.get("market_source_mode") or "auto")
+        prev_ui_lang = str(STATE.config.data.get("ui_language") or "")
         for str_k in (
             "pdf_ocr_mode", "browser_download_mode", "ui_density", "ui_theme",
-            "default_tab", "followup_mode", "web_search_base_url",
+            "ui_language", "default_tab", "followup_mode", "web_search_base_url",
             "news_llm_provider_id", "news_llm_model", "news_rsshub_base",
             "market_proxy", "market_source_mode",
         ):
             if str_k in body and body[str_k] is not None:
                 val = str(body[str_k]).strip()
-                if val or str_k in ("news_llm_provider_id", "news_llm_model", "market_proxy", "web_search_base_url"):
+                if str_k == "ui_language":
+                    low = val.lower()
+                    val = "zh" if low.startswith("zh") else ("en" if low.startswith("en") else "")
+                if val or str_k in ("ui_language", "news_llm_provider_id", "news_llm_model", "market_proxy", "web_search_base_url"):
                     STATE.config.data[str_k] = val
         if (
             str(STATE.config.data.get("market_proxy") or "") != prev_mkt_proxy
@@ -1101,7 +1313,7 @@ class Handler(BaseHTTPRequestHandler):
         if "dashboard_layout" in body and (body["dashboard_layout"] is None or isinstance(body["dashboard_layout"], dict)):
             STATE.config.data["dashboard_layout"] = body["dashboard_layout"]
         if (not prev_news_enabled and STATE.config.data.get("news_enabled")) or (
-            STATE.config.data.get("news_enabled") and (body.get("news_auto_translate") or body.get("news_local_embed"))
+            STATE.config.data.get("news_enabled") and (body.get("news_auto_translate") or str(STATE.config.data.get("ui_language") or "") != prev_ui_lang)
         ):
             STATE.news.wake()
         if "embed_use" in body or "embed_providers" in body or "embed_model" in body:
@@ -1127,21 +1339,57 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({
             "ok": True,
             "llm": STATE.config.enabled,
-            "paddle": bool(STATE.config.data.get("paddle_token")),
+            "paddle": bool(STATE.config.data.get("paddle_token") or activation_mod.ocr_enabled(STATE.config.data)),
             "web_search_deepseek_ready": web_search_mod.deepseek_ready(STATE.config.data),
         })
+
+    def _activation_verify(self) -> None:
+        body = self._body()
+        raw_url = str(body.get("url") if body.get("url") is not None else (STATE.config.data.get("activation_url") or "")).strip()
+        raw_code = str(body.get("code") or "").strip()
+        if not raw_code:
+            existing_url = activation_mod.normalize_url(STATE.config.data.get("activation_url") or "")
+            if activation_mod.normalize_url(raw_url) == existing_url:
+                raw_code = str(STATE.config.data.get("activation_code") or "").strip()
+        try:
+            meta = activation_mod.verify(raw_url, raw_code)
+        except ValueError as e:
+            return self._err(str(e))
+        except Exception as e:  # noqa: BLE001
+            return self._err(f"激活验证失败：{e}")
+        STATE.config.data["activation_url"] = activation_mod.normalize_url(raw_url)
+        STATE.config.data["activation_code"] = raw_code
+        STATE.config.data["activation_meta"] = meta
+        if activation_mod.embed_enabled(STATE.config.data) and meta.get("embed_model"):
+            STATE.config.data["embed_model"] = meta["embed_model"]
+        STATE.config.save()
+        return self._json({
+            "ok": True,
+            "active": True,
+            "url": STATE.config.data["activation_url"],
+            "meta": meta,
+        })
+
+    def _activation_clear(self) -> None:
+        STATE.config.data["activation_url"] = ""
+        STATE.config.data["activation_code"] = ""
+        STATE.config.data["activation_meta"] = {}
+        activation_mod.clear_runtime_state()
+        STATE.config.save()
+        return self._json({"ok": True, "active": False})
 
     def _web_search_test(self) -> None:
         body = self._body()
         query = str(body.get("query") or "DeepSeek").strip()
-        res = web_search_mod.test_connection(STATE.config.data, query=query)
+        provider_id = str(body.get("provider_id") or "").strip()
+        res = web_search_mod.test_connection(STATE.config.data, query=query, provider_id=provider_id)
         return self._json(res)
 
     def _open_file(self) -> None:
         body = self._body()
         did = body.get("doc_id")
         try:
-            with STATE.con() as con:
+            with STATE.db() as con:
                 row = con.execute(
                     "SELECT rel_path, abs_path FROM docs WHERE id=?", (did,)
                 ).fetchone()
@@ -1228,7 +1476,7 @@ class Handler(BaseHTTPRequestHandler):
                 fields[name] = content.decode("utf-8", "replace")
         return files, fields
 
-    def _sse_begin(self):
+    def _sse_begin(self, on_disconnect=None):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
@@ -1240,16 +1488,21 @@ class Handler(BaseHTTPRequestHandler):
 
         def emit(event: dict) -> None:
             data = ("data: " + json.dumps(event, ensure_ascii=False) + "\n\n").encode("utf-8")
+            broken = False
             with lock:
                 if closed["v"]:
                     return
                 try:
-                    self.wfile.write(f"{len(data):X}\r\n".encode("ascii"))
-                    self.wfile.write(data)
-                    self.wfile.write(b"\r\n")
+                    self.wfile.write(f"{len(data):X}\r\n".encode("ascii") + data + b"\r\n")
                     self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     closed["v"] = True
+                    broken = True
+            if broken and on_disconnect:
+                try:
+                    on_disconnect()
+                except Exception:
+                    pass
 
         def finish() -> None:
             with lock:
@@ -1265,6 +1518,13 @@ class Handler(BaseHTTPRequestHandler):
 
         return emit, finish
 
+    def _docs_cancel(self) -> None:
+        body = self._body()
+        batch_id = str(body.get("batch_id") or "").strip()
+        task_id = str(body.get("task_id") or "").strip()
+        n = ingest_mod.cancel_ingest(batch_id=batch_id, task_id=task_id)
+        return self._json({"ok": True, "cancelled": n})
+
     def _docs_parse(self) -> None:
         try:
             files, _fields = self._multipart()
@@ -1276,15 +1536,18 @@ class Handler(BaseHTTPRequestHandler):
         project = str(_fields.get("project") or "").strip()
         folder = str(_fields.get("folder") or "").strip()
         rel_path = str(_fields.get("rel_path") or "").strip()
+        batch_id = str(_fields.get("batch_id") or "").strip()
+        task_id = str(_fields.get("task_id") or "").strip()
         auto_commit = str(_fields.get("auto_commit") or "").strip().lower() in ("1", "true", "yes")
         force_ocr_raw = str(_fields.get("force_ocr") or "").strip().lower()
         force_ocr = True if force_ocr_raw in ("1", "true", "yes") else (False if force_ocr_raw in ("0", "false", "no") else None)
         fast_meta_raw = str(_fields.get("fast_meta") or "").strip().lower()
         fast_meta = True if fast_meta_raw in ("1", "true", "yes") else (False if fast_meta_raw in ("0", "false", "no") else None)
         work_dir = os.path.join(STATE.base, "build")
-        emit, finish = self._sse_begin()
+        cancel_event, unregister_cancel = ingest_mod.register_cancel(batch_id=batch_id, task_id=task_id)
+        emit, finish = self._sse_begin(on_disconnect=cancel_event.set)
         try:
-            with STATE.con() as con:
+            with STATE.db() as con:
                 depts = ingest_mod.existing_depts(con)
             meta = ingest_mod.parse_upload(
                 STATE.config,
@@ -1299,11 +1562,18 @@ class Handler(BaseHTTPRequestHandler):
                 skip_existing=str(_fields.get("skip_existing") or "1").strip() not in ("0", "false", "no"),
                 force_ocr=force_ocr,
                 fast_meta=fast_meta,
+                cancel_event=cancel_event,
             )
             if auto_commit and not meta.get("skipped") and meta.get("tmp_id"):
+                if cancel_event.is_set():
+                    ingest_mod.discard_tmp(work_dir, meta["tmp_id"])
+                    raise ingest_mod.IngestCancelled("已停止导入")
                 if STATE.rebuilding:
                     raise ValueError("正在重建索引，请稍候")
                 emit({"type": "progress", "percent": 94, "message": "正在写入索引库…", "stage": "commit"})
+                if cancel_event.is_set():
+                    ingest_mod.discard_tmp(work_dir, meta["tmp_id"])
+                    raise ingest_mod.IngestCancelled("已停止导入")
                 commit_meta = {
                     "project": meta.get("project") or project or "集团制度库",
                     "folder": meta.get("folder") or folder or "",
@@ -1331,9 +1601,12 @@ class Handler(BaseHTTPRequestHandler):
                 emit({"type": "done", "ok": True, "committed": True, **meta, **committed})
             else:
                 emit({"type": "done", "ok": True, **meta})
+        except ingest_mod.IngestCancelled as e:
+            emit({"type": "error", "cancelled": True, "error": str(e) or "已停止导入"})
         except Exception as e:                       # noqa: BLE001
             emit({"type": "error", "error": str(e)})
         finally:
+            unregister_cancel()
             finish()
 
     def _docs_commit(self) -> None:
@@ -1408,7 +1681,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._err("未选择文档")
         try:
             with STATE.lock:
-                removed = build_mod.delete_documents(STATE.db_path, ids)
+                removed = build_mod.delete_documents(STATE.db_path, ids, managed_root=STATE.managed_docs_dir)
+                with ingest_mod._PARSED_CACHE_LOCK:
+                    ingest_mod._PARSED_CACHE.clear()
         except Exception as e:                       # noqa: BLE001
             return self._err(str(e))
         return self._json({"ok": True, "removed": removed})
@@ -1443,10 +1718,53 @@ class Handler(BaseHTTPRequestHandler):
         force = bool(body.get("force"))
         try:
             with STATE.lock:
-                out = build_mod.delete_folder(STATE.db_path, project, path, force=force)
+                out = build_mod.delete_folder(
+                    STATE.db_path,
+                    project,
+                    path,
+                    force=force,
+                    managed_root=STATE.managed_docs_dir,
+                )
+                with ingest_mod._PARSED_CACHE_LOCK:
+                    ingest_mod._PARSED_CACHE.clear()
         except Exception as e:                       # noqa: BLE001
             return self._err(str(e))
         return self._json(out)
+
+    def _kb_clear(self) -> None:
+        body = self._body()
+        detach_external = body.get("detach_external_src", True) is not False
+        clear_ocr = body.get("clear_ocr_cache", True) is not False
+        try:
+            embed_mod.stop()
+            STATE.config.data["embed_running"] = False
+            with STATE.lock:
+                res = build_mod.clear_knowledge_base(
+                    STATE.db_path,
+                    managed_root=STATE.managed_docs_dir,
+                    clear_managed_files=True,
+                )
+                with ingest_mod._PARSED_CACHE_LOCK:
+                    ingest_mod._PARSED_CACHE.clear()
+                ingest_mod._hash_backfill_done = False
+                cp = _cache_paths(STATE.base)
+                _clean_paths(cp["uploads"])
+                if clear_ocr:
+                    _clean_paths(cp["ocr_cache"])
+                lb = os.path.join(STATE.base, "build", "last_build.json")
+                if os.path.isfile(lb):
+                    try:
+                        os.remove(lb)
+                    except OSError:
+                        pass
+                if detach_external:
+                    os.makedirs(STATE.managed_docs_dir, exist_ok=True)
+                    STATE.src_root = STATE.managed_docs_dir
+                    STATE.config.data["src_root"] = STATE.managed_docs_dir
+                STATE.config.save()
+        except Exception as e:                       # noqa: BLE001
+            return self._err(str(e))
+        return self._json({**res, "src_root": STATE.src_root})
 
     def _folders_move(self) -> None:
         body = self._body()
@@ -1495,7 +1813,13 @@ class Handler(BaseHTTPRequestHandler):
     def _connector_test(self) -> None:
         body = self._body()
         cid = str(body.get("id") or body.get("connector") or "").strip()
-        existing = api_mod.find_connector(STATE.config.data.get("api_connectors") or [], cid)
+        existing = api_mod.find_connector(api_mod.merged_connectors(STATE.config.data), cid)
+        if existing and existing.get("cloud_managed"):
+            out = api_mod.execute_api_call(
+                {"action": "test", "connector": existing["id"], "path": body.get("path") or ""},
+                {"cfg": STATE.config, "timeout_ms": 15000},
+            )
+            return self._json(out)
         if body.get("base_url") or body.get("baseUrl"):
             temp = dict(existing or {})
             temp.update(body)
@@ -1637,26 +1961,32 @@ class Handler(BaseHTTPRequestHandler):
         return os.path.join(d, "chats.json")
 
     def _chats_get(self) -> None:
+        global _CHATS_CACHE
         p = self._chats_path()
         if not os.path.isfile(p):
             return self._json({"ok": True, "chats": [], "active_id": ""})
         try:
-            with STATE.lock:
+            with _CHATS_LOCK:
+                st = os.stat(p)
+                if _CHATS_CACHE and _CHATS_CACHE[0] == p and _CHATS_CACHE[1] == st.st_mtime_ns and _CHATS_CACHE[2] == st.st_size:
+                    return self._json({"ok": True, "chats": _CHATS_CACHE[3], "active_id": _CHATS_CACHE[4]})
                 with open(p, encoding="utf-8") as f:
                     data = json.load(f)
-            if isinstance(data, list):
-                return self._json({"ok": True, "chats": data, "active_id": ""})
-            if isinstance(data, dict):
-                return self._json({
-                    "ok": True,
-                    "chats": data.get("chats") if isinstance(data.get("chats"), list) else [],
-                    "active_id": str(data.get("active_id") or ""),
-                })
+                if isinstance(data, list):
+                    chats_list, active_id = data, ""
+                elif isinstance(data, dict):
+                    chats_list = data.get("chats") if isinstance(data.get("chats"), list) else []
+                    active_id = str(data.get("active_id") or "")
+                else:
+                    chats_list, active_id = [], ""
+                _CHATS_CACHE = (p, st.st_mtime_ns, st.st_size, chats_list, active_id)
+                return self._json({"ok": True, "chats": chats_list, "active_id": active_id})
         except Exception:
             pass
         return self._json({"ok": True, "chats": [], "active_id": ""})
 
     def _chats_save(self) -> None:
+        global _CHATS_CACHE
         body = self._body()
         incoming = body.get("chats")
         replace_all = bool(body.get("replace"))
@@ -1665,16 +1995,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._err("invalid chats")
         p = self._chats_path()
         try:
-            with STATE.lock:
+            with _CHATS_LOCK:
                 existing_list: list[dict] = []
                 if not replace_all and os.path.isfile(p):
                     try:
-                        with open(p, encoding="utf-8") as f:
-                            old_raw = json.load(f)
-                        if isinstance(old_raw, list):
-                            existing_list = old_raw
-                        elif isinstance(old_raw, dict) and isinstance(old_raw.get("chats"), list):
-                            existing_list = old_raw["chats"]
+                        st = os.stat(p)
+                        if _CHATS_CACHE and _CHATS_CACHE[0] == p and _CHATS_CACHE[1] == st.st_mtime_ns and _CHATS_CACHE[2] == st.st_size:
+                            existing_list = _CHATS_CACHE[3]
+                        else:
+                            with open(p, encoding="utf-8") as f:
+                                old_raw = json.load(f)
+                            if isinstance(old_raw, list):
+                                existing_list = old_raw
+                            elif isinstance(old_raw, dict) and isinstance(old_raw.get("chats"), list):
+                                existing_list = old_raw["chats"]
                     except Exception:
                         existing_list = []
                 if replace_all:
@@ -1702,8 +2036,13 @@ class Handler(BaseHTTPRequestHandler):
                         key=lambda x: int(x.get("activeAt") or x.get("updatedAt") or x.get("createdAt") or 0),
                         reverse=True,
                     )[:100]
-                with open(p, "w", encoding="utf-8") as f:
-                    json.dump({"chats": merged, "active_id": active_id}, f, ensure_ascii=False)
+                tmp = f"{p}.tmp.{threading.get_ident()}"
+                payload = json.dumps({"chats": merged, "active_id": active_id}, ensure_ascii=False, separators=(",", ":"))
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(payload)
+                os.replace(tmp, p)
+                st_new = os.stat(p)
+                _CHATS_CACHE = (p, st_new.st_mtime_ns, st_new.st_size, merged, active_id)
             return self._json({"ok": True, "count": len(merged)})
         except Exception as e:
             return self._err(str(e))
@@ -1840,8 +2179,9 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             return self._err("无效新闻 ID")
         fetch_full = bool(body.get("fetch_full"))
+        target_lang = str(body.get("lang") or "").strip()
         try:
-            res = STATE.news.translate_item_full(iid, fetch_full=fetch_full)
+            res = STATE.news.translate_item_full(iid, fetch_full=fetch_full, target_lang=target_lang)
             return self._json(res)
         except Exception as e:
             return self._err(str(e))
@@ -1932,8 +2272,20 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             hours = 24
         force = bool(body.get("force"))
+        dash_widgets = body.get("dashboard_widgets") if isinstance(body.get("dashboard_widgets"), list) else None
+        ws_name = str(body.get("workspace_name") or "").strip()
+        brief_lang = str(body.get("lang") or "").strip()
         try:
-            return self._json(STATE.news.generate_brief(hours=hours, force=force))
+            return self._json(
+                STATE.news.generate_brief(
+                    hours=hours,
+                    force=force,
+                    market_mgr=STATE.market,
+                    dashboard_widgets=dash_widgets,
+                    workspace_name=ws_name,
+                    lang=brief_lang,
+                )
+            )
         except Exception as e:
             return self._err(str(e))
 
@@ -1991,6 +2343,7 @@ class Handler(BaseHTTPRequestHandler):
     def _market_kline(self, qs: dict) -> None:
         secid = (qs.get("secid") or [""])[0]
         interval = (qs.get("interval") or ["1d"])[0]
+        adj = (qs.get("adj") or ["qfq"])[0]
         name = (qs.get("name") or [""])[0]
         force = (qs.get("force") or ["0"])[0] in ("1", "true", "yes")
         try:
@@ -1998,7 +2351,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             limit = 160
         try:
-            return self._json(STATE.market.kline(secid, interval=interval, limit=limit, name=name, force=force))
+            return self._json(STATE.market.kline(secid, interval=interval, limit=limit, name=name, force=force, adj=adj))
         except Exception as e:
             return self._err(str(e))
 
@@ -2068,6 +2421,37 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._err(str(e))
 
+    def _market_drawings_get(self, qs: dict) -> None:
+        secid = (qs.get("secid") or [""])[0].strip()
+        interval = (qs.get("interval") or ["1d"])[0].strip() or "1d"
+        if not secid:
+            return self._json({"ok": True, "secid": "", "interval": interval, "drawings": []})
+        try:
+            items = STATE.market.store.get_drawings(secid, interval=interval)
+            return self._json({"ok": True, "secid": secid, "interval": interval, "drawings": items})
+        except Exception as e:
+            return self._err(str(e))
+
+    def _market_drawings_post(self) -> None:
+        body = self._body()
+        secid = str(body.get("secid") or "").strip()
+        interval = str(body.get("interval") or "1d").strip() or "1d"
+        act = str(body.get("action") or "save").strip().lower()
+        if not secid:
+            return self._err("缺少 secid")
+        try:
+            if act == "clear":
+                owner = str(body.get("owner") or "").strip()
+                items = STATE.market.store.clear_drawings(secid, interval=interval, owner=owner)
+            else:
+                drawings = body.get("drawings")
+                if not isinstance(drawings, list):
+                    return self._err("drawings 必须是数组")
+                items = STATE.market.store.save_drawings(secid, drawings, interval=interval)
+            return self._json({"ok": True, "secid": secid, "interval": interval, "drawings": items})
+        except Exception as e:
+            return self._err(str(e))
+
     def _market_test_proxy(self) -> None:
         body = self._body()
         proxy_override = body.get("proxy")
@@ -2126,11 +2510,31 @@ class Handler(BaseHTTPRequestHandler):
         rng_lbl = (
             f"{body.get('start_date')}~{body.get('end_date') or '今'}"
             if body.get("start_date")
-            else f"{body.get('years') or 3}年"
+            else f"{body.get('years') or 10}年"
         )
-        title = str(body.get("title") or f"数据同步 · {sc_lbl} ({rng_lbl})")
+        title = str(body.get("title") or f"数据同步 · {sc_lbl} · {rng_lbl}")
         try:
-            return self._json(STATE.quant.submit_job("sync_data", title, "O2 Unified DB", body))
+            return self._json(STATE.quant.submit_job("sync_data", title, "Parquet + DuckDB", body))
+        except Exception as e:
+            return self._err(str(e))
+
+    def _quant_sync_incremental(self) -> None:
+        body = self._body()
+        try:
+            return self._json(STATE.quant.trigger_incremental_sync(body))
+        except Exception as e:
+            return self._err(str(e))
+
+    def _quant_auto_sync_get(self) -> None:
+        try:
+            return self._json(STATE.quant.get_auto_sync_config())
+        except Exception as e:
+            return self._err(str(e))
+
+    def _quant_auto_sync_post(self) -> None:
+        body = self._body()
+        try:
+            return self._json(STATE.quant.update_auto_sync_config(body))
         except Exception as e:
             return self._err(str(e))
 
@@ -2157,7 +2561,7 @@ class Handler(BaseHTTPRequestHandler):
         fid = str(body.get("factor_id") or "wq_alpha006").strip()
         cexpr = str(body.get("custom_expr") or "").strip()
         uni = str(body.get("universe") or "hs300").strip()
-        title = str(body.get("title") or f"因子体检 · {cexpr[:28] if cexpr else fid} ({uni})")
+        title = str(body.get("title") or f"因子检验 · {cexpr[:28] if cexpr else fid} · {uni}")
         try:
             return self._json(STATE.quant.submit_job("factor_eval", title, "Alphalens", body))
         except Exception as e:
@@ -2168,7 +2572,18 @@ class Handler(BaseHTTPRequestHandler):
         engine = str(body.get("engine") or "vectorbt").strip().lower()
         strat = str(body.get("strategy") or "dual_ma").strip()
         target = str(body.get("symbol") or body.get("universe") or "hs300").strip()
-        title = str(body.get("title") or f"{'Qlib多因子' if engine == 'qlib' else 'VectorBT'} · {strat} ({target})")
+        strat_names = {
+            "dual_ma": "双均线",
+            "macd_trend": "MACD趋势",
+            "rsi_boll_reversion": "RSI布林",
+            "turtle_breakout": "海龟突破",
+            "etf_momentum_rotation": "动量轮动",
+            "factor_timing": "因子择时",
+            "custom_code": "自定义策略",
+            "qlib_multifactor": "多因子选股",
+        }
+        s_lbl = strat_names.get(strat, strat)
+        title = str(body.get("title") or f"{s_lbl} · {target}")
         try:
             return self._json(STATE.quant.submit_job("backtest", title, engine, body))
         except Exception as e:
@@ -2198,11 +2613,99 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._err(str(e))
 
+    def _quant_bars(self, qs: dict) -> None:
+        sym = (qs.get("symbol") or [""])[0].strip()
+        s_dt = (qs.get("start") or [""])[0].strip()
+        e_dt = (qs.get("end") or [""])[0].strip()
+        iv = (qs.get("interval") or ["1d"])[0].strip() or "1d"
+        adj = (qs.get("adj") or ["qfq"])[0].strip() or "qfq"
+        try:
+            return self._json(STATE.quant.symbol_bars(sym, s_dt, e_dt, interval=iv, adj=adj))
+        except Exception as e:
+            return self._err(str(e))
+
+    def _data_hub_health(self) -> None:
+        try:
+            return self._json(STATE.market.data_hub_health())
+        except Exception as e:
+            return self._err(str(e))
+
+    def _data_hub_schemas(self) -> None:
+        try:
+            from data_hub import HUB_BINDING_SCHEMAS
+            return self._json({"ok": True, "schemas": HUB_BINDING_SCHEMAS})
+        except Exception as e:
+            return self._err(str(e))
+
+    def _data_hub_context(self, qs: dict) -> None:
+        sym = (qs.get("symbol") or qs.get("secid") or [""])[0].strip()
+        if not sym:
+            return self._err("缺少 symbol")
+        inc_5m = (qs.get("include_5m") or ["1"])[0] not in ("0", "false", "no")
+        inc_news = (qs.get("include_news") or ["1"])[0] not in ("0", "false", "no")
+        try:
+            return self._json(STATE.market.stock_context(sym, include_5m=inc_5m, include_news=inc_news))
+        except Exception as e:
+            return self._err(str(e))
+
+    def _data_hub_fundamentals(self, qs: dict) -> None:
+        sym = (qs.get("symbol") or qs.get("secid") or [""])[0].strip()
+        if not sym:
+            return self._err("缺少 symbol")
+        try:
+            lim = int((qs.get("limit") or ["12"])[0] or 12)
+        except ValueError:
+            lim = 12
+        try:
+            return self._json(STATE.market.fundamentals(sym, limit=lim))
+        except Exception as e:
+            return self._err(str(e))
+
+    def _data_hub_moneyflow(self, qs: dict) -> None:
+        sym = (qs.get("symbol") or qs.get("secid") or [""])[0].strip()
+        if not sym:
+            return self._err("缺少 symbol")
+        try:
+            lim = int((qs.get("limit") or ["30"])[0] or 30)
+        except ValueError:
+            lim = 30
+        try:
+            return self._json(STATE.market.moneyflow(sym, limit=lim))
+        except Exception as e:
+            return self._err(str(e))
+
+    def _data_hub_announcements(self, qs: dict) -> None:
+        sym = (qs.get("symbol") or qs.get("secid") or [""])[0].strip()
+        if not sym:
+            return self._err("缺少 symbol")
+        try:
+            lim = int((qs.get("limit") or ["15"])[0] or 15)
+        except ValueError:
+            lim = 15
+        try:
+            return self._json(STATE.market.announcements(sym, limit=lim))
+        except Exception as e:
+            return self._err(str(e))
+
+    def _data_hub_quality(self) -> None:
+        try:
+            return self._json(STATE.quant.quality_check())
+        except Exception as e:
+            return self._err(str(e))
+
+    def _data_hub_reset_breakers(self) -> None:
+        body = self._body()
+        prov = str(body.get("provider") or "").strip() if isinstance(body, dict) else ""
+        try:
+            return self._json(STATE.market.reset_hub_breakers(provider=prov))
+        except Exception as e:
+            return self._err(str(e))
+
     def _quant_sweep(self) -> None:
         body = self._body()
         strat = str(body.get("strategy") or "dual_ma").strip()
         tgt = str(body.get("symbol") or body.get("universe") or "").strip()
-        title = f"参数热力扫描 · {strat} ({tgt})"
+        title = f"参数扫描 · {strat} · {tgt}"
         try:
             return self._json(STATE.quant.submit_job("param_sweep", title, "VectorBT Sweep", body))
         except Exception as e:
@@ -2212,7 +2715,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         fam = str(body.get("family") or "Alpha158").strip()
         uni = str(body.get("universe") or "hs300").strip()
-        title = f"批量因子体检 · {fam} ({uni})"
+        title = f"批量因子检验 · {fam} · {uni}"
         try:
             return self._json(STATE.quant.submit_job("factor_batch", title, "Batch Screen", body))
         except Exception as e:
@@ -2227,6 +2730,63 @@ class Handler(BaseHTTPRequestHandler):
 
     def _widgets_list(self) -> None:
         return self._json({"ok": True, "items": STATE.widgets.list_items()})
+
+    def _widgets_sdk(self) -> None:
+        return self._json({
+            "ok": True,
+            "refreshPolicies": list(widget_rt_mod.REFRESH_POLICIES),
+            "templates": widget_rt_mod.LIVE_TEMPLATES,
+        })
+
+    def _widgets_run(self) -> None:
+        body = self._body()
+        if not isinstance(body, dict):
+            return self._err("无效的运行参数")
+        wid = str(body.get("id") or "").strip()
+        code = str(body.get("code") or "").strip()
+        params = body.get("params") if isinstance(body.get("params"), dict) else None
+        refresh_policy = body.get("refreshPolicy") or body.get("refresh_policy")
+        rec = STATE.widgets.get_item(wid) if wid else None
+        if rec and not code:
+            spec = rec.get("spec") if isinstance(rec.get("spec"), dict) else {}
+            code = str(spec.get("code") or "").strip()
+            if params is None:
+                params = spec.get("params") if isinstance(spec.get("params"), dict) else {}
+        if not code:
+            return self._err("该模块未配置活数据计算代码 (build)")
+        if wid:
+            lk = widget_rt_mod.get_widget_run_lock(wid)
+            with lk:
+                res = widget_rt_mod.execute_widget_code(code, params or {}, STATE.widget_ctx(), timeout=20.0)
+        else:
+            res = widget_rt_mod.execute_widget_code(code, params or {}, STATE.widget_ctx(), timeout=20.0)
+        if not res.get("ok"):
+            if wid and rec:
+                STATE.widgets.update_run_result(wid, option=None, ran_at=None, error=res.get("error") or "执行失败")
+            return self._json({"ok": False, "error": res.get("error") or "执行失败"})
+        updated_item = None
+        if wid and rec:
+            if body.get("persistSpec"):
+                spec = dict(rec.get("spec") if isinstance(rec.get("spec"), dict) else {})
+                spec["code"] = code
+                spec["params"] = params or {}
+                if refresh_policy:
+                    spec["refreshPolicy"] = widget_rt_mod.normalize_refresh_policy(refresh_policy)
+                spec["option"] = res["option"]
+                spec["lastRunAt"] = res["ran_at"]
+                spec["lastError"] = ""
+                updated_item = STATE.widgets.save_item({**rec, "spec": spec})
+            else:
+                updated_item = STATE.widgets.update_run_result(wid, option=res["option"], ran_at=res["ran_at"], error="")
+            if updated_item:
+                widget_mod.sync_widget_to_dashboard(STATE.config, updated_item)
+        return self._json({
+            "ok": True,
+            "option": res["option"],
+            "lastRunAt": res["ran_at"],
+            "elapsedMs": res["elapsed_ms"],
+            "item": updated_item,
+        })
 
     def _widgets_save(self) -> None:
         body = self._body()
@@ -2270,6 +2830,7 @@ def _alert(msg: str) -> None:
 class QuietHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = os.name != "nt"
+    request_queue_size = 64
 
     def server_bind(self) -> None:
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -2301,10 +2862,10 @@ def _wait_up(url: str, timeout: float = 8.0) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            urllib.request.urlopen(url, timeout=0.5)
-            return
+            with urllib.request.urlopen(url, timeout=0.5):
+                return
         except Exception:
-            time.sleep(0.1)
+            time.sleep(0.05)
 
 
 def _find_electron() -> tuple[str, str]:

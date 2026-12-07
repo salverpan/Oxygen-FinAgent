@@ -675,6 +675,34 @@ def infer_asset_stance(asset_name: str, item_sent: str, conflict_level: int) -> 
     return "neutral"
 
 
+ISO_COUNTRIES_EN: dict[str, str] = {
+    "156": "China", "840": "United States", "643": "Russia", "804": "Ukraine",
+    "392": "Japan", "410": "South Korea", "408": "North Korea", "356": "India",
+    "826": "United Kingdom", "276": "Germany", "250": "France", "380": "Italy",
+    "724": "Spain", "616": "Poland", "528": "Netherlands", "056": "Belgium",
+    "756": "Switzerland", "752": "Sweden", "578": "Norway", "246": "Finland",
+    "208": "Denmark", "040": "Austria", "348": "Hungary", "203": "Czechia",
+    "642": "Romania", "300": "Greece", "620": "Portugal", "372": "Ireland",
+    "112": "Belarus", "498": "Moldova", "688": "Serbia", "100": "Bulgaria",
+    "440": "Lithuania", "428": "Latvia", "233": "Estonia", "792": "Turkey",
+    "364": "Iran", "376": "Israel", "275": "Palestine", "422": "Lebanon",
+    "760": "Syria", "368": "Iraq", "682": "Saudi Arabia", "784": "UAE",
+    "634": "Qatar", "414": "Kuwait", "512": "Oman", "887": "Yemen",
+    "400": "Jordan", "818": "Egypt", "434": "Libya", "504": "Morocco",
+    "012": "Algeria", "788": "Tunisia", "710": "South Africa", "566": "Nigeria",
+    "231": "Ethiopia", "404": "Kenya", "729": "Sudan", "706": "Somalia",
+    "262": "Djibouti", "180": "DR Congo", "024": "Angola", "586": "Pakistan",
+    "004": "Afghanistan", "398": "Kazakhstan", "860": "Uzbekistan", "031": "Azerbaijan",
+    "051": "Armenia", "268": "Georgia", "050": "Bangladesh", "144": "Sri Lanka",
+    "104": "Myanmar", "764": "Thailand", "704": "Vietnam", "458": "Malaysia",
+    "360": "Indonesia", "608": "Philippines", "116": "Cambodia", "418": "Laos",
+    "496": "Mongolia", "036": "Australia", "554": "New Zealand", "124": "Canada",
+    "484": "Mexico", "076": "Brazil", "032": "Argentina", "152": "Chile",
+    "170": "Colombia", "604": "Peru", "862": "Venezuela", "192": "Cuba",
+    "591": "Panama", "702": "Singapore",
+}
+
+
 def conflict_tier_label(level: int) -> str:
     return {
         5: "高危冲突",
@@ -684,6 +712,17 @@ def conflict_tier_label(level: int) -> str:
         1: "轻度关注",
         0: "平稳常态",
     }.get(max(0, min(5, int(level or 0))), "平稳常态")
+
+
+def conflict_tier_label_en(level: int) -> str:
+    return {
+        5: "High Conflict",
+        4: "Escalation",
+        3: "Sanctions & Friction",
+        2: "Disturbance",
+        1: "Watch",
+        0: "Stable",
+    }.get(max(0, min(5, int(level or 0))), "Stable")
 
 
 def aggregate_geo_intelligence(
@@ -701,14 +740,18 @@ def aggregate_geo_intelligence(
         nid = int(n["id"])
         aliases = n.get("aliases") or []
         geo = resolve_geo_anchor(n["canonical_name"], n.get("entity_type", "ORG"), aliases)
+        iso_code = geo["iso"] if geo else ""
+        c_en = ISO_COUNTRIES_EN.get(iso_code, "") if iso_code else ""
         en = {
             **n,
             "is_media": is_media_entity(n["canonical_name"]),
-            "iso": geo["iso"] if geo else "",
+            "iso": iso_code,
             "country_zh": geo["country_zh"] if geo else "",
+            "country_en": c_en,
             "lon": geo["lon"] if geo else None,
             "lat": geo["lat"] if geo else None,
             "geo_label": geo["geo_label"] if geo else "",
+            "geo_label_en": f"{c_en} · {n.get('canonical_name_en') or n['canonical_name']}" if c_en else "",
             "conflict_level": 0,
             "conflict_score": 0,
             "impact_avg": 0.0,
@@ -721,6 +764,7 @@ def aggregate_geo_intelligence(
     for it in item_rows:
         iid = int(it["id"])
         title = (it.get("title_zh") or it.get("title_orig") or "").strip()
+        title_en = (it.get("title_en") or (it.get("title_orig") if it.get("lang") == "en" else "") or title).strip()
         summary = (it.get("summary_zh") or it.get("summary_orig") or "").strip()
         stored_cl = it.get("conflict_level")
         cl = infer_conflict_level(
@@ -733,6 +777,7 @@ def aggregate_geo_intelligence(
         item_by_id[iid] = {
             "id": iid,
             "title": title,
+            "title_en": title_en,
             "summary": summary[:180],
             "sentiment": it.get("sentiment") or "neutral",
             "impact": int(it.get("impact") or 2),
@@ -856,12 +901,15 @@ def aggregate_geo_intelligence(
             if iso_votes:
                 top_iso = max(iso_votes.items(), key=lambda kv: kv[1])[0]
                 zh, lon, lat = ISO_COUNTRIES.get(top_iso, (top_iso, 0.0, 0.0))
+                c_en = ISO_COUNTRIES_EN.get(top_iso, top_iso)
                 dlon, dlat = _deterministic_jitter(en["canonical_name"], 1.8)
                 en["iso"] = top_iso
                 en["country_zh"] = zh
+                en["country_en"] = c_en
                 en["lon"] = round(lon + dlon, 3)
                 en["lat"] = round(lat + dlat, 3)
                 en["geo_label"] = f"{zh}·事件热点"
+                en["geo_label_en"] = f"{c_en} · Hotspot"
 
     # Build typed semantic edges among top nodes
     top_ids = set(node_by_id.keys())
@@ -919,6 +967,7 @@ def aggregate_geo_intelligence(
         asset_acc[aid] = {
             "id": aid,
             "canonical_name": nm,
+            "canonical_name_en": str(a.get("canonical_name_en") or "").strip(),
             "mentions": int(a.get("mentions") or 0),
             "bullish": 0,
             "bearish": 0,
@@ -927,6 +976,7 @@ def aggregate_geo_intelligence(
             "linked_isos": defaultdict(int),
             "linked_entity_ids": defaultdict(int),
             "sample_titles": [],
+            "sample_titles_en": [],
         }
 
     for iid, ents in item_ents.items():
@@ -955,6 +1005,7 @@ def aggregate_geo_intelligence(
                 ar["linked_entity_ids"][geid] += 1
             if len(ar["sample_titles"]) < 3 and it["title"]:
                 ar["sample_titles"].append(it["title"])
+                ar["sample_titles_en"].append(it.get("title_en") or it["title"])
 
     assets_out = []
     for aid, ar in asset_acc.items():
@@ -968,6 +1019,7 @@ def aggregate_geo_intelligence(
         assets_out.append({
             "id": aid,
             "canonical_name": ar["canonical_name"],
+            "canonical_name_en": ar["canonical_name_en"],
             "mentions": max(ar["mentions"], tot),
             "bullish": ar["bullish"],
             "bearish": ar["bearish"],
@@ -977,6 +1029,7 @@ def aggregate_geo_intelligence(
             "linked_isos": top_isos,
             "linked_entity_ids": top_eids,
             "sample_title": ar["sample_titles"][0] if ar["sample_titles"] else "",
+            "sample_title_en": ar["sample_titles_en"][0] if ar["sample_titles_en"] else "",
         })
     assets_out.sort(key=lambda x: (-x["mentions"], -abs(x["net_sentiment"])))
     assets_out = assets_out[:16]
@@ -998,7 +1051,7 @@ def aggregate_geo_intelligence(
         ]
         ev_sorted = sorted(ca["event_titles"], key=lambda t: (-t[0], -t[1], -t[2]))
         headlines = [
-            {"id": t[5], "title": t[3], "conflict_level": t[0], "impact": t[1], "sentiment": t[4], "published_at": t[2]}
+            {"id": t[5], "title": t[3], "title_en": item_by_id.get(t[5], {}).get("title_en", t[3]), "conflict_level": t[0], "impact": t[1], "sentiment": t[4], "published_at": t[2]}
             for t in ev_sorted[:4]
         ]
         linked_assets = []
@@ -1008,12 +1061,14 @@ def aggregate_geo_intelligence(
                 linked_assets.append({
                     "id": aid,
                     "name": a_obj["canonical_name"],
+                    "name_en": a_obj.get("canonical_name_en") or "",
                     "stance": a_obj["stance"],
                     "net_sentiment": a_obj["net_sentiment"],
                 })
         countries_out.append({
             "iso": iso,
             "name_zh": ca["name_zh"],
+            "name_en": ISO_COUNTRIES_EN.get(iso, ca["name_zh"]),
             "lon": ca["lon"],
             "lat": ca["lat"],
             "mentions": ca["mentions"],
@@ -1023,8 +1078,12 @@ def aggregate_geo_intelligence(
             "net_sentiment": ns,
             "conflict_level": eff_level,
             "conflict_tier": conflict_tier_label(eff_level),
+            "conflict_tier_en": conflict_tier_label_en(eff_level),
             "conflict_score": score,
-            "top_entities": top_ents,
+            "top_entities": [
+                {**te, "name_en": (node_by_id.get(te["id"]) or {}).get("canonical_name_en") or ""}
+                for te in top_ents
+            ],
             "headlines": headlines,
             "linked_assets": linked_assets,
         })
@@ -1053,12 +1112,15 @@ def aggregate_geo_intelligence(
         events_out.append({
             "id": it["id"],
             "title": it["title"],
+            "title_en": it.get("title_en") or it["title"],
             "iso": iso,
             "region": geo_hit["meta"].get("geo_label") or ISO_COUNTRIES.get(iso, (iso, 0, 0))[0],
+            "region_en": geo_hit["meta"].get("geo_label_en") or ISO_COUNTRIES_EN.get(iso, iso),
             "lon": lon,
             "lat": lat,
             "conflict_level": it["conflict_level"],
             "conflict_tier": conflict_tier_label(it["conflict_level"]),
+            "conflict_tier_en": conflict_tier_label_en(it["conflict_level"]),
             "impact": it["impact"],
             "sentiment": it["sentiment"],
             "published_at": it["published_at"],

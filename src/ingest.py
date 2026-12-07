@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 from collections import OrderedDict
 
+import activation as activation_mod
 import attach as attach_mod
 import build as build_mod
 import catalog as catalog_mod
@@ -30,6 +31,77 @@ _PARSED_CACHE: OrderedDict[str, tuple[float, ex.Doc]] = OrderedDict()
 _PARSED_CACHE_LOCK = threading.Lock()
 _PARSED_CACHE_MAX = 64
 _PARSED_CACHE_TTL = 1800.0
+
+_CANCEL_LOCK = threading.Lock()
+_ACTIVE_CANCELS: list[tuple[str, str, threading.Event]] = []
+_CANCELLED_IDS: OrderedDict[str, float] = OrderedDict()
+_CANCELLED_TTL = 600.0
+
+
+class IngestCancelled(RuntimeError):
+    pass
+
+
+def _prune_cancelled_locked(now: float) -> None:
+    stale = [k for k, ts in _CANCELLED_IDS.items() if now - ts > _CANCELLED_TTL]
+    for k in stale:
+        _CANCELLED_IDS.pop(k, None)
+    while len(_CANCELLED_IDS) > 128:
+        _CANCELLED_IDS.popitem(last=False)
+
+
+def register_cancel(batch_id: str = "", task_id: str = "") -> tuple[threading.Event, object]:
+    bid = (batch_id or "").strip()
+    tid = (task_id or "").strip()
+    ev = threading.Event()
+    now = time.time()
+    with _CANCEL_LOCK:
+        _prune_cancelled_locked(now)
+        if (bid and f"b:{bid}" in _CANCELLED_IDS) or (tid and f"t:{tid}" in _CANCELLED_IDS):
+            ev.set()
+        entry = (bid, tid, ev)
+        _ACTIVE_CANCELS.append(entry)
+
+    def unregister() -> None:
+        with _CANCEL_LOCK:
+            try:
+                _ACTIVE_CANCELS.remove(entry)
+            except ValueError:
+                pass
+
+    return ev, unregister
+
+
+def cancel_ingest(batch_id: str = "", task_id: str = "") -> int:
+    bid = (batch_id or "").strip()
+    tid = (task_id or "").strip()
+    if not bid and not tid:
+        return 0
+    now = time.time()
+    hit = 0
+    with _CANCEL_LOCK:
+        _prune_cancelled_locked(now)
+        if bid:
+            _CANCELLED_IDS[f"b:{bid}"] = now
+        if tid:
+            _CANCELLED_IDS[f"t:{tid}"] = now
+        for b, t, ev in _ACTIVE_CANCELS:
+            if (bid and b == bid) or (tid and t == tid):
+                ev.set()
+                hit += 1
+    return hit
+
+
+def discard_tmp(work_dir: str, tmp_id: str) -> None:
+    if not tmp_id:
+        return
+    _cache_pop_doc(tmp_id)
+    try:
+        p = _find_tmp(work_dir, tmp_id)
+        if p and os.path.exists(p):
+            os.remove(p)
+    except Exception:
+        pass
 
 
 def _cache_put_doc(tmp_id: str, doc: ex.Doc) -> None:
@@ -92,8 +164,9 @@ def require_keys(cfg, ext: str = ".pdf", has_native_text: bool = False) -> str |
     ext = (ext or "").lower()
     # 非扫描件或已自带文本层的文档，不强制要求 PaddleOCR Token
     if ext == ".pdf" and not has_native_text:
-        if not (cfg.data.get("paddle_token") or "").strip():
-            return "该 PDF 为无文本层的扫描件，请先在设置中填入 PaddleOCR Token"
+        token, _ocr_base = activation_mod.resolve_ocr(cfg.data)
+        if not token:
+            return "该 PDF 为无文本层的扫描件，请先在设置中填入 PaddleOCR Token，或在「关于」中配置云端激活码"
     return None
 
 
@@ -321,9 +394,20 @@ def parse_upload(
     skip_existing: bool = True,
     force_ocr: bool | None = None,
     fast_meta: bool | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> dict:
+    def check_cancel(tmp_path: str = "") -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise IngestCancelled("已停止导入")
+
     def prog(percent: int, message: str, done: int = 0, total: int = 0,
              stage: str = "") -> None:
+        check_cancel()
         if on_progress:
             on_progress({
                 "percent": max(0, min(100, int(percent))),
@@ -332,6 +416,8 @@ def parse_upload(
                 "total": total,
                 "stage": stage,
             })
+
+    check_cancel()
 
     if not data:
         raise ValueError("文件为空")
@@ -363,7 +449,8 @@ def parse_upload(
         prog(8, "正在核对是否已入库")
         hit = find_same_document(db_path, inferred_proj or "集团制度库", digest, src_root)
         if hit:
-            prog(100, "已在库，跳过", stage="done")
+            loc = f"{hit['project']} / {hit['folder']}" if hit.get("folder") else hit["project"]
+            prog(100, f"已在库（{loc}），跳过", stage="done")
             return {
                 "skipped": True,
                 "filename": os.path.basename(filename),
@@ -371,6 +458,7 @@ def parse_upload(
                 "content_hash": digest,
                 "project": hit["project"],
                 "folder": hit["folder"],
+                "existing_location": loc,
                 "doc_type": hit["doc_type"] or "general",
                 "title": hit["title"] or os.path.splitext(os.path.basename(filename))[0],
                 "doc_id": hit["doc_id"],
@@ -382,99 +470,116 @@ def parse_upload(
     with open(path, "wb") as f:
         f.write(data)
 
-    prog(12, "正在解析文件与结构")
-    d = ex.Doc(
-        key=tmp_id,
-        project=inferred_proj or "集团制度库",
-        folder=inferred_folder,
-        dept=inferred_folder.split("/")[-1] if inferred_folder else "",
-        file_ext=ext,
-        rel_path=os.path.basename(filename),
-        abs_path=path,
-        title="",
-        doc_no="",
-        issued_date="",
-        status="现行",
-        content_hash=digest,
-    )
-    ex.extract_text(d)
+    try:
+        check_cancel(path)
+        prog(12, "正在解析文件与结构")
+        d = ex.Doc(
+            key=tmp_id,
+            project=inferred_proj or "集团制度库",
+            folder=inferred_folder,
+            dept=inferred_folder.split("/")[-1] if inferred_folder else "",
+            file_ext=ext,
+            rel_path=os.path.basename(filename),
+            abs_path=path,
+            title="",
+            doc_no="",
+            issued_date="",
+            status="现行",
+            content_hash=digest,
+        )
+        ex.extract_text(d)
+        check_cancel(path)
 
-    token = (cfg.data.get("paddle_token") or "").strip()
-    cache = os.path.join(work_dir, "ocr_cloud")
-    if force_ocr is None:
-        force_ocr = (str(cfg.data.get("pdf_ocr_mode") or "smart").strip().lower() == "always")
-    if fast_meta is None:
-        fast_meta = bool(cfg.data.get("batch_fast_meta", False))
+        token, ocr_base = activation_mod.resolve_ocr(cfg.data)
+        cache = os.path.join(work_dir, "ocr_cloud")
+        if force_ocr is None:
+            force_ocr = (str(cfg.data.get("pdf_ocr_mode") or "smart").strip().lower() == "always")
+        if fast_meta is None:
+            fast_meta = bool(cfg.data.get("batch_fast_meta", False))
 
-    if ext == ".pdf":
-        # 若本地已存在该 PDF 的云端 OCR 缓存，直接零成本复用
-        if ex.apply_cloud_ocr(d, cache):
-            prog(55, "命中本地版面识别缓存", len(d.pages), len(d.pages), "ocr")
-        elif d.has_text and not force_ocr:
-            prog(58, f"已高速抽取 PDF 文本与 {len(d.tables)} 张表格")
-        elif token:
-            def ocr_hook(done: int, total: int, stage: str = "ocr") -> None:
-                total = max(int(total or 0), 1)
-                done = int(done or 0)
-                if stage == "cache":
-                    prog(50, "命中版面识别缓存", done, total, "ocr")
-                    return
-                pct = 15 + int(done / total * 68)
-                if done <= 0:
-                    prog(15, f"版面与表格识别中，共 {total} 页", 0, total, "ocr")
-                else:
-                    prog(pct, f"正在识别 {done}/{total} 页", done, total, "ocr")
+        if ext == ".pdf":
+            # 若本地已存在该 PDF 的云端 OCR 缓存，直接零成本复用
+            if ex.apply_cloud_ocr(d, cache):
+                prog(55, "命中本地版面识别缓存", len(d.pages), len(d.pages), "ocr")
+            elif d.has_text and not force_ocr:
+                prog(58, f"已高速抽取 PDF 文本与 {len(d.tables)} 张表格")
+            elif token:
+                def ocr_hook(done: int, total: int, stage: str = "ocr") -> None:
+                    check_cancel(path)
+                    total = max(int(total or 0), 1)
+                    done = int(done or 0)
+                    if stage == "cache":
+                        prog(50, "命中版面识别缓存", done, total, "ocr")
+                        return
+                    pct = 15 + int(done / total * 68)
+                    if done <= 0:
+                        prog(15, f"版面与表格识别中，共 {total} 页", 0, total, "ocr")
+                    else:
+                        prog(pct, f"正在识别 {done}/{total} 页", done, total, "ocr")
 
-            ok = ex.run_cloud_ocr(d, token, cache, on_progress=ocr_hook)
-            if not ok and not d.has_text:
-                raise ValueError(d.note or "PaddleOCR 识别失败")
-        elif not d.has_text:
-            raise ValueError("该 PDF 是扫描件（无内置文本层），请先在设置中填入 PaddleOCR Token")
+                ok = ex.run_cloud_ocr(
+                    d, token, cache, on_progress=ocr_hook, base_url=ocr_base,
+                    cancel_event=cancel_event,
+                )
+                if not ok and not d.has_text:
+                    raise ValueError(d.note or "PaddleOCR 识别失败")
+            elif not d.has_text:
+                raise ValueError("该 PDF 是扫描件（无内置文本层），请先在设置中填入 PaddleOCR Token，或在「关于」中配置云端激活码")
+            else:
+                prog(55, f"已抽取 PDF 文本与 {len(d.tables)} 张表格")
+        elif ext in ex.IMAGE_EXTS:
+            prog(25, "正在构建图像视觉与文字索引", stage="ocr")
+            check_cancel(path)
+            vision_desc = _describe_image_with_vlm(cfg, data, ext)
+            check_cancel(path)
+            ocr_text = ""
+            if token and ext != ".svg":
+                if ex.run_cloud_ocr(d, token, cache, base_url=ocr_base, cancel_event=cancel_event):
+                    ocr_text = "\n".join(d.pages).strip()
+            combined_parts = []
+            if vision_desc:
+                combined_parts.append(f"【AI 视觉解析】\n{vision_desc}")
+                d.meta["visual_summary"] = vision_desc[:140].replace("\n", " ")
+            if ocr_text:
+                combined_parts.append(f"【图中文字 OCR】\n{ocr_text}")
+            if combined_parts:
+                d.pages = ["\n\n".join(combined_parts)]
+                d.has_text = True
+                d.text_source = "vlm+ocr" if (vision_desc and ocr_text) else ("vlm" if vision_desc else "paddleocr-vl")
+            prog(78, "图像索引构建完成")
         else:
-            prog(55, f"已抽取 PDF 文本与 {len(d.tables)} 张表格")
-    elif ext in ex.IMAGE_EXTS:
-        prog(25, "正在构建图像视觉与文字索引", stage="ocr")
-        vision_desc = _describe_image_with_vlm(cfg, data, ext)
-        ocr_text = ""
-        if token and ext != ".svg":
-            if ex.run_cloud_ocr(d, token, cache):
-                ocr_text = "\n".join(d.pages).strip()
-        combined_parts = []
-        if vision_desc:
-            combined_parts.append(f"【AI 视觉解析】\n{vision_desc}")
-            d.meta["visual_summary"] = vision_desc[:140].replace("\n", " ")
-        if ocr_text:
-            combined_parts.append(f"【图中文字 OCR】\n{ocr_text}")
-        if combined_parts:
-            d.pages = ["\n\n".join(combined_parts)]
-            d.has_text = True
-            d.text_source = "vlm+ocr" if (vision_desc and ocr_text) else ("vlm" if vision_desc else "paddleocr-vl")
-        prog(78, "图像索引构建完成")
-    else:
-        if not d.has_text and ext in (".doc", ".docx") and token:
-            prog(30, "Word 内置文本为空，尝试转 PDF OCR")
-        elif not d.has_text:
-            raise ValueError(d.note or "无法抽取文件有效内容")
-        else:
-            prog(60, f"内容抽取完成（共 {len(d.pages)} 页/表）")
+            if not d.has_text and ext in (".doc", ".docx") and token:
+                prog(30, "Word 内置文本为空，尝试转 PDF OCR")
+            elif not d.has_text:
+                raise ValueError(d.note or "无法抽取文件有效内容")
+            else:
+                prog(60, f"内容抽取完成（共 {len(d.pages)} 页/表）")
 
-    prog(86, "正在提取文档分类与属性" if fast_meta else "AI 正在识别文件性质并提取专属属性", stage="meta")
-    meta = extract_meta(cfg, d, os.path.basename(filename), depts, fast_mode=bool(fast_meta))
-    if inferred_proj:
-        meta["project"] = inferred_proj
-    if inferred_folder:
-        meta["folder"] = inferred_folder
-    _cache_put_doc(tmp_id, d)
-    prog(100, "识别完成", stage="done")
-    return {
-        "tmp_id": tmp_id,
-        "filename": os.path.basename(filename),
-        "file_ext": ext,
-        "n_pages": len(d.pages),
-        "n_tables": len(d.tables),
-        "text_source": d.text_source,
-        **meta,
-    }
+        check_cancel(path)
+        prog(86, "正在提取文档分类与属性" if fast_meta else "AI 正在识别文件性质并提取专属属性", stage="meta")
+        meta = extract_meta(cfg, d, os.path.basename(filename), depts, fast_mode=bool(fast_meta))
+        check_cancel(path)
+        if inferred_proj:
+            meta["project"] = inferred_proj
+        if inferred_folder:
+            meta["folder"] = inferred_folder
+        _cache_put_doc(tmp_id, d)
+        prog(100, "识别完成", stage="done")
+        return {
+            "tmp_id": tmp_id,
+            "filename": os.path.basename(filename),
+            "file_ext": ext,
+            "n_pages": len(d.pages),
+            "n_tables": len(d.tables),
+            "text_source": d.text_source,
+            **meta,
+        }
+    except Exception as exc:
+        import ocr_cloud as _ocr_mod
+        if isinstance(exc, (IngestCancelled, _ocr_mod.OCRCancelled)):
+            discard_tmp(work_dir, tmp_id)
+            raise IngestCancelled("已停止导入") from exc
+        raise
 
 
 def commit(
@@ -511,8 +616,11 @@ def commit(
         raise ValueError("文件名称不能为空")
 
     stem = _safe_filename((doc_no + " " + title).strip() if (doc_no and doc_type == "regulation") else title)
-    sub_parts = [project] + ([p for p in folder.split("/") if p] if folder else [])
-    dest_dir = os.path.join(src_root, *sub_parts)
+    safe_proj = _safe_folder_path(project) or "集团制度库"
+    src_base = os.path.basename(os.path.normpath(src_root or ""))
+    folder_parts = [p for p in folder.split("/") if p] if folder else []
+    sub_parts = folder_parts if (src_base and src_base == safe_proj) else ([safe_proj] + folder_parts)
+    dest_dir = os.path.join(src_root, *sub_parts) if sub_parts else src_root
     os.makedirs(dest_dir, exist_ok=True)
     dest = os.path.join(dest_dir, stem + ext)
     if os.path.exists(dest):

@@ -64,6 +64,8 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import quant_factors as qf
+import quant_store as qstore
+import quant_sync as qsync
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
@@ -110,7 +112,7 @@ GLOBAL_CORE_DEFAULTS: list[tuple[str, str, str]] = [
 ]
 
 US_STOCKS_DEFAULTS: list[tuple[str, str, str, str]] = [
-    # (secid, yf_sym, name, industry)
+    # (secid, yf_sym, name, industry) — Nasdaq-100 / S&P500 Core & China ADRs (~88)
     ("105.NVDA", "NVDA", "英伟达", "半导体"),
     ("105.AAPL", "AAPL", "苹果", "科技硬件"),
     ("105.MSFT", "MSFT", "微软", "软件云"),
@@ -126,33 +128,90 @@ US_STOCKS_DEFAULTS: list[tuple[str, str, str, str]] = [
     ("106.MA", "MA", "万事达", "支付金融"),
     ("106.UNH", "UNH", "联合健康", "医疗保险"),
     ("106.XOM", "XOM", "埃克森美孚", "能源"),
+    ("106.CVX", "CVX", "雪佛龙", "能源"),
     ("105.COST", "COST", "开市客", "零售消费"),
+    ("106.WMT", "WMT", "沃尔玛", "零售消费"),
     ("106.HD", "HD", "家得宝", "零售消费"),
     ("106.PG", "PG", "宝洁", "必选消费"),
+    ("106.KO", "KO", "可口可乐", "必选消费"),
+    ("105.PEP", "PEP", "百事可乐", "必选消费"),
+    ("106.MCD", "MCD", "麦当劳", "餐饮消费"),
+    ("106.NKE", "NKE", "耐克", "可选消费"),
+    ("106.DIS", "DIS", "迪士尼", "传媒娱乐"),
     ("106.JNJ", "JNJ", "强生", "医药"),
+    ("106.ABBV", "ABBV", "艾伯维", "医药"),
+    ("106.MRK", "MRK", "默沙东", "医药"),
+    ("106.PFE", "PFE", "辉瑞", "医药"),
+    ("106.TMO", "TMO", "赛默飞", "生命科学"),
+    ("106.ABT", "ABT", "雅培", "医疗器械"),
+    ("105.ISRG", "ISRG", "直觉外科", "医疗器械"),
+    ("106.NVO", "NVO", "诺和诺德", "医药"),
     ("106.ORCL", "ORCL", "甲骨文", "软件云"),
     ("105.NFLX", "NFLX", "奈飞", "流媒体"),
     ("105.AMD", "AMD", "超威半导体", "半导体"),
+    ("105.INTC", "INTC", "英特尔", "半导体"),
     ("106.CRM", "CRM", "Salesforce", "软件云"),
     ("105.ADBE", "ADBE", "Adobe", "软件云"),
+    ("106.NOW", "NOW", "ServiceNow", "软件云"),
+    ("106.IBM", "IBM", "IBM", "企业IT"),
+    ("106.ACN", "ACN", "埃森哲", "IT咨询"),
+    ("105.CSCO", "CSCO", "思科", "网络设备"),
     ("105.QCOM", "QCOM", "高通", "半导体"),
     ("105.TXN", "TXN", "德州仪器", "半导体"),
+    ("105.ADI", "ADI", "亚德诺", "半导体"),
     ("105.INTU", "INTU", "Intuit", "软件"),
     ("105.AMAT", "AMAT", "应用材料", "半导体设备"),
+    ("105.ASML", "ASML", "阿斯麦", "半导体设备"),
+    ("105.KLAC", "KLAC", "科磊", "半导体设备"),
     ("105.MU", "MU", "美光科技", "存储芯片"),
     ("105.LRCX", "LRCX", "泛林集团", "半导体设备"),
     ("105.ARM", "ARM", "Arm", "半导体"),
+    ("105.MRVL", "MRVL", "迈威尔", "半导体"),
+    ("105.SNPS", "SNPS", "新思科技", "EDA软件"),
+    ("105.CDNS", "CDNS", "铿腾电子", "EDA软件"),
     ("105.PLTR", "PLTR", "Palantir", "AI软件"),
+    ("105.APP", "APP", "AppLovin", "AI广告"),
     ("105.PANW", "PANW", "Palo Alto", "网络安全"),
     ("105.CRWD", "CRWD", "CrowdStrike", "网络安全"),
+    ("105.FTNT", "FTNT", "飞塔", "网络安全"),
+    ("106.SNOW", "SNOW", "Snowflake", "数据云"),
+    ("106.UBER", "UBER", "优步", "出行平台"),
+    ("105.ABNB", "ABNB", "爱彼迎", "在线旅游"),
+    ("105.BKNG", "BKNG", "Booking", "在线旅游"),
     ("105.COIN", "COIN", "Coinbase", "加密金融"),
     ("105.MSTR", "MSTR", "Strategy", "AI/BTC"),
     ("106.BRK-B", "BRK-B", "伯克希尔-B", "综合金融"),
     ("106.GS", "GS", "高盛", "投行"),
+    ("106.MS", "MS", "摩根士丹利", "投行"),
     ("106.BAC", "BAC", "美国银行", "银行"),
+    ("106.WFC", "WFC", "富国银行", "银行"),
+    ("106.C", "C", "花旗集团", "银行"),
+    ("106.BLK", "BLK", "贝莱德", "资管"),
+    ("106.SCHW", "SCHW", "嘉信理财", "券商"),
+    ("106.AXP", "AXP", "美国运通", "消费金融"),
+    ("106.SPGI", "SPGI", "标普全球", "金融数据"),
     ("106.CAT", "CAT", "卡特彼勒", "工业机械"),
     ("106.GE", "GE", "GE航空", "航空军工"),
+    ("106.RTX", "RTX", "雷神技术", "航空军工"),
+    ("106.LMT", "LMT", "洛克希德马丁", "航空军工"),
+    ("106.BA", "BA", "波音", "航空制造"),
+    ("105.HON", "HON", "霍尼韦尔", "工业综合"),
+    ("106.UNP", "UNP", "联合太平洋", "铁路物流"),
+    ("106.UPS", "UPS", "联合包裹", "物流"),
+    ("106.DE", "DE", "迪尔股份", "工业机械"),
+    ("106.NEE", "NEE", "新纪元能源", "电力公用"),
+    ("106.LIN", "LIN", "林德集团", "工业气体"),
     ("106.BABA", "BABA", "阿里巴巴(US)", "中概电商"),
+    ("105.PDD", "PDD", "拼多多", "中概电商"),
+    ("105.JD", "JD", "京东(US)", "中概电商"),
+    ("105.BIDU", "BIDU", "百度", "中概AI"),
+    ("105.NTES", "NTES", "网易(US)", "中概游戏"),
+    ("105.TCOM", "TCOM", "携程", "中概旅游"),
+    ("106.BEKE", "BEKE", "贝壳", "中概房产"),
+    ("105.LI", "LI", "理想汽车(US)", "中概汽车"),
+    ("106.XPEV", "XPEV", "小鹏汽车(US)", "中概汽车"),
+    ("106.NIO", "NIO", "蔚来", "中概汽车"),
+    ("105.FUTU", "FUTU", "富途控股", "中概金融"),
 ]
 
 US_ETF_DEFAULTS: list[tuple[str, str, str, str]] = [
@@ -160,37 +219,92 @@ US_ETF_DEFAULTS: list[tuple[str, str, str, str]] = [
     ("105.QQQ", "QQQ", "纳指100 ETF", "美股科技"),
     ("107.IWM", "IWM", "罗素2000小盘ETF", "美股小盘"),
     ("107.DIA", "DIA", "道指30 ETF", "美股蓝筹"),
+    ("107.VTI", "VTI", "全美股市 ETF", "美股宽基"),
     ("105.TLT", "TLT", "20年美债 ETF", "美债长久期"),
     ("105.IEF", "IEF", "7-10年美债 ETF", "美债中久期"),
+    ("105.SHY", "SHY", "1-3年美债 ETF", "美债短久期"),
+    ("107.HYG", "HYG", "高收益债 ETF", "信用债"),
     ("107.GLD", "GLD", "SPDR黄金 ETF", "贵金属"),
     ("107.SLV", "SLV", "白银 ETF", "贵金属"),
     ("107.USO", "USO", "美国原油 ETF", "能源"),
+    ("107.DBC", "DBC", "大宗商品 ETF", "商品"),
     ("105.SMH", "SMH", "半导体 ETF", "科技行业"),
+    ("105.SOXX", "SOXX", "费城半导体 ETF", "科技行业"),
     ("107.XLK", "XLK", "科技板块 ETF", "行业ETF"),
     ("107.XLF", "XLF", "金融板块 ETF", "行业ETF"),
     ("107.XLE", "XLE", "能源板块 ETF", "行业ETF"),
     ("107.XLV", "XLV", "医疗板块 ETF", "行业ETF"),
+    ("107.XLI", "XLI", "工业板块 ETF", "行业ETF"),
+    ("107.XLY", "XLY", "可选消费 ETF", "行业ETF"),
+    ("107.XLP", "XLP", "必选消费 ETF", "行业ETF"),
+    ("107.XLU", "XLU", "公用事业 ETF", "行业ETF"),
+    ("107.KWEB", "KWEB", "中国互联网 ETF", "中概ETF"),
+    ("107.FXI", "FXI", "中国大盘 ETF", "中概ETF"),
+    ("107.EEM", "EEM", "新兴市场 ETF", "全球宽基"),
 ]
 
 HK_STOCKS_DEFAULTS: list[tuple[str, str, str, str]] = [
+    # Hang Seng Tech + Hang Seng Blue-chips + Southbound Core (~60)
     ("116.00700", "0700.HK", "腾讯控股", "港股科技"),
     ("116.09988", "9988.HK", "阿里巴巴-W", "港股科技"),
     ("116.03690", "3690.HK", "美团-W", "港股科技"),
     ("116.01810", "1810.HK", "小米集团-W", "港股科技"),
     ("116.09618", "9618.HK", "京东集团-SW", "港股科技"),
     ("116.09999", "9999.HK", "网易-S", "港股科技"),
+    ("116.01024", "1024.HK", "快手-W", "港股科技"),
+    ("116.09888", "9888.HK", "百度集团-SW", "港股科技"),
+    ("116.09961", "9961.HK", "携程集团-S", "港股科技"),
+    ("116.09626", "9626.HK", "哔哩哔哩-W", "港股科技"),
+    ("116.00992", "0992.HK", "联想集团", "港股科技"),
+    ("116.02382", "2382.HK", "舜宇光学科技", "港股电子"),
     ("116.00981", "0981.HK", "中芯国际", "港股半导体"),
+    ("116.01347", "1347.HK", "华虹半导体", "港股半导体"),
+    ("116.00268", "0268.HK", "金蝶国际", "港股软件"),
+    ("116.03888", "3888.HK", "金山软件", "港股软件"),
+    ("116.00020", "0020.HK", "商汤-W", "港股AI"),
     ("116.01211", "1211.HK", "比亚迪股份", "港股汽车"),
+    ("116.00175", "0175.HK", "吉利汽车", "港股汽车"),
+    ("116.02015", "2015.HK", "理想汽车-W", "港股汽车"),
+    ("116.09868", "9868.HK", "小鹏汽车-W", "港股汽车"),
+    ("116.09866", "9866.HK", "蔚来-SW", "港股汽车"),
+    ("116.02333", "2333.HK", "长城汽车", "港股汽车"),
     ("116.00941", "0941.HK", "中国移动", "港股红利"),
+    ("116.00728", "0728.HK", "中国电信", "港股红利"),
+    ("116.00762", "0762.HK", "中国联通", "港股红利"),
     ("116.00883", "0883.HK", "中国海洋石油", "港股能源"),
+    ("116.00857", "0857.HK", "中国石油股份", "港股能源"),
+    ("116.00386", "0386.HK", "中国石油化工", "港股能源"),
+    ("116.01088", "1088.HK", "中国神华", "港股能源"),
+    ("116.02899", "2899.HK", "紫金矿业", "港股有色"),
+    ("116.01378", "1378.HK", "中国宏桥", "港股有色"),
     ("116.00388", "0388.HK", "香港交易所", "港股金融"),
     ("116.02318", "2318.HK", "中国平安(HK)", "港股金融"),
-    ("116.00939", "0939.HK", "建设银行(HK)", "港股银行"),
+    ("116.02628", "2628.HK", "中国人寿(HK)", "港股金融"),
     ("116.01299", "1299.HK", "友邦保险", "港股保险"),
-    ("116.09868", "9868.HK", "小鹏汽车-W", "港股汽车"),
-    ("116.02015", "2015.HK", "理想汽车-W", "港股汽车"),
     ("116.00005", "0005.HK", "汇丰控股", "港股银行"),
-    ("116.01024", "1024.HK", "快手-W", "港股科技"),
+    ("116.00939", "0939.HK", "建设银行(HK)", "港股银行"),
+    ("116.01398", "1398.HK", "工商银行(HK)", "港股银行"),
+    ("116.03988", "3988.HK", "中国银行(HK)", "港股银行"),
+    ("116.03968", "3968.HK", "招商银行(HK)", "港股银行"),
+    ("116.02888", "2888.HK", "渣打集团", "港股银行"),
+    ("116.02020", "2020.HK", "安踏体育", "港股消费"),
+    ("116.02331", "2331.HK", "李宁", "港股消费"),
+    ("116.02313", "2313.HK", "申洲国际", "港股消费"),
+    ("116.09633", "9633.HK", "农夫山泉", "港股消费"),
+    ("116.09992", "9992.HK", "泡泡玛特", "港股消费"),
+    ("116.06862", "6862.HK", "海底捞", "港股消费"),
+    ("116.00291", "0291.HK", "华润啤酒", "港股消费"),
+    ("116.02319", "2319.HK", "蒙牛乳业", "港股消费"),
+    ("116.06690", "6690.HK", "海尔智家(HK)", "港股家电"),
+    ("116.02269", "2269.HK", "药明生物", "港股医药"),
+    ("116.06160", "6160.HK", "百济神州", "港股医药"),
+    ("116.01801", "1801.HK", "信达生物", "港股医药"),
+    ("116.01093", "1093.HK", "石药集团", "港股医药"),
+    ("116.01177", "1177.HK", "中国生物制药", "港股医药"),
+    ("116.00001", "0001.HK", "长和", "港股综合"),
+    ("116.00016", "0016.HK", "新鸿基地产", "港股地产"),
+    ("116.00669", "0669.HK", "创科实业", "港股工业"),
+    ("116.00027", "0027.HK", "银河娱乐", "港股博彩"),
 ]
 
 
@@ -252,10 +366,11 @@ def _http_json(url: str, *, post_json: dict | None = None, proxy_url: str = "", 
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
-def _ts_call(base: str, token: str, api_name: str, params: dict, fields: str = "", timeout: float = 15.0) -> list[dict]:
+def _ts_call_ex(base: str, token: str, api_name: str, params: dict, fields: str = "", timeout: float = 20.0) -> tuple[list[dict], str]:
     if not base or not token:
-        return []
+        return [], "未配置 Tushare"
     delays = (0.5, 1.3, 2.5)
+    last_err = ""
     for attempt in range(len(delays) + 1):
         try:
             res = _http_json(
@@ -269,16 +384,28 @@ def _ts_call(base: str, token: str, api_name: str, params: dict, fields: str = "
                 proxy_url="__DIRECT__",
                 timeout=timeout,
             )
-            if isinstance(res, dict) and res.get("code") == 0:
-                d = res.get("data") or {}
-                flds = d.get("fields") or []
-                items = d.get("items") or []
-                return [{flds[i]: row[i] for i in range(min(len(flds), len(row)))} for row in items]
-        except Exception:
-            pass
+            if isinstance(res, dict):
+                code = res.get("code")
+                if code == 0:
+                    d = res.get("data") or {}
+                    flds = d.get("fields") or []
+                    items = d.get("items") or []
+                    return [{flds[i]: row[i] for i in range(min(len(flds), len(row)))} for row in items], ""
+                msg = str(res.get("msg") or f"code={code}")
+                last_err = msg
+                # Permission denied: do not waste retries
+                if code == 40203 or "权限" in msg:
+                    return [], msg
+        except Exception as e:
+            last_err = str(e)
         if attempt < len(delays):
             time.sleep(delays[attempt])
-    return []
+    return [], last_err
+
+
+def _ts_call(base: str, token: str, api_name: str, params: dict, fields: str = "", timeout: float = 15.0) -> list[dict]:
+    rows, _ = _ts_call_ex(base, token, api_name, params, fields=fields, timeout=timeout)
+    return rows
 
 
 def _secid_from_ts(ts_code: str) -> str:
@@ -287,7 +414,7 @@ def _secid_from_ts(ts_code: str) -> str:
     code, suf = ts_code.split(".", 1)
     if suf == "SH":
         return f"1.{code}"
-    if suf == "SZ":
+    if suf in ("SZ", "BJ"):
         return f"0.{code}"
     if suf == "HK":
         return f"116.{code}"
@@ -297,7 +424,7 @@ def _secid_from_ts(ts_code: str) -> str:
 def _ts_from_secid(secid: str) -> tuple[str, str]:
     """Return (api_name, ts_code) for a secid or ts_code."""
     s = (secid or "").strip()
-    if s.endswith((".SH", ".SZ")):
+    if s.endswith((".SH", ".SZ", ".BJ")):
         code, suf = s.split(".", 1)
         if s in ("000001.SH", "000300.SH", "000905.SH", "399001.SZ", "399006.SZ", "399300.SZ"):
             return "index_daily", s
@@ -382,6 +509,24 @@ def _ensure_worker_schema(db_path: str) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_instruments_secid ON instruments(secid);
             CREATE INDEX IF NOT EXISTS idx_instruments_market ON instruments(market);
+            CREATE TABLE IF NOT EXISTS instrument_aliases (
+                symbol TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                external_code TEXT NOT NULL,
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (provider, external_code)
+            );
+            CREATE INDEX IF NOT EXISTS idx_inst_alias_symbol ON instrument_aliases(symbol);
+            CREATE TABLE IF NOT EXISTS provider_health (
+                provider TEXT PRIMARY KEY,
+                is_builtin INTEGER NOT NULL DEFAULT 1,
+                state TEXT NOT NULL DEFAULT 'closed',
+                calls INTEGER NOT NULL DEFAULT 0,
+                successes INTEGER NOT NULL DEFAULT 0,
+                failures INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL DEFAULT 0
+            );
             CREATE TABLE IF NOT EXISTS market_bars (
                 symbol TEXT NOT NULL,
                 secid TEXT NOT NULL DEFAULT '',
@@ -640,12 +785,15 @@ def _migrate_legacy_parquet_once(db_path: str, store_dir: str) -> None:
 def cmd_env_check(store_dir: str, db_path: str = "") -> dict:
     dbp = _resolve_db_path(store_dir, db_path)
     pkgs = {}
+    import importlib.metadata as _ilm
     for mod_name, label in [
         ("vectorbt", "VectorBT"),
         ("qlib", "Microsoft Qlib"),
         ("alphalens", "Alphalens"),
         ("duckdb", "DuckDB"),
         ("pyarrow", "PyArrow"),
+        ("baostock", "Baostock"),
+        ("pytdx", "通达信 pytdx"),
         ("lightgbm", "LightGBM"),
         ("talib", "TA-Lib"),
         ("ta", "TA (Technical Analysis)"),
@@ -656,26 +804,47 @@ def cmd_env_check(store_dir: str, db_path: str = "") -> dict:
     ]:
         try:
             m = __import__(mod_name)
-            pkgs[mod_name] = {"label": label, "installed": True, "version": str(getattr(m, "__version__", "installed"))}
+            ver = getattr(m, "__version__", "") or ""
+            if not ver:
+                try:
+                    ver = _ilm.version(mod_name)
+                except Exception:
+                    ver = "installed"
+            pkgs[mod_name] = {"label": label, "installed": True, "version": str(ver)}
         except Exception:
             pkgs[mod_name] = {"label": label, "installed": False, "version": ""}
 
     store_info = {
         "exists": False,
+        "engine": "Parquet + DuckDB" if qstore.parquet_available() else "SQLite",
         "total_rows": 0,
         "symbols": 0,
         "min_date": "",
         "max_date": "",
+        "bars_5m_rows": 0,
+        "bars_5m_symbols": 0,
+        "bars_5m_min_date": "",
+        "bars_5m_max_date": "",
         "basic_rows": 0,
         "limit_rows": 0,
+        "fundamental_rows": 0,
+        "fundamental_symbols": 0,
+        "fundamental_max_period": "",
+        "moneyflow_rows": 0,
+        "announcement_rows": 0,
         "qlib_bin_ready": False,
-        "disk_mb": round(os.path.getsize(dbp) / (1024 * 1024), 2) if os.path.isfile(dbp) else 0.0,
+        "disk_mb": 0.0,
+        "markets": {},
         "universes": {},
         "last_sync_at": 0,
         "db_path": dbp,
     }
 
-    if os.path.isfile(dbp):
+    p_stats = qstore.get_store_stats(store_dir) if qstore.parquet_available() else {}
+    if p_stats.get("exists"):
+        store_info.update(p_stats)
+    elif os.path.isfile(dbp):
+        store_info["disk_mb"] = round(os.path.getsize(dbp) / (1024 * 1024), 2)
         con = _db_con(dbp, readonly=True)
         try:
             r = con.execute(
@@ -695,16 +864,21 @@ def cmd_env_check(store_dir: str, db_path: str = "") -> dict:
                 store_info["limit_rows"] = int(con.execute("SELECT COUNT(*) FROM market_stk_limit").fetchone()[0] or 0)
             except Exception:
                 pass
-            try:
-                urows = con.execute("SELECT universe_id, label, symbols_json, updated_at FROM quant_universes").fetchall()
-                max_u = 0
-                for ur in urows:
-                    syms = json.loads(ur["symbols_json"] or "[]")
-                    store_info["universes"][ur["universe_id"]] = {"label": ur["label"], "count": len(syms)}
-                    max_u = max(max_u, int(ur["updated_at"] or 0))
-                store_info["last_sync_at"] = max_u
-            except Exception:
-                pass
+        finally:
+            con.close()
+
+    if os.path.isfile(dbp):
+        con = _db_con(dbp, readonly=True)
+        try:
+            urows = con.execute("SELECT universe_id, label, symbols_json, updated_at FROM quant_universes").fetchall()
+            max_u = 0
+            for ur in urows:
+                syms = json.loads(ur["symbols_json"] or "[]")
+                store_info["universes"][ur["universe_id"]] = {"label": ur["label"], "count": len(syms)}
+                max_u = max(max_u, int(ur["updated_at"] or 0))
+            store_info["last_sync_at"] = max_u
+        except Exception:
+            pass
         finally:
             con.close()
 
@@ -905,6 +1079,26 @@ def _parse_custom_symbol(raw: str) -> tuple[str, str, str, str]:
 
 def cmd_sync_data(params: dict, store_dir: str, db_path: str = "") -> dict:
     dbp = _resolve_db_path(store_dir, db_path)
+    if qstore.parquet_available():
+        return qsync.run_sync(
+            params,
+            store_dir,
+            dbp,
+            ts_call_ex=_ts_call_ex,
+            fetch_yf_daily=_fetch_yf_daily,
+            emit_progress=emit_progress,
+            db_con=_db_con,
+            secid_from_ts=_secid_from_ts,
+            parse_custom_symbol=_parse_custom_symbol,
+            iso_date=_iso_date,
+            safe_float=_safe_float,
+            env_check_fn=cmd_env_check,
+            etf_defaults=ETF_POOL_DEFAULTS,
+            us_stocks_defaults=US_STOCKS_DEFAULTS,
+            us_etf_defaults=US_ETF_DEFAULTS,
+            hk_stocks_defaults=HK_STOCKS_DEFAULTS,
+            global_defaults=GLOBAL_CORE_DEFAULTS,
+        )
     ts_base = str(params.get("tushare_base") or "").strip()
     ts_token = str(params.get("tushare_token") or "").strip()
     proxy_url = str(params.get("proxy_url") or "").strip()
@@ -1481,21 +1675,69 @@ def _load_panels(
     symbols: list[str] | None = None,
     start_date: str = "",
     end_date: str = "",
+    interval: str = "1d",
+    adj: str = "qfq",
 ) -> tuple[dict[str, pd.DataFrame], dict[str, dict]]:
     dbp = _resolve_db_path(store_dir)
+    target_syms: list[str] = []
+    if symbols:
+        try:
+            from data_hub.symbols import canonicalize as _canon_sym
+        except Exception:
+            _canon_sym = None
+        for raw_s in symbols:
+            s = str(raw_s).strip()
+            if not s:
+                continue
+            target_syms.append(s)
+            if _canon_sym is not None:
+                cs, _, _ = _canon_sym(s)
+                if cs and cs not in target_syms:
+                    target_syms.append(cs)
+    elif os.path.isfile(dbp):
+        con_u = _db_con(dbp, readonly=True)
+        try:
+            row_u = con_u.execute("SELECT symbols_json FROM quant_universes WHERE universe_id=?", (universe,)).fetchone()
+            if row_u:
+                target_syms = list(json.loads(row_u["symbols_json"] or "[]"))
+        finally:
+            con_u.close()
+
+    mkt_map = {
+        "hs300": "CN_STOCK",
+        "zz500": "CN_STOCK",
+        "all_cn_stocks": "CN_STOCK",
+        "cn_all": "CN_STOCK",
+        "etf_pool": "CN_ETF",
+        "us_stocks": "US_STOCK",
+        "us_etf": "US_ETF",
+        "hk_stocks": "HK_STOCK",
+        "global_core": "GLOBAL",
+    }
+    mkt_filter = "" if target_syms else mkt_map.get(universe, "")
+    iv = (interval or "1d").strip()
+
+    if qstore.parquet_available():
+        panels, meta_map = qstore.load_panels_duckdb(
+            store_dir,
+            target_syms=target_syms or None,
+            market_filter=mkt_filter,
+            start_date=start_date,
+            end_date=end_date,
+            include_fundamentals=(iv == "1d"),
+            interval=iv,
+            adj=adj,
+        )
+        if panels and "close" in panels and not panels["close"].empty:
+            return panels, meta_map
+        if iv in ("5m", "15m", "30m", "60m"):
+            raise RuntimeError(f"本地数据基座中暂无 {iv} 分钟级行情数据，请先在数据仓勾选 5 分钟 K 线进行同步。")
+
     if not os.path.isfile(dbp):
-        raise RuntimeError("本地数据库为空，请先同步历史行情数据。")
+        raise RuntimeError("本地数据仓为空，请先同步历史行情数据。")
 
     con = _db_con(dbp, readonly=True)
     try:
-        target_syms: list[str] = []
-        if symbols:
-            target_syms = [str(s).strip() for s in symbols if str(s).strip()]
-        else:
-            row_u = con.execute("SELECT symbols_json FROM quant_universes WHERE universe_id=?", (universe,)).fetchone()
-            if row_u:
-                target_syms = list(json.loads(row_u["symbols_json"] or "[]"))
-
         where_clauses = ["interval = '1d'"]
         sql_params: list = []
         if start_date:
@@ -1509,18 +1751,9 @@ def _load_panels(
             where_clauses.append(f"(symbol IN ({ph}) OR secid IN ({ph}))")
             sql_params.extend(target_syms)
             sql_params.extend(target_syms)
-        elif universe == "hs300":
-            where_clauses.append("market = 'CN_STOCK'")
-        elif universe == "etf_pool":
-            where_clauses.append("market = 'CN_ETF'")
-        elif universe == "us_stocks":
-            where_clauses.append("market = 'US_STOCK'")
-        elif universe == "us_etf":
-            where_clauses.append("market = 'US_ETF'")
-        elif universe == "hk_stocks":
-            where_clauses.append("market = 'HK_STOCK'")
-        elif universe == "global_core":
-            where_clauses.append("market = 'GLOBAL'")
+        elif mkt_filter:
+            where_clauses.append("market = ?")
+            sql_params.append(mkt_filter)
 
         where_sql = "WHERE " + " AND ".join(where_clauses)
         df = pd.read_sql_query(
@@ -1589,11 +1822,18 @@ def _load_panels(
     return panels, meta_map
 
 
-def _load_benchmark_series(store_dir: str, benchmark: str, index_dates: pd.DatetimeIndex) -> pd.Series:
+def _load_benchmark_series(store_dir: str, benchmark: str, index_dates: pd.DatetimeIndex, *, interval: str = "1d") -> pd.Series:
+    bm = (benchmark or "000300.SH").strip()
+    if qstore.parquet_available():
+        try:
+            s_pq = qstore.load_benchmark_duckdb(store_dir, bm, index_dates, interval=interval)
+            if s_pq is not None and len(s_pq):
+                return s_pq
+        except Exception:
+            pass
     dbp = _resolve_db_path(store_dir)
     if not os.path.isfile(dbp):
         return pd.Series(1.0, index=index_dates)
-    bm = (benchmark or "000300.SH").strip()
     try:
         con = _db_con(dbp, readonly=True)
         try:
@@ -1834,6 +2074,26 @@ def cmd_factor_eval(params: dict, store_dir: str) -> dict:
 # Standardized Portfolio Performance & Monthly Heatmap Analytics
 # ---------------------------------------------------------------------------
 
+def _periods_per_year(interval: str) -> float:
+    return {
+        "5m": 252.0 * 48.0,
+        "15m": 252.0 * 16.0,
+        "30m": 252.0 * 8.0,
+        "60m": 252.0 * 4.0,
+        "1d": 252.0,
+    }.get((interval or "1d").strip(), 252.0)
+
+
+def _vbt_freq_for_interval(interval: str) -> str:
+    return {
+        "5m": "5min",
+        "15m": "15min",
+        "30m": "30min",
+        "60m": "60min",
+        "1d": "1D",
+    }.get((interval or "1d").strip(), "1D")
+
+
 def _compute_standard_report(
     equity: pd.Series,
     benchmark: pd.Series,
@@ -1842,6 +2102,7 @@ def _compute_standard_report(
     engine_name: str,
     meta: dict,
     extra: dict | None = None,
+    interval: str = "1d",
 ) -> dict:
     eq = equity.dropna().astype(float)
     if eq.empty:
@@ -1858,30 +2119,33 @@ def _compute_standard_report(
     excess_daily = daily_ret - bm_ret
     excess_nav = (1.0 + excess_daily).cumprod()
 
-    n_days = max(1, len(nav) - 1)
+    ppy = _periods_per_year(interval)
+    is_intraday = (interval or "1d").strip() in ("5m", "15m", "30m", "60m")
+    dt_fmt = "%Y-%m-%d %H:%M" if is_intraday else "%Y-%m-%d"
+    n_bars = max(1, len(nav) - 1)
     total_ret = float(nav.iloc[-1] - 1.0)
     bm_total_ret = float(bm.iloc[-1] - 1.0)
-    ann_ret = float((nav.iloc[-1]) ** (252.0 / n_days) - 1.0) if nav.iloc[-1] > 0 else -1.0
-    bm_ann_ret = float((bm.iloc[-1]) ** (252.0 / n_days) - 1.0) if bm.iloc[-1] > 0 else -1.0
+    ann_ret = float((nav.iloc[-1]) ** (ppy / n_bars) - 1.0) if nav.iloc[-1] > 0 else -1.0
+    bm_ann_ret = float((bm.iloc[-1]) ** (ppy / n_bars) - 1.0) if bm.iloc[-1] > 0 else -1.0
     excess_ann = ann_ret - bm_ann_ret
 
-    vol = float(daily_ret.std() * math.sqrt(252.0))
-    bm_vol = float(bm_ret.std() * math.sqrt(252.0))
+    vol = float(daily_ret.std() * math.sqrt(ppy))
+    bm_vol = float(bm_ret.std() * math.sqrt(ppy))
     downside = daily_ret[daily_ret < 0]
-    downside_vol = float(downside.std() * math.sqrt(252.0)) if len(downside) > 2 else vol
+    downside_vol = float(downside.std() * math.sqrt(ppy)) if len(downside) > 2 else vol
     rf = 0.02
     sharpe = (ann_ret - rf) / vol if vol > 1e-9 else 0.0
     sortino = (ann_ret - rf) / downside_vol if downside_vol > 1e-9 else 0.0
 
     # Tracking error & Information Ratio
-    te = float(excess_daily.std() * math.sqrt(252.0))
+    te = float(excess_daily.std() * math.sqrt(ppy))
     info_ratio = excess_ann / te if te > 1e-9 else 0.0
 
     # Drawdown
     peak = nav.cummax()
     dd = (nav / peak - 1.0) * 100.0
     max_dd = float(dd.min())
-    max_dd_date = dd.idxmin().strftime("%Y-%m-%d") if len(dd) else ""
+    max_dd_date = dd.idxmin().strftime(dt_fmt) if len(dd) else ""
     calmar = (ann_ret * 100.0) / abs(max_dd) if abs(max_dd) > 1e-6 else 0.0
 
     # Max DD duration in trading days
@@ -1942,10 +2206,10 @@ def _compute_standard_report(
             if cl > max_loss_streak:
                 max_loss_streak = cl
 
-    # Rolling 60D Sharpe & Rolling 60D Beta
+    # Rolling 60-bar Sharpe & Rolling 60-bar Beta
     roll_mean = daily_ret.rolling(60, min_periods=20).mean()
     roll_std = daily_ret.rolling(60, min_periods=20).std().replace(0, np.nan)
-    roll_sharpe = ((roll_mean * 252.0 - rf) / (roll_std * math.sqrt(252.0))).clip(-8, 8)
+    roll_sharpe = ((roll_mean * ppy - rf) / (roll_std * math.sqrt(ppy))).clip(-8, 8)
     roll_cov = daily_ret.rolling(60, min_periods=20).cov(bm_ret)
     roll_var = bm_ret.rolling(60, min_periods=20).var().replace(0, np.nan)
     roll_beta = (roll_cov / roll_var).clip(-4, 4)
@@ -2032,7 +2296,7 @@ def _compute_standard_report(
     except Exception:
         pass
 
-    dates = [d.strftime("%Y-%m-%d") for d in nav.index]
+    dates = [d.strftime(dt_fmt) for d in nav.index]
     res = {
         "ok": True,
         "engine": engine_name,
@@ -2104,6 +2368,11 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
         raise RuntimeError("VectorBT 未安装，请检查 .venv_quant 环境。")
 
     strategy = str(params.get("strategy") or "dual_ma").strip()
+    interval = str(params.get("interval") or "1d").strip()
+    adj = str(params.get("adj") or "qfq").strip()
+    is_intraday = interval in ("5m", "15m", "30m", "60m")
+    bar_dt_fmt = "%Y-%m-%d %H:%M:%S" if is_intraday else "%Y-%m-%d"
+    vbt_freq = _vbt_freq_for_interval(interval)
     start_date = str(params.get("start_date") or "").strip()
     end_date = str(params.get("end_date") or "").strip()
     init_cash = max(1000.0, float(params.get("init_cash") or 1000000.0))
@@ -2114,12 +2383,190 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
     benchmark = str(params.get("benchmark") or "000300.SH").strip()
     sp = params.get("strategy_params") or {}
 
+    # Multi-leg / Multi-asset Custom Python Strategy (Pairs, Long-Short, Leveraged, Risk-Parity, etc.)
+    raw_syms_param = params.get("symbols") or sp.get("symbols") or []
+    is_multi_custom = (
+        strategy == "custom_portfolio"
+        or (strategy == "custom_code" and (len(raw_syms_param) >= 2 or (not params.get("symbol") and params.get("universe"))))
+    )
+    if is_multi_custom:
+        code_str = str(sp.get("code") or "").strip()
+        if not code_str:
+            raise ValueError("请输入自定义多腿/组合策略代码 (strategy_params.code)")
+        if re.search(r"__|import\s+|exec\s*\(|eval\s*\(|open\s*\(|os\.|sys\.|subprocess", code_str):
+            raise ValueError("策略代码禁止导入外部模块或访问系统资源")
+
+        universe = str(params.get("universe") or ("custom" if raw_syms_param else "etf_pool")).strip()
+        emit_progress(20, f"正在加载多腿组合历史数据 ({len(raw_syms_param) if raw_syms_param else universe})...")
+        panels, meta_map = _load_panels(
+            store_dir,
+            universe=universe,
+            symbols=raw_syms_param or None,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            adj=adj,
+        )
+        closes = panels["close"].ffill().dropna(how="all")
+        closes = closes.dropna(axis=1, thresh=max(20, int(len(closes) * 0.4)))
+        if closes.shape[1] < 1:
+            raise RuntimeError("多腿组合回测未加载到有效历史数据，请先同步对应标的。")
+        opens = panels["open"].reindex(index=closes.index, columns=closes.columns).ffill().fillna(closes)
+        highs = panels["high"].reindex(index=closes.index, columns=closes.columns).ffill().fillna(closes)
+        lows = panels["low"].reindex(index=closes.index, columns=closes.columns).ffill().fillna(closes)
+        volumes = panels["volume"].reindex(index=closes.index, columns=closes.columns).fillna(0.0)
+        rets = closes.pct_change().fillna(0.0)
+
+        max_leverage = max(0.5, min(10.0, float(sp.get("leverage") or 3.0)))
+        margin_rate = max(0.0, float(sp.get("margin_rate") if sp.get("margin_rate") is not None else 0.06))
+        borrow_rate = max(0.0, float(sp.get("borrow_rate") if sp.get("borrow_rate") is not None else 0.03))
+
+        emit_progress(45, f"正在沙箱执行多腿/多空组合策略 ({closes.shape[1]} 只标的)...")
+        safe_builtins = {
+            "abs": abs, "min": min, "max": max, "sum": sum, "len": len, "range": range,
+            "float": float, "int": int, "bool": bool, "round": round,
+            "zip": zip, "enumerate": enumerate, "sorted": sorted,
+            "list": list, "dict": dict, "set": set, "tuple": tuple,
+        }
+        safe_env = {
+            "__builtins__": safe_builtins,
+            "pd": pd, "np": np, "talib": _talib, "qf": qf,
+            "closes": closes, "opens": opens, "highs": highs, "lows": lows, "volumes": volumes,
+            "close": closes, "open": opens, "high": highs, "low": lows, "volume": volumes,
+            "rets": rets, "ret": rets, "symbols": list(closes.columns),
+            "weights": pd.DataFrame(0.0, index=closes.index, columns=closes.columns),
+        }
+        exec(code_str, safe_env, safe_env)
+        w_raw = safe_env.get("weights")
+        if isinstance(w_raw, pd.Series):
+            w_df = pd.DataFrame({closes.columns[0]: w_raw}, index=closes.index)
+        elif isinstance(w_raw, pd.DataFrame):
+            w_df = w_raw.reindex(index=closes.index, columns=closes.columns).fillna(0.0).astype(float)
+        else:
+            raise ValueError("多腿组合策略必须输出 pd.DataFrame 类型的 weights（行=日期，列=标的，正=做多，负=做空，绝对值和可>1表示杠杆）")
+
+        # Cap gross leverage per bar & shift by 1 bar to prevent look-ahead bias
+        gross_raw = w_df.abs().sum(axis=1)
+        scale_cap = (max_leverage / gross_raw.replace(0, np.nan)).clip(upper=1.0).fillna(1.0)
+        w_eff = w_df.mul(scale_cap, axis=0).shift(1).fillna(0.0)
+
+        # Daily portfolio return with fees, slippage, margin financing & short borrow costs
+        gross_ret = (w_eff * rets).sum(axis=1)
+        turnover = w_eff.diff().abs().sum(axis=1).fillna(w_eff.iloc[0].abs().sum())
+        trade_cost = turnover * (fees + slippage)
+        long_gross = w_eff.clip(lower=0.0).sum(axis=1)
+        short_gross = (-w_eff.clip(upper=0.0)).sum(axis=1)
+        margin_borrowed = (long_gross - 1.0).clip(lower=0.0)
+        financing_cost = (margin_borrowed * margin_rate + short_gross * borrow_rate) / 252.0
+        net_ret = (gross_ret - trade_cost - financing_cost).clip(lower=-0.99)
+        eq = init_cash * (1.0 + net_ret).cumprod()
+
+        emit_progress(82, "正在整理多腿/多空组合绩效、杠杆敞口与调仓明细...")
+        bm = _load_benchmark_series(store_dir, benchmark, eq.index, interval=interval)
+
+        # Extract leg rebalance trades & logs
+        trades: list[dict] = []
+        rebal_logs: list[dict] = []
+        w_diff = w_eff.diff().fillna(w_eff.iloc[0])
+        for dt_i in eq.index:
+            row_diff = w_diff.loc[dt_i]
+            if row_diff.abs().sum() < 1e-4:
+                continue
+            ds = dt_i.strftime("%Y-%m-%d")
+            w_row = w_eff.loc[dt_i]
+            hs = []
+            for sym_c, wv in w_row.items():
+                if abs(wv) >= 0.005:
+                    hs.append({
+                        "symbol": sym_c,
+                        "name": (meta_map.get(sym_c) or {}).get("name", sym_c),
+                        "weight": round(float(wv) * 100.0, 1),
+                        "side": "Long" if wv > 0 else "Short",
+                    })
+            rebal_logs.append({"date": ds, "holdings": hs})
+            for sym_c, dw in row_diff.items():
+                if abs(dw) < 0.01:
+                    continue
+                px = _safe_float(closes.loc[dt_i, sym_c], 0.0)
+                side = "Long" if dw > 0 else "Short"
+                trades.append({
+                    "symbol": sym_c,
+                    "name": (meta_map.get(sym_c) or {}).get("name", sym_c),
+                    "direction": side,
+                    "entry_date": ds,
+                    "exit_date": ds,
+                    "entry_price": round(px, 4),
+                    "exit_price": round(px, 4),
+                    "size": round(abs(float(dw)) * 100.0, 1),
+                    "pnl": round(float(w_row[sym_c] * rets.loc[dt_i, sym_c] * eq.loc[dt_i]), 2),
+                    "return_pct": round(float(rets.loc[dt_i, sym_c]) * (100.0 if w_row[sym_c] >= 0 else -100.0), 2),
+                    "status": "Rebal",
+                })
+
+        latest_holdings = rebal_logs[-1]["holdings"] if rebal_logs else []
+        daily_positions: list[dict] = []
+        dr_pct = eq.pct_change().fillna(0.0) * 100.0
+        for dt_i in eq.index[-160:]:
+            ds = dt_i.strftime("%Y-%m-%d")
+            eq_i = _safe_float(eq.loc[dt_i], 0.0)
+            lg_i = float(long_gross.loc[dt_i])
+            sg_i = float(short_gross.loc[dt_i])
+            net_i = lg_i - sg_i
+            daily_positions.append({
+                "date": ds,
+                "equity": round(eq_i, 2),
+                "pos_value": round(eq_i * (lg_i + sg_i), 2),
+                "cash": round(eq_i * max(0.0, 1.0 - lg_i), 2),
+                "pos_pct": round((lg_i + sg_i) * 100.0, 1),
+                "day_ret": round(_safe_float(dr_pct.loc[dt_i]), 2),
+                "summary": f"多 {lg_i*100:.0f}% / 空 {sg_i*100:.0f}% (净 {net_i*100:+.0f}%)",
+            })
+
+        strat_label = str(sp.get("code_name") or "自定义多腿/多空组合策略")
+        avg_gross = round(float((long_gross + short_gross).mean()) * 100.0, 1)
+        avg_short = round(float(short_gross.mean()) * 100.0, 1)
+        run_logs = [
+            f"[INIT] 引擎 Custom Multi-Leg Portfolio | 标的数: {closes.shape[1]} | 区间: {closes.index[0].strftime('%Y-%m-%d')} ~ {closes.index[-1].strftime('%Y-%m-%d')}",
+            f"[LEVERAGE] 杠杆上限 {max_leverage}x | 融资利率 {margin_rate*100:.1f}%/年 | 融券费率 {borrow_rate*100:.1f}%/年 | 平均总敞口 {avg_gross}% (空头 {avg_short}%)",
+            f"[EXEC] 共执行 {len(rebal_logs)} 次调仓，产生 {len(trades)} 条腿部调仓记录",
+        ]
+        return _compute_standard_report(
+            eq, bm, trades[-300:], init_cash,
+            engine_name="VectorBT Multi-Leg Sandbox",
+            meta={
+                "strategy": strategy,
+                "strategy_label": strat_label,
+                "universe": universe,
+                "symbol_count": closes.shape[1],
+                "benchmark": benchmark,
+                "fees_bps": round(fees * 10000, 2),
+                "slippage_bps": round(slippage * 10000, 2),
+                "max_leverage": max_leverage,
+                "avg_gross_exposure_pct": avg_gross,
+                "avg_short_exposure_pct": avg_short,
+            },
+            extra={
+                "latest_holdings": latest_holdings,
+                "rebalance_log": rebal_logs[-30:],
+                "daily_positions": list(reversed(daily_positions)),
+                "run_logs": run_logs,
+            },
+        )
+
     # Multi-asset ETF / Cross-Asset Momentum Rotation
     if strategy == "etf_momentum_rotation":
         universe = str(params.get("universe") or "etf_pool").strip()
         raw_syms = params.get("symbols") or []
         emit_progress(20, f"正在加载多资产轮动标的池 ({universe})...")
-        panels, meta_map = _load_panels(store_dir, universe=universe, symbols=raw_syms or None, start_date=start_date, end_date=end_date)
+        panels, meta_map = _load_panels(
+            store_dir,
+            universe=universe,
+            symbols=raw_syms or None,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            adj=adj,
+        )
         close = panels["close"].ffill().dropna(how="all")
         # Keep symbols with >= 50% coverage
         close = close.dropna(axis=1, thresh=max(40, int(len(close) * 0.5)))
@@ -2178,7 +2625,7 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
         eq = pf.value()
         if isinstance(eq, pd.DataFrame):
             eq = eq.iloc[:, 0]
-        bm = _load_benchmark_series(store_dir, benchmark, eq.index)
+        bm = _load_benchmark_series(store_dir, benchmark, eq.index, interval=interval)
         trades = _extract_vbt_trades(pf, meta_map)
         latest_holdings = rebal_logs[-1]["holdings"] if rebal_logs else []
 
@@ -2224,10 +2671,10 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
 
         return _compute_standard_report(
             eq, bm, trades, init_cash,
-            engine_name=f"VectorBT {getattr(vbt, '__version__', '')} (Multi-Asset Portfolio)",
+            engine_name=f"VectorBT {getattr(vbt, '__version__', '')}".strip(),
             meta={
                 "strategy": strategy,
-                "strategy_label": f"多资产动量轮动 Top-{top_k} ({lookback}D/{rebalance_days}D调仓)",
+                "strategy_label": f"多资产动量轮动 · Top{top_k} · {lookback}D/{rebalance_days}D",
                 "universe": universe,
                 "symbol_count": close.shape[1],
                 "benchmark": benchmark,
@@ -2244,8 +2691,16 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
 
     # Single-asset strategies
     target_sym = str(params.get("symbol") or "510300.SH").strip()
-    emit_progress(20, f"正在加载标的 {target_sym} 历史日线数据...")
-    panels, meta_map = _load_panels(store_dir, universe="custom", symbols=[target_sym], start_date=start_date, end_date=end_date)
+    emit_progress(20, f"正在加载标的 {target_sym} 历史 {interval} 行情数据...")
+    panels, meta_map = _load_panels(
+        store_dir,
+        universe="custom",
+        symbols=[target_sym],
+        start_date=start_date,
+        end_date=end_date,
+        interval=interval,
+        adj=adj,
+    )
     sym_col = panels["close"].columns[0]
     close = panels["close"][sym_col].dropna()
     high = panels["high"][sym_col].reindex(close.index).ffill()
@@ -2253,13 +2708,14 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
     open_ = panels["open"][sym_col].reindex(close.index).ffill()
     vol = panels["volume"][sym_col].reindex(close.index).fillna(0.0)
     if len(close) < 40:
-        raise RuntimeError(f"标的 {target_sym} 历史日线不足 40 根，请先同步该标的。")
+        raise RuntimeError(f"标的 {target_sym} 历史 {interval} K线不足 40 根，请先同步该标的。")
 
-    emit_progress(48, f"正在计算策略信号并运行 VectorBT 引擎 ({strategy})...")
+    emit_progress(48, f"正在计算策略信号并运行 VectorBT 引擎...")
     entries = pd.Series(False, index=close.index)
     exits = pd.Series(False, index=close.index)
     strat_label = strategy
     overlay_specs: list[tuple[str, str, pd.Series]] = []
+    subpane_spec: dict | None = None
 
     if strategy == "dual_ma":
         fast_w = max(2, int(sp.get("fast") or 10))
@@ -2269,8 +2725,8 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
         ma_s = close.ewm(span=slow_w, adjust=False).mean() if use_ema else close.rolling(slow_w).mean()
         entries = (ma_f > ma_s) & (ma_f.shift(1) <= ma_s.shift(1))
         exits = (ma_f < ma_s) & (ma_f.shift(1) >= ma_s.shift(1))
-        strat_label = f"双均线趋势 ({'EMA' if use_ema else 'SMA'} {fast_w}/{slow_w})"
-        overlay_specs = [(f"Fast {fast_w}", "#3b82f6", ma_f), (f"Slow {slow_w}", "#f59e0b", ma_s)]
+        strat_label = f"双均线趋势 · {'EMA' if use_ema else 'SMA'} {fast_w}/{slow_w}"
+        overlay_specs = [(f"MA{fast_w}", "#3b82f6", ma_f), (f"MA{slow_w}", "#f59e0b", ma_s)]
 
     elif strategy == "macd_trend":
         fast_w = max(4, int(sp.get("fast") or 12))
@@ -2281,9 +2737,10 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
         ma_f = close.rolling(ma_filter).mean() if ma_filter > 0 else pd.Series(0.0, index=close.index)
         entries = (hist > 0) & (hist.shift(1) <= 0) & (close >= ma_f)
         exits = (hist < 0) & (hist.shift(1) >= 0)
-        strat_label = f"MACD趋势共振 ({fast_w}/{slow_w}/{sig_w}, MA{ma_filter}过滤)"
+        strat_label = f"MACD 趋势共振 · {fast_w}/{slow_w}/{sig_w}"
         if ma_filter > 0:
             overlay_specs = [(f"MA{ma_filter}", "#f59e0b", ma_f)]
+        subpane_spec = {"name": "MACD Hist", "kind": "bar", "series": hist, "levels": [0.0]}
 
     elif strategy == "rsi_boll_reversion":
         rsi_w = max(4, int(sp.get("rsi_window") or 14))
@@ -2297,8 +2754,9 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
         up = mid + 2.0 * sd
         entries = (rsi < rsi_low) & (close <= dn * 1.015)
         exits = (rsi > rsi_high) | (close >= up)
-        strat_label = f"RSI({rsi_w}) + 布林({boll_w})均值回归"
+        strat_label = f"RSI 布林回归 · RSI{rsi_w} · BOLL{boll_w}"
         overlay_specs = [("BOLL Upper", "#ef4444", up), ("BOLL Mid", "#94a3b8", mid), ("BOLL Lower", "#10b981", dn)]
+        subpane_spec = {"name": f"RSI {rsi_w}", "kind": "line", "series": rsi, "levels": [rsi_low, rsi_high]}
 
     elif strategy == "turtle_breakout":
         entry_w = max(5, int(sp.get("entry_window") or 20))
@@ -2307,13 +2765,13 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
         ll = low.shift(1).rolling(exit_w).min()
         entries = close > hh
         exits = close < ll
-        strat_label = f"海龟唐奇安通道突破 ({entry_w}/{exit_w}日)"
-        overlay_specs = [(f"Donchian High({entry_w})", "#10b981", hh), (f"Donchian Low({exit_w})", "#ef4444", ll)]
+        strat_label = f"海龟通道突破 · {entry_w}/{exit_w}"
+        overlay_specs = [(f"High {entry_w}", "#10b981", hh), (f"Low {exit_w}", "#ef4444", ll)]
 
     elif strategy == "factor_timing":
         fid = str(sp.get("factor_id") or "ta_rsi14").strip()
         custom_expr = str(sp.get("custom_expr") or "").strip()
-        f_df = qf.compute_factor(fid, panels, custom_expr=custom_expr)
+        f_df = qf.compute_factor("custom" if custom_expr else fid, panels, custom_expr=custom_expr)
         f_ser = f_df[sym_col].reindex(close.index)
         win = max(20, int(sp.get("pct_window") or 120))
         buy_q = float(sp.get("buy_quantile") or 0.75)
@@ -2321,33 +2779,56 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
         rk = f_ser.rolling(win, min_periods=20).apply(lambda x: np.sum(x <= x[-1]) / len(x), raw=True)
         entries = (rk >= buy_q) & (rk.shift(1) < buy_q)
         exits = (rk <= sell_q) & (rk.shift(1) > sell_q)
-        strat_label = f"单因子择时 ({fid} Q>{buy_q:.2f}买 / Q<{sell_q:.2f}卖)"
+        strat_label = f"单因子择时 · {custom_expr[:18] if custom_expr else fid} · {win}D"
         overlay_specs = [("MA20", "#3b82f6", close.rolling(20).mean())]
+        subpane_spec = {"name": "滚动分位", "kind": "line", "series": rk, "levels": [sell_q, buy_q]}
 
     elif strategy == "custom_code":
         code_str = str(sp.get("code") or "").strip()
         if not code_str:
-            raise ValueError("请输入自定义策略 Python 代码（需赋值 entries 和 exits 布尔 Series）")
+            raise ValueError("请输入自定义策略代码")
         if re.search(r"__|import\s+|exec\s*\(|eval\s*\(|open\s*\(|os\.|sys\.|subprocess", code_str):
-            raise ValueError("自定义策略代码不允许导入模块或访问系统资源，请直接使用内置的 open/high/low/close/volume/pd/np/talib/qf")
+            raise ValueError("策略代码禁止导入外部模块或访问系统资源")
         safe_env = {
-            "__builtins__": {"abs": abs, "min": min, "max": max, "len": len, "range": range, "float": float, "int": int, "bool": bool, "round": round},
+            "__builtins__": {
+                "abs": abs, "min": min, "max": max, "sum": sum, "len": len, "range": range,
+                "float": float, "int": int, "bool": bool, "round": round,
+                "zip": zip, "enumerate": enumerate, "sorted": sorted,
+                "list": list, "dict": dict, "set": set, "tuple": tuple,
+            },
             "pd": pd, "np": np, "talib": _talib, "qf": qf,
             "open": open_, "high": high, "low": low, "close": close, "volume": vol,
             "ret": close.pct_change().fillna(0.0),
             "entries": pd.Series(False, index=close.index),
             "exits": pd.Series(False, index=close.index),
+            "short_entries": pd.Series(False, index=close.index),
+            "short_exits": pd.Series(False, index=close.index),
+            "weights": None,
             "overlays": {},
+            "subpane": None,
         }
         exec(code_str, safe_env, safe_env)
         entries = pd.Series(safe_env.get("entries"), index=close.index).fillna(False).astype(bool)
         exits = pd.Series(safe_env.get("exits"), index=close.index).fillna(False).astype(bool)
+        short_entries = pd.Series(safe_env.get("short_entries"), index=close.index).fillna(False).astype(bool)
+        short_exits = pd.Series(safe_env.get("short_exits"), index=close.index).fillna(False).astype(bool)
+        custom_weights = safe_env.get("weights")
         ov_colors = ["#3b82f6", "#f59e0b", "#10b981", "#ec4899"]
         ov_dict = safe_env.get("overlays") or {}
         if isinstance(ov_dict, dict):
             for idx_ov, (k_ov, s_ov) in enumerate(ov_dict.items()):
                 if isinstance(s_ov, pd.Series):
                     overlay_specs.append((str(k_ov), ov_colors[idx_ov % len(ov_colors)], s_ov.reindex(close.index)))
+        user_sub = safe_env.get("subpane")
+        if isinstance(user_sub, dict) and isinstance(user_sub.get("series"), pd.Series):
+            subpane_spec = {
+                "name": str(user_sub.get("name") or "Sub"),
+                "kind": str(user_sub.get("kind") or "line"),
+                "series": user_sub["series"].reindex(close.index),
+                "levels": [float(x) for x in (user_sub.get("levels") or []) if x is not None],
+            }
+        elif isinstance(user_sub, pd.Series):
+            subpane_spec = {"name": "指标", "kind": "line", "series": user_sub.reindex(close.index), "levels": []}
         strat_label = str(sp.get("code_name") or "自定义 Python 策略")
 
     else:
@@ -2356,32 +2837,110 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
     # Shift signals by 1 bar to prevent look-ahead bias (execute on next bar)
     entries = entries.shift(1).fillna(False).astype(bool)
     exits = exits.shift(1).fillna(False).astype(bool)
-
-    pf_kwargs = dict(
-        close=close,
-        entries=entries,
-        exits=exits,
-        init_cash=init_cash,
-        fees=fees,
-        slippage=slippage,
-        freq="1D",
+    has_short = (
+        strategy == "custom_code"
+        and "short_entries" in locals()
+        and bool(short_entries.any())
     )
-    if sl_stop > 0:
-        pf_kwargs["sl_stop"] = sl_stop
-    if tp_stop > 0:
-        pf_kwargs["tp_stop"] = tp_stop
+    leverage = max(0.1, min(10.0, float(sp.get("leverage") or 1.0)))
+    margin_rate = max(0.0, float(sp.get("margin_rate") if sp.get("margin_rate") is not None else 0.06))
+    borrow_rate = max(0.0, float(sp.get("borrow_rate") if sp.get("borrow_rate") is not None else 0.03))
+    use_custom_w = strategy == "custom_code" and isinstance(locals().get("custom_weights"), pd.Series)
 
-    pf = vbt.Portfolio.from_signals(**pf_kwargs)
+    if use_custom_w or leverage != 1.0 or (has_short and borrow_rate > 0):
+        # Leveraged / Long-Short / Dynamic Weight single-asset simulation with financing & short borrow costs
+        if use_custom_w:
+            w_ser = pd.Series(locals()["custom_weights"], index=close.index).fillna(0.0).astype(float).clip(-leverage, leverage)
+        else:
+            se = short_entries.shift(1).fillna(False).astype(bool) if has_short else pd.Series(False, index=close.index)
+            sx = short_exits.shift(1).fillna(False).astype(bool) if has_short else pd.Series(False, index=close.index)
+            pos_arr = []
+            cur_p = 0.0
+            for en_v, ex_v, se_v, sx_v in zip(entries.values, exits.values, se.values, sx.values):
+                if cur_p > 0 and (ex_v or se_v):
+                    cur_p = 0.0
+                elif cur_p < 0 and (sx_v or en_v):
+                    cur_p = 0.0
+                if cur_p == 0.0:
+                    if en_v:
+                        cur_p = leverage
+                    elif se_v:
+                        cur_p = -leverage
+                pos_arr.append(cur_p)
+            w_ser = pd.Series(pos_arr, index=close.index, dtype=float)
+        if use_custom_w:
+            w_ser = w_ser.shift(1).fillna(0.0)
+        asset_r = close.pct_change().fillna(0.0)
+        turn = w_ser.diff().abs().fillna(abs(float(w_ser.iloc[0])) if len(w_ser) else 0.0)
+        long_b = (w_ser.clip(lower=0.0) - 1.0).clip(lower=0.0)
+        short_b = (-w_ser.clip(upper=0.0))
+        net_r = (w_ser * asset_r - turn * (fees + slippage) - (long_b * margin_rate + short_b * borrow_rate) / 252.0).clip(lower=-0.99)
+        eq = init_cash * (1.0 + net_r).cumprod()
+        pf = None
+        # Build long/short round-trip trades
+        trades = []
+        m_info_t = meta_map.get(sym_col, {"symbol": sym_col, "name": sym_col})
+        in_side, en_dt, en_px, en_w = 0, "", 0.0, 0.0
+        for dt_i, wv in w_ser.items():
+            px = _safe_float(close.loc[dt_i], 0.0)
+            ds = dt_i.strftime("%Y-%m-%d")
+            side = 1 if wv > 1e-4 else (-1 if wv < -1e-4 else 0)
+            if in_side != 0 and side != in_side:
+                ret_p = ((px / en_px - 1.0) if in_side > 0 else (1.0 - px / en_px)) * abs(en_w) * 100.0 if en_px > 0 else 0.0
+                trades.append({
+                    "symbol": sym_col, "name": m_info_t.get("name", sym_col),
+                    "direction": "Long" if in_side > 0 else "Short",
+                    "entry_date": en_dt, "exit_date": ds,
+                    "entry_price": round(en_px, 4), "exit_price": round(px, 4),
+                    "size": round(abs(en_w), 2),
+                    "pnl": round(init_cash * ret_p / 100.0, 2),
+                    "return_pct": round(ret_p, 2), "status": "Closed",
+                })
+                in_side = 0
+            if in_side == 0 and side != 0:
+                in_side, en_dt, en_px, en_w = side, ds, px, wv
+        if in_side != 0:
+            px = _safe_float(close.iloc[-1], 0.0)
+            ret_p = ((px / en_px - 1.0) if in_side > 0 else (1.0 - px / en_px)) * abs(en_w) * 100.0 if en_px > 0 else 0.0
+            trades.append({
+                "symbol": sym_col, "name": m_info_t.get("name", sym_col),
+                "direction": "Long" if in_side > 0 else "Short",
+                "entry_date": en_dt, "exit_date": close.index[-1].strftime("%Y-%m-%d"),
+                "entry_price": round(en_px, 4), "exit_price": round(px, 4),
+                "size": round(abs(en_w), 2),
+                "pnl": round(init_cash * ret_p / 100.0, 2),
+                "return_pct": round(ret_p, 2), "status": "Open",
+            })
+        emit_progress(82, "正在整理多空/杠杆回测绩效指标与 K线买卖点复盘...")
+        bm = close / close.iloc[0] if benchmark in ("self", "buy_hold", sym_col) else _load_benchmark_series(store_dir, benchmark, eq.index, interval=interval)
+    else:
+        pf_kwargs = dict(
+            close=close,
+            entries=entries,
+            exits=exits,
+            init_cash=init_cash,
+            fees=fees,
+            slippage=slippage,
+            freq=vbt_freq,
+        )
+        if has_short:
+            pf_kwargs["short_entries"] = short_entries.shift(1).fillna(False).astype(bool)
+            pf_kwargs["short_exits"] = short_exits.shift(1).fillna(False).astype(bool)
+        if sl_stop > 0:
+            pf_kwargs["sl_stop"] = sl_stop
+        if tp_stop > 0:
+            pf_kwargs["tp_stop"] = tp_stop
 
-    emit_progress(82, "正在整理 VectorBT 绩效指标与 K线买卖点复盘...")
-    eq = pf.value()
-    bm = close / close.iloc[0] if benchmark in ("self", "buy_hold", sym_col) else _load_benchmark_series(store_dir, benchmark, eq.index)
-    trades = _extract_vbt_trades(pf, meta_map, default_symbol=sym_col)
+        pf = vbt.Portfolio.from_signals(**pf_kwargs)
+        emit_progress(82, "正在整理 VectorBT 绩效指标与 K线买卖点复盘...")
+        eq = pf.value()
+        bm = close / close.iloc[0] if benchmark in ("self", "buy_hold", sym_col) else _load_benchmark_series(store_dir, benchmark, eq.index, interval=interval)
+        trades = _extract_vbt_trades(pf, meta_map, default_symbol=sym_col)
 
     # Build TradingView Lightweight-Charts K-line trade replay package
     kline_bars = []
     for dt_i in close.index:
-        t_str = dt_i.strftime("%Y-%m-%d")
+        t_str = dt_i.strftime(bar_dt_fmt)
         kline_bars.append({
             "time": t_str,
             "open": round(_safe_float(open_.loc[dt_i]), 4),
@@ -2396,7 +2955,7 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
         for dt_i, v_i in ov_ser.dropna().items():
             fv = _safe_float(v_i, np.nan)
             if not math.isnan(fv):
-                pts.append({"time": dt_i.strftime("%Y-%m-%d"), "value": round(fv, 4)})
+                pts.append({"time": dt_i.strftime(bar_dt_fmt), "value": round(fv, 4)})
         if pts:
             kline_overlays.append({"name": ov_name, "color": ov_col, "data": pts})
     kline_markers = []
@@ -2458,18 +3017,36 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
     for tr in trades[-12:]:
         run_logs.append(f"[TRADE] {tr['entry_date']} 买入@{tr['entry_price']} -> {tr['exit_date'] or '持仓中'} 卖出@{tr['exit_price']} | 收益 {tr['return_pct']:+.2f}% | 盈亏 ¥{tr['pnl']:+,.1f}")
 
+    kline_subpane = None
+    if subpane_spec and isinstance(subpane_spec.get("series"), pd.Series):
+        sp_pts = []
+        for dt_i, v_i in subpane_spec["series"].dropna().items():
+            fv = _safe_float(v_i, np.nan)
+            if not math.isnan(fv):
+                sp_pts.append({"time": dt_i.strftime("%Y-%m-%d"), "value": round(fv, 4)})
+        if sp_pts:
+            kline_subpane = {
+                "name": subpane_spec.get("name", "Sub"),
+                "kind": subpane_spec.get("kind", "line"),
+                "levels": subpane_spec.get("levels", []),
+                "data": sp_pts,
+            }
+
     return _compute_standard_report(
         eq, bm, trades, init_cash,
-        engine_name=f"VectorBT {getattr(vbt, '__version__', '')} (Signal Portfolio)",
+        engine_name=f"VectorBT {getattr(vbt, '__version__', '')}".strip(),
         meta={
             "strategy": strategy,
             "strategy_label": strat_label,
             "symbol": sym_col,
             "symbol_name": m_info.get("name", sym_col),
+            "interval": interval,
+            "adj": adj,
             "benchmark": "买入持有" if benchmark in ("self", "buy_hold", sym_col) else benchmark,
             "fees_bps": round(fees * 10000, 2),
             "slippage_bps": round(slippage * 10000, 2),
         },
+        interval=interval,
         extra={
             "kline_replay": {
                 "symbol": sym_col,
@@ -2477,6 +3054,7 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
                 "bars": kline_bars,
                 "overlays": kline_overlays,
                 "markers": kline_markers,
+                "subpane": kline_subpane,
             },
             "daily_positions": list(reversed(daily_positions)),
             "run_logs": run_logs,
@@ -2554,8 +3132,14 @@ def _run_qlib_multifactor_backtest(params: dict, store_dir: str) -> dict:
     panels = {k: v.reindex(columns=valid_cols) for k, v in panels.items()}
 
     # Determine factor set
+    custom_defs_raw = sp.get("custom_factors") or []
+    custom_def_map = {
+        str(cf.get("id")): cf
+        for cf in custom_defs_raw
+        if isinstance(cf, dict) and cf.get("id") and cf.get("expr")
+    }
     if custom_factor_ids:
-        factor_ids = [str(f) for f in custom_factor_ids]
+        factor_ids = [str(f) for f in custom_factor_ids if str(f) not in custom_def_map]
     elif factor_set == "alpha158_core":
         factor_ids = [f["id"] for f in qf.FACTOR_CATALOG if f["family"] == "Alpha158"]
     elif factor_set == "alpha101_core":
@@ -2567,10 +3151,16 @@ def _run_qlib_multifactor_backtest(params: dict, store_dir: str) -> dict:
     else:
         factor_ids = [f["id"] for f in qf.FACTOR_CATALOG if f["family"] in ("Alpha158", "Fundamental")]
 
-    emit_progress(26, f"正在计算 {len(factor_ids)} 个成熟因子矩阵 ({factor_set})...")
-    feat_dict = qf.build_feature_matrix_for_ml(panels, factor_ids, normalize=True)
+    emit_progress(26, f"正在计算因子特征矩阵...")
+    feat_dict = qf.build_feature_matrix_for_ml(panels, factor_ids, normalize=True) if factor_ids else {}
+    for cid, cdef in custom_def_map.items():
+        try:
+            craw = qf.compute_factor("custom", panels, custom_expr=str(cdef["expr"]))
+            feat_dict[cid] = qf.cs_zscore(qf.winsorize_mad(craw))
+        except Exception:
+            continue
     if not feat_dict:
-        raise RuntimeError("未能计算出有效因子，请检查数据仓基本面/行情完整性。")
+        raise RuntimeError("未能计算出有效因子，请检查数据仓行情完整性。")
 
     dates = close.index
     fwd_ret = close.pct_change(label_horizon).shift(-label_horizon)
@@ -2630,10 +3220,11 @@ def _run_qlib_multifactor_backtest(params: dict, store_dir: str) -> dict:
         total_imp = float(np.sum(imps)) or 1.0
         for fn, imp_v in sorted(zip(feat_names, imps), key=lambda x: x[1], reverse=True)[:15]:
             fmeta = qf.FACTOR_META_MAP.get(fn, {})
+            cmeta = custom_def_map.get(fn, {})
             feature_importance.append({
                 "factor_id": fn,
-                "name": fmeta.get("name", fn),
-                "family": fmeta.get("family", ""),
+                "name": cmeta.get("name") or fmeta.get("name", fn),
+                "family": "自定义" if fn in custom_def_map else fmeta.get("family", ""),
                 "importance_pct": round(float(imp_v) / total_imp * 100.0, 2),
             })
     else:
@@ -2653,10 +3244,11 @@ def _run_qlib_multifactor_backtest(params: dict, store_dir: str) -> dict:
             pred_panel = pred_panel.add(feat_dict[fn].reindex(index=test_dates, columns=valid_cols).fillna(0.0) * nw, fill_value=0.0)
         for fn, w in sorted(weights.items(), key=lambda x: abs(x[1]), reverse=True)[:15]:
             fmeta = qf.FACTOR_META_MAP.get(fn, {})
+            cmeta = custom_def_map.get(fn, {})
             feature_importance.append({
                 "factor_id": fn,
-                "name": fmeta.get("name", fn),
-                "family": fmeta.get("family", ""),
+                "name": cmeta.get("name") or fmeta.get("name", fn),
+                "family": "自定义" if fn in custom_def_map else fmeta.get("family", ""),
                 "importance_pct": round(abs(w) / abs_sum * 100.0, 2),
                 "train_ic": round(w, 4),
             })
@@ -2775,7 +3367,7 @@ def _run_qlib_multifactor_backtest(params: dict, store_dir: str) -> dict:
         engine_name=engine_label,
         meta={
             "strategy": "qlib_multifactor",
-            "strategy_label": f"多因子选股 ({factor_set} · {'LightGBM' if model_type == 'lightgbm' else 'IC加权'} · Top{topk}/Drop{n_drop})",
+            "strategy_label": f"多因子选股 · {'LightGBM' if model_type == 'lightgbm' else 'IC加权'} · Top{topk}/Drop{n_drop}",
             "universe": universe,
             "symbol_count": len(valid_cols),
             "factor_count": len(feat_dict),
@@ -2970,12 +3562,25 @@ def cmd_param_sweep(params: dict, store_dir: str) -> dict:
 
     emit_progress(15, f"正在加载参数扫描历史数据 ({strategy})...")
 
+    def _parse_grid_list(raw_list, fallback: list[int], lo: int = 1, hi: int = 300) -> list[int]:
+        if not isinstance(raw_list, list) or len(raw_list) < 2:
+            return fallback
+        out = []
+        for item in raw_list[:14]:
+            try:
+                iv = max(lo, min(hi, int(round(float(item)))))
+                if iv not in out:
+                    out.append(iv)
+            except Exception:
+                continue
+        return sorted(out) if len(out) >= 2 else fallback
+
     if strategy == "etf_momentum_rotation":
         panels, _ = _load_panels(store_dir, universe=universe, start_date=start_date, end_date=end_date)
         close = panels["close"].ffill().dropna(how="all")
         close = close.dropna(axis=1, thresh=max(40, int(len(close) * 0.5)))
-        x_key, x_label, x_vals = "lookback", "动量回看(日)", [5, 10, 15, 20, 30, 45, 60]
-        y_key, y_label, y_vals = "top_k", "持仓TopK", [1, 2, 3, 4, 5, 6]
+        x_key, x_label, x_vals = "lookback", "动量回看", _parse_grid_list(params.get("x_vals"), [5, 10, 15, 20, 30, 45, 60], 2, 240)
+        y_key, y_label, y_vals = "top_k", "持仓数量", _parse_grid_list(params.get("y_vals"), [1, 2, 3, 4, 5, 6], 1, 20)
         rebal = max(1, int((params.get("strategy_params") or {}).get("rebalance_days") or 10))
         sharpe_grid, ret_grid, dd_grid = [], [], []
         best = None
@@ -3038,22 +3643,22 @@ def cmd_param_sweep(params: dict, store_dir: str) -> dict:
     low = panels["low"][sym_col].reindex(close.index).ffill()
 
     if strategy == "rsi_boll_reversion":
-        x_key, x_label, x_vals = "rsi_low", "RSI超卖阈值", [20, 24, 28, 32, 36, 40]
-        y_key, y_label, y_vals = "rsi_high", "RSI超买阈值", [58, 64, 68, 72, 76, 82]
+        x_key, x_label, x_vals = "rsi_low", "RSI 超卖线", _parse_grid_list(params.get("x_vals"), [20, 24, 28, 32, 36, 40], 5, 55)
+        y_key, y_label, y_vals = "rsi_high", "RSI 超买线", _parse_grid_list(params.get("y_vals"), [58, 64, 68, 72, 76, 82], 45, 95)
         rsi = qf._calc_rsi(close, 14)
         mid = close.rolling(20).mean()
         sd = close.rolling(20).std()
         dn, up = mid - 2.0 * sd, mid + 2.0 * sd
     elif strategy == "turtle_breakout":
-        x_key, x_label, x_vals = "entry_window", "突破窗口(日)", [10, 15, 20, 30, 40, 55, 70]
-        y_key, y_label, y_vals = "exit_window", "离场窗口(日)", [5, 8, 10, 15, 20, 30]
+        x_key, x_label, x_vals = "entry_window", "突破周期", _parse_grid_list(params.get("x_vals"), [10, 15, 20, 30, 40, 55, 70], 3, 250)
+        y_key, y_label, y_vals = "exit_window", "离场周期", _parse_grid_list(params.get("y_vals"), [5, 8, 10, 15, 20, 30], 2, 180)
     elif strategy == "macd_trend":
-        x_key, x_label, x_vals = "fast", "MACD快线", [6, 8, 10, 12, 15, 18]
-        y_key, y_label, y_vals = "slow", "MACD慢线", [18, 22, 26, 30, 36, 44]
+        x_key, x_label, x_vals = "fast", "MACD 快线", _parse_grid_list(params.get("x_vals"), [6, 8, 10, 12, 15, 18], 2, 80)
+        y_key, y_label, y_vals = "slow", "MACD 慢线", _parse_grid_list(params.get("y_vals"), [18, 22, 26, 30, 36, 44], 6, 200)
     else:
         strategy = "dual_ma"
-        x_key, x_label, x_vals = "fast", "快线周期", [3, 5, 8, 10, 15, 20, 30]
-        y_key, y_label, y_vals = "slow", "慢线周期", [15, 20, 30, 45, 60, 90, 120]
+        x_key, x_label, x_vals = "fast", "快线周期", _parse_grid_list(params.get("x_vals"), [3, 5, 8, 10, 15, 20, 30], 2, 160)
+        y_key, y_label, y_vals = "slow", "慢线周期", _parse_grid_list(params.get("y_vals"), [15, 20, 30, 45, 60, 90, 120], 5, 300)
 
     sharpe_grid, ret_grid, dd_grid = [], [], []
     best = None
@@ -3195,18 +3800,28 @@ def cmd_factor_corr(params: dict, store_dir: str) -> dict:
     close = panels["close"].dropna(axis=1, thresh=max(40, int(len(panels["close"]) * 0.4)))
     panels = {k: v.reindex(columns=close.columns) for k, v in panels.items()}
 
-    # Compute standardized recent 120D stacked factor vectors
+    custom_defs_raw = params.get("custom_factors") or []
+    custom_def_map = {
+        str(cf.get("id")): cf
+        for cf in custom_defs_raw
+        if isinstance(cf, dict) and cf.get("id") and cf.get("expr")
+    }
     cols = {}
     names = []
     valid_ids = []
     for fid in factor_ids:
         try:
-            raw = qf.compute_factor(fid, panels).tail(120)
+            if fid in custom_def_map:
+                raw = qf.compute_factor("custom", panels, custom_expr=str(custom_def_map[fid]["expr"])).tail(120)
+                disp_name = str(custom_def_map[fid].get("name") or fid)
+            else:
+                raw = qf.compute_factor(fid, panels).tail(120)
+                disp_name = (qf.FACTOR_META_MAP.get(fid) or {}).get("name", fid).split("(")[0].strip()
             ser = qf.cs_zscore(qf.winsorize_mad(raw)).stack().dropna()
             if len(ser) > 50:
                 cols[fid] = ser
                 valid_ids.append(fid)
-                names.append((qf.FACTOR_META_MAP.get(fid) or {}).get("name", fid).split("(")[0].strip())
+                names.append(disp_name)
         except Exception:
             continue
     if len(valid_ids) < 2:
@@ -3232,6 +3847,10 @@ def cmd_factor_corr(params: dict, store_dir: str) -> dict:
 
 
 def cmd_store_symbols(store_dir: str, db_path: str = "") -> dict:
+    if qstore.parquet_available():
+        items = qstore.list_store_symbols(store_dir)
+        if items:
+            return {"ok": True, "items": items}
     dbp = _resolve_db_path(store_dir, db_path)
     if not os.path.isfile(dbp):
         return {"ok": True, "items": []}
@@ -3270,8 +3889,46 @@ def cmd_store_symbols(store_dir: str, db_path: str = "") -> dict:
             "max_date": str(r["max_date"] or "")[:10],
             "has_basic": s in basic_syms,
             "has_limit": s in limit_syms,
+            "has_fundamental": False,
         })
     return {"ok": True, "items": items}
+
+
+def cmd_symbol_bars(params: dict, store_dir: str, db_path: str = "") -> dict:
+    sym = str(params.get("symbol") or "").strip()
+    start_date = str(params.get("start_date") or "").strip()[:10]
+    end_date = str(params.get("end_date") or "").strip()[:10]
+    interval = str(params.get("interval") or "1d").strip() or "1d"
+    adj = str(params.get("adj") or "qfq").strip() or "qfq"
+    if not sym:
+        return {"ok": False, "error": "缺少标的代码"}
+    try:
+        from data_hub.symbols import canonicalize as _canon_sym
+        cs, _, _ = _canon_sym(sym)
+        if cs:
+            sym = cs
+    except Exception:
+        pass
+    name, bars = qstore.query_symbol_bars(store_dir, sym, start_date=start_date, end_date=end_date, interval=interval, adj=adj)
+    if not bars:
+        return {"ok": False, "error": f"未找到 {sym} 本地 {interval} K线"}
+    closes = [float(b["close"]) for b in bars]
+
+    def _ema(vals: list[float], span: int) -> list[dict]:
+        out = []
+        alpha = 2.0 / (span + 1.0)
+        cur = vals[0]
+        for idx, v in enumerate(vals):
+            cur = v if idx == 0 else (v * alpha + cur * (1.0 - alpha))
+            out.append({"time": bars[idx]["time"], "value": round(cur, 4)})
+        return out
+
+    overlays = []
+    if len(closes) >= 5:
+        overlays.append({"name": "EMA20", "color": "#3b82f6", "data": _ema(closes, 20)})
+    if len(closes) >= 20:
+        overlays.append({"name": "EMA60", "color": "#f59e0b", "data": _ema(closes, 60)})
+    return {"ok": True, "symbol": sym, "name": name, "interval": interval, "adj": adj, "bars": bars, "overlays": overlays}
 
 
 def main() -> int:
@@ -3287,6 +3944,8 @@ def main() -> int:
     _ACTIVE_DB_PATH = _resolve_db_path(args.store, args.db)
     _ensure_worker_schema(_ACTIVE_DB_PATH)
     _migrate_legacy_parquet_once(_ACTIVE_DB_PATH, args.store)
+    if qstore.parquet_available():
+        qstore.migrate_sqlite_to_parquet_once(_ACTIVE_DB_PATH, args.store)
 
     params = {}
     if args.in_file and os.path.isfile(args.in_file):
@@ -3312,6 +3971,10 @@ def main() -> int:
             res = cmd_factor_corr(params, args.store)
         elif args.cmd == "store_symbols":
             res = cmd_store_symbols(args.store, _ACTIVE_DB_PATH)
+        elif args.cmd == "symbol_bars":
+            res = cmd_symbol_bars(params, args.store, _ACTIVE_DB_PATH)
+        elif args.cmd == "quality_check":
+            res = qstore.run_quality_check(args.store)
         else:
             res = {"ok": False, "error": f"未知命令: {args.cmd}"}
     except Exception as e:

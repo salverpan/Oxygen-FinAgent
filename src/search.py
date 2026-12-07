@@ -138,15 +138,16 @@ def _bigrams(s: str) -> set[str]:
 
 def _collapse(results: list[dict]) -> list[dict]:
     out: list[dict] = []
+    out_grams: list[set[str]] = []
     for r in results:
         g = _bigrams(r["_norm"])
         dup = False
-        for k in out:
+        r_is_table = r.get("chunk_type") == "table"
+        for k, kg in zip(out, out_grams):
             if k["doc_id"] != r["doc_id"] or abs(k["page_start"] - r["page_start"]) > 1:
                 continue
-            if r.get("chunk_type") == "table" or k.get("chunk_type") == "table":
+            if r_is_table or k.get("chunk_type") == "table":
                 continue
-            kg = _bigrams(k["_norm"])
             if not g or not kg:
                 continue
             if len(g & kg) / len(g | kg) >= 0.35:
@@ -154,6 +155,7 @@ def _collapse(results: list[dict]) -> list[dict]:
                 break
         if not dup:
             out.append(r)
+            out_grams.append(g)
     return out
 
 
@@ -285,14 +287,39 @@ def search(
         params.extend(off_params)
     wsql = (" AND " + " AND ".join(where)) if where else ""
 
+    # 若开启语义检索，提前在后台线程拉取查询向量，与本地 FTS5 并行重叠网络 RTT
+    emb_future_qv: list | None = None
+    emb_thread = None
+    emb_mod_ref = None
+    if cfg is not None and cfg.data.get("embed_use") and (q or "").strip():
+        try:
+            import threading as _th
+            import embed as _em
+            _ch = _em.resolve(cfg.data)
+            if _ch and _ch.get("api_key") and _ch.get("model"):
+                emb_mod_ref = _em
+                holder: list = [None]
+                def _bg_embed() -> None:
+                    try:
+                        holder[0] = _em.embed_query_cached(_ch, q)
+                    except Exception:
+                        holder[0] = None
+                emb_future_qv = holder
+                emb_thread = _th.Thread(target=_bg_embed, daemon=True)
+                emb_thread.start()
+        except Exception:
+            emb_thread = None
+
     stages = [("and", False), ("or", False), ("or", True)]
     found: dict[int, tuple] = {}
     all_terms: list[str] = []
+    seen_exprs: set[str] = set()
     for mode, syn in stages:
         expr, terms = build_match_query(q, with_synonyms=syn, mode=mode)
         all_terms = list(dict.fromkeys(all_terms + terms))
-        if not expr:
+        if not expr or expr in seen_exprs:
             continue
+        seen_exprs.add(expr)
         fetch_n = None if limit is None else limit * 2
         for r in _run_fts(con, expr, wsql, params, fetch_n):
             if r[0] not in found:
@@ -365,18 +392,41 @@ def search(
     results = _collapse(results)
     if cfg is not None and cfg.data.get("embed_use"):
         try:
-            import embed as embed_mod
+            embed_mod = emb_mod_ref
+            if embed_mod is None:
+                import embed as embed_mod
+            qv_ready = None
+            if emb_thread is not None:
+                emb_thread.join(timeout=15.0)
+                if emb_future_qv is not None:
+                    qv_ready = emb_future_qv[0]
             vec_hits = embed_mod.search_vec(
                 con, q, cfg,
                 limit=limit or 24,
                 dept=dept, status=status, category=category, doc_id=doc_id,
                 project=project, folder=folder, doc_type=doc_type, chunk_type=chunk_type,
                 exclude_projects=off_params,
+                qv=qv_ready,
             )
             for h in vec_hits:
                 if not h.get("snippet"):
                     h["snippet"] = _snippet(h.get("text") or "", all_terms)
             results = _rrf_merge(results, vec_hits, None)
+            if len(results) > 1:
+                pool = results[:16]
+                rr_docs = [
+                    f"{r.get('title') or ''} {r.get('chapter') or ''} {r.get('article') or ''}\n{(r.get('text') or '')[:450]}".strip()
+                    for r in pool
+                ]
+                rr_scores, _rr_model = embed_mod.rerank_texts(cfg.data, q, rr_docs, timeout=5.0)
+                if rr_scores and len(rr_scores) == len(pool):
+                    for rank_i, (r_item, r_sc) in enumerate(zip(pool, rr_scores)):
+                        rrf_prior = 1.0 / (10.0 + rank_i)
+                        r_item["_rerank_score"] = float(r_sc) * 0.85 + rrf_prior * 0.15
+                    pool.sort(key=lambda x: x.get("_rerank_score", 0.0), reverse=True)
+                    for r_item in pool:
+                        r_item.pop("_rerank_score", None)
+                    results = pool + results[16:]
         except Exception:
             pass
     if limit is not None:

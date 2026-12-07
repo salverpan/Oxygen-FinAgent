@@ -6,6 +6,8 @@ const vueEsmBundler = path.resolve(__dirname, 'node_modules/vue/dist/vue.esm-bun
 esbuild.build({
   entryPoints: ['src/app.js'],
   bundle: true,
+  minify: true,
+  legalComments: 'none',
   outfile: 'app.js',
   format: 'iife',
   plugins: [

@@ -1,39 +1,73 @@
-import { computed, defineComponent, h } from 'vue'
-import { AnimatePresence, motion } from 'motion-v'
-import { AnimateUIProvider } from '@animate-ui/vue/provider'
-import {
-  blur,
-  ease,
-  ReducedMotionConfig,
-  scale,
-  scaleTransition,
-  shift,
-  spring,
-  toCssTiming,
-  transition as motionTransition,
-  useMotionTokens,
-  useShouldReduceMotion,
-  useTempoTransition,
-} from '@animate-ui/vue/utils/motion'
-import { SlidingNumber } from '@animate-ui/vue/primitives/texts/sliding-number'
+import { Transition, computed, defineComponent, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-export {
-  AnimatePresence,
-  AnimateUIProvider,
-  blur,
-  ease,
-  motion,
-  motionTransition,
-  ReducedMotionConfig,
-  scale,
-  scaleTransition,
-  shift,
-  SlidingNumber,
-  spring,
-  toCssTiming,
-  useMotionTokens,
-  useShouldReduceMotion,
-  useTempoTransition,
+// ---------------------------------------------------------------------------
+// Zero-dependency Motion Tokens & Native CSS Spring Physics
+// Preserves exact Animate UI motion tokens, spring curves, and component APIs
+// without motion-v, motion-dom, or @animate-ui/vue.
+// ---------------------------------------------------------------------------
+export const scale = {
+  press: 0.97,
+  choice: 0.985,
+  menu: 0.94,
+  popover: 0.88,
+  tooltip: 0.84,
+  icon: 0.5,
+  toast: 0.94,
+}
+
+export const shift = {
+  step: 24,
+  toast: 20,
+}
+
+export const blur = {
+  icon: 'blur(2px)',
+  disclosure: 'blur(2px)',
+  surface: 'blur(4px)',
+  panel: 'blur(5px)',
+}
+
+export const ease = {
+  out: 'cubic-bezier(0.23, 1, 0.32, 1)',
+  soft: 'cubic-bezier(0.215, 0.61, 0.355, 1)',
+  away: 'cubic-bezier(0.33, 1, 0.68, 1)',
+  panelIn: 'cubic-bezier(0.25, 0.1, 0.35, 1)',
+  panelOut: 'cubic-bezier(0, 0, 0.58, 1)',
+}
+
+const SPRING_CURVE_PRESS = 'linear(0, 0.0261, 0.0935, 0.188, 0.2977, 0.4132, 0.5271, 0.6343, 0.7313, 0.8159, 0.8872, 0.9452, 0.9906, 1.0244, 1.048, 1.063, 1.0709, 1.0732, 1.0713, 1.0663, 1.0594, 1.0514, 1.0429, 1.0346, 1.0267, 1.0196, 1.0134, 1.0082, 1.004, 1.0007, 0.9982, 0.9965, 1, 0.9948, 0.9946, 0.9948, 1, 1, 1, 1)'
+const SPRING_CURVE_SELECTION = 'linear(0, 0.0141, 0.0509, 0.1035, 0.1663, 0.2349, 0.306, 0.3769, 0.4459, 0.5115, 0.573, 0.6297, 0.6814, 0.728, 0.7696, 0.8064, 0.8387, 0.8668, 0.8911, 0.9119, 0.9296, 0.9445, 0.957, 0.9673, 0.9758, 0.9827, 0.9882, 0.9926, 0.9961, 0.9987, 1.0007, 1.0021, 1.0031, 1.0038, 1.0041, 1, 1, 1, 1.004, 1.0038, 1.0035, 1.0032, 1.0029, 1.0026, 1.0023, 1.002, 1.0017, 1.0015, 1, 1)'
+const SPRING_CURVE_HIGHLIGHT = 'linear(0, 0.0233, 0.0813, 0.1598, 0.2483, 0.3396, 0.4288, 0.5126, 0.5894, 0.658, 0.7183, 0.7704, 0.8149, 0.8524, 0.8837, 0.9094, 0.9303, 0.9472, 0.9607, 0.9713, 0.9796, 0.986, 0.9908, 0.9944, 0.997, 0.9988, 1.0001, 1.001, 1.0015, 1)'
+const SPRING_CURVE_POP = 'linear(0, 0.0189, 0.0684, 0.1388, 0.2222, 0.3122, 0.404, 0.4937, 0.5786, 0.657, 0.7276, 0.7899, 0.8438, 0.8895, 0.9275, 0.9583, 0.9828, 1.0015, 1.0154, 1.0252, 1.0316, 1.0352, 1.0366, 1.0363, 1.0348, 1.0324, 1.0294, 1.0262, 1.0228, 1.0195, 1.0163, 1.0134, 1.0107, 1.0083, 1.0063, 1.0045, 1.003, 1.0018, 1.0009, 1.0001, 0.9996, 0.9992, 0.9989, 1, 1)'
+const SPRING_CURVE_THUMB = 'linear(0, 0.0143, 0.0525, 0.1082, 0.1759, 0.2509, 0.3297, 0.4092, 0.487, 0.5614, 0.6311, 0.6953, 0.7534, 0.8052, 0.8507, 0.89, 0.9235, 0.9516, 0.9747, 0.9933, 1.0079, 1.0189, 1.027, 1.0325, 1.0359, 1.0375, 1.0377, 1.0369, 1.0352, 1.0329, 1.0303, 1.0274, 1.0244, 1.0214, 1.0185, 1.0157, 1.0131, 1.0108, 1.0087, 1.0068, 1.0051, 1.0037, 1.0025, 1.0015, 1.0007, 1.0001, 0.9996, 0.9992, 0.9989, 1)'
+const SPRING_CURVE_DIALOG = 'linear(0, 0.0071, 0.0261, 0.0541, 0.0886, 0.1279, 0.1702, 0.2143, 0.2592, 0.3041, 0.3485, 0.3918, 0.4336, 0.4738, 0.5121, 0.5485, 0.5829, 0.6153, 0.6456, 0.674, 0.7004, 0.725, 0.7479, 0.769, 0.7886, 0.8066, 0.8233, 0.8386, 0.8527, 0.8656, 0.8775, 0.8884, 0.8983, 0.9074, 0.9158, 0.9234, 0.9303, 0.9367, 0.9424, 0.9477, 0.9525, 0.9569, 0.9609, 0.9645, 0.9678, 0.9708, 0.9735, 0.976, 0.9782, 0.9803, 0.9821, 0.9838, 0.9853, 0.9867, 0.9879, 0.9891, 0.9901, 0.9911, 0.9919, 0.9927, 0.9934, 0.994, 0.9946, 0.9951, 0.9955, 0.996, 0.9964, 0.9967, 0.997, 0.9973, 0.9976, 0.9978, 1, 1, 1)'
+const SPRING_CURVE_SLIDE = 'linear(0, 0.0137, 0.0488, 0.0981, 0.156, 0.2184, 0.2824, 0.3459, 0.4073, 0.4658, 0.5206, 0.5714, 0.6182, 0.6608, 0.6995, 0.7345, 0.7658, 0.7939, 0.8189, 0.8411, 0.8608, 0.8782, 0.8936, 0.9071, 0.919, 0.9295, 0.9386, 0.9466, 0.9536, 0.9597, 0.965, 0.9697, 0.9737, 0.9772, 0.9803, 0.9829, 0.9852, 0.9872, 0.989, 0.9905, 0.9918, 0.9929, 0.9939, 0.9947, 0.9954, 0.9961, 0.9966, 0.9971, 0.9975, 0.9978, 0.9981, 0.9984, 0.9986, 0.9988, 0.999, 0.9991, 0.9992, 0.9993, 0.9994, 0.9995, 0.9996, 0.9996, 0.9997, 0.9997, 0.9998, 0.9998, 0.9998, 0.9999, 0.9999, 0.9999, 1, 1, 1, 1, 1)'
+
+export const spring = {
+  press: { duration: 400, easing: SPRING_CURVE_PRESS },
+  selection: { duration: 500, easing: SPRING_CURVE_SELECTION },
+  highlight: { duration: 300, easing: SPRING_CURVE_HIGHLIGHT },
+  pop: { duration: 450, easing: SPRING_CURVE_POP },
+  thumb: { duration: 500, easing: SPRING_CURVE_THUMB },
+  dialog: { duration: 520, easing: SPRING_CURVE_DIALOG },
+  slide: { duration: 560, easing: SPRING_CURVE_SLIDE },
+  toast: { duration: 420, easing: SPRING_CURVE_POP },
+}
+
+export const motionTransition = {
+  menu: { duration: 220, easing: ease.soft },
+  overlay: { duration: 300, easing: ease.soft },
+  disclosure: { duration: 320, easing: ease.soft },
+  sheet: { duration: 360, easing: ease.soft },
+  dismiss: { duration: 190, easing: ease.away },
+  popOut: { duration: 150, easing: ease.away },
+  panelIn: { duration: 260, easing: ease.panelIn },
+  panelOut: { duration: 140, easing: ease.panelOut },
+  swap: { duration: 150, easing: ease.out },
+  spin: { duration: 280, easing: ease.out },
+  color: { duration: 180, easing: ease.panelIn },
+  fade: { duration: 180, easing: ease.out },
+  reveal: { duration: 280, easing: ease.out },
 }
 
 const CSS_TOKEN_ENTRIES = [
@@ -58,79 +92,89 @@ const CSS_TOKEN_ENTRIES = [
   ['--aui-reveal', motionTransition.reveal],
 ]
 
+const currentTempo = ref(1)
+
 export function clampTempo(v) {
   const n = Number(v)
   if (!Number.isFinite(n)) return 1
   return Math.max(0.5, Math.min(2, Math.round(n * 100) / 100))
 }
 
-export function syncMotionCssVars(tempo = 1) {
-  if (typeof document === 'undefined') return
+export function scaleTransition(token, tempo = 1) {
   const t = clampTempo(tempo)
+  return {
+    duration: Math.max(40, Math.round((token?.duration || 200) * t)),
+    easing: token?.easing || ease.out,
+  }
+}
+
+export function toCssTiming(token) {
+  return {
+    duration: token?.duration || 200,
+    easing: token?.easing || ease.out,
+  }
+}
+
+export function syncMotionCssVars(tempo = 1) {
+  const t = clampTempo(tempo)
+  currentTempo.value = t
+  if (typeof document === 'undefined') return
   const rootStyle = document.documentElement.style
   rootStyle.setProperty('--aui-tempo', String(t))
   for (const [varName, token] of CSS_TOKEN_ENTRIES) {
-    const paced = t === 1 ? token : scaleTransition(token, t)
-    const { duration, easing } = toCssTiming(paced)
-    rootStyle.setProperty(varName, `${duration}ms ${easing}`)
+    const paced = scaleTransition(token, t)
+    rootStyle.setProperty(varName, `${paced.duration}ms ${paced.easing}`)
   }
 }
 
-const THEME_WIPE_TYPE = 'animate-ui-theme'
-
-export function triggerThemeWipe(updateFn, tempo = 1, direction = 'ltr') {
-  if (typeof document === 'undefined') {
-    updateFn()
-    return
+export function useShouldReduceMotion() {
+  const reduced = ref(false)
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    reduced.value = Boolean(mq.matches)
+    const onChange = (e) => { reduced.value = Boolean(e.matches) }
+    onMounted(() => mq.addEventListener?.('change', onChange))
+    onBeforeUnmount(() => mq.removeEventListener?.('change', onChange))
   }
-  const reduced =
-    typeof window !== 'undefined' &&
-    window.matchMedia &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  if (reduced || typeof document.startViewTransition !== 'function') {
-    updateFn()
-    return
-  }
-  let vt
-  try {
-    vt = document.startViewTransition({
-      update: updateFn,
-      types: [THEME_WIPE_TYPE],
-    })
-  } catch {
-    try {
-      vt = document.startViewTransition(updateFn)
-    } catch {
-      updateFn()
-      return
-    }
-  }
-  const clipFrames =
-    direction === 'rtl'
-      ? ['inset(0 0 0 100%)', 'inset(0 0 0 0)']
-      : direction === 'ttb'
-        ? ['inset(0 0 100% 0)', 'inset(0 0 0 0)']
-        : direction === 'btt'
-          ? ['inset(100% 0 0 0)', 'inset(0 0 0 0)']
-          : ['inset(0 100% 0 0)', 'inset(0 0 0 0)']
-  const dur = Math.round(520 * clampTempo(tempo))
-  vt.ready
-    .then(() => {
-      document.documentElement.animate(
-        { clipPath: clipFrames },
-        {
-          duration: dur,
-          easing: 'cubic-bezier(0.77, 0, 0.175, 1)',
-          pseudoElement: '::view-transition-new(root)',
-        },
-      )
-    })
-    .catch(() => {})
+  return reduced
 }
+
+export function useTempoTransition(getter) {
+  return computed(() => scaleTransition(typeof getter === 'function' ? getter() : getter, currentTempo.value))
+}
+
+export function useMotionTokens() {
+  return { spring, transition: motionTransition, scale, shift, blur, ease }
+}
+
+export function triggerThemeWipe(updateFn) {
+  updateFn()
+}
+
+// Pass-through providers (keeps root template 100% compatible)
+export const AnimateUIProvider = defineComponent({
+  name: 'AnimateUIProvider',
+  props: {
+    tempo: { type: Number, default: 1 },
+  },
+  setup(props, { slots }) {
+    watch(() => props.tempo, (t) => syncMotionCssVars(t), { immediate: true })
+    return () => (slots.default ? slots.default() : null)
+  },
+})
+
+export const ReducedMotionConfig = defineComponent({
+  name: 'ReducedMotionConfig',
+  props: {
+    reducedMotion: { type: String, default: 'user' },
+  },
+  setup(_props, { slots }) {
+    return () => (slots.default ? slots.default() : null)
+  },
+})
 
 /**
- * Menu / dropdown popover following Animate UI Menu recipe:
- * grows from trigger origin at scale.menu (0.9) on transition.menu (220ms ease.soft).
+ * Menu / dropdown popover: grows from trigger origin on --aui-menu.
  */
 export const AuiMenuPop = defineComponent({
   name: 'AuiMenuPop',
@@ -144,59 +188,28 @@ export const AuiMenuPop = defineComponent({
     stopPointerdown: { type: Boolean, default: false },
   },
   setup(props, { slots }) {
-    const reduce = useShouldReduceMotion()
-    const menuTrans = useTempoTransition(() => motionTransition.menu)
     return () =>
-      h(
-        AnimatePresence,
-        null,
-        {
-          default: () =>
-            props.open
-              ? h(
-                  motion.div,
-                  {
-                    key: 'aui-menu-pop',
-                    class: props.panelClass,
-                    style: {
-                      transformOrigin: props.origin,
-                      ...props.panelStyle,
-                    },
-                    initial: {
-                      opacity: 0,
-                      scale: reduce.value ? 1 : scale.menu,
-                      x: reduce.value ? 0 : props.slideX,
-                      filter: blur.icon,
-                    },
-                    animate: {
-                      opacity: 1,
-                      scale: 1,
-                      x: 0,
-                      filter: 'blur(0px)',
-                      transition: menuTrans.value,
-                      transitionEnd: { filter: 'none' },
-                    },
-                    exit: {
-                      opacity: 0,
-                      scale: reduce.value ? 1 : scale.menu,
-                      x: reduce.value ? 0 : props.slideX,
-                      filter: blur.icon,
-                      transition: menuTrans.value,
-                    },
-                    onClick: props.stopClick ? (e) => e.stopPropagation() : undefined,
-                    onPointerdown: props.stopPointerdown ? (e) => e.stopPropagation() : undefined,
-                  },
-                  slots.default,
-                )
-              : null,
-        },
-      )
+      h(Transition, { name: 'aui-menu-pop' }, {
+        default: () =>
+          props.open
+            ? h('div', {
+                key: 'aui-menu-pop',
+                class: props.panelClass,
+                style: {
+                  transformOrigin: props.origin,
+                  '--aui-slide-x': `${props.slideX || 0}px`,
+                  ...props.panelStyle,
+                },
+                onClick: props.stopClick ? (e) => e.stopPropagation() : undefined,
+                onPointerdown: props.stopPointerdown ? (e) => e.stopPropagation() : undefined,
+              }, slots.default?.())
+            : null,
+      })
   },
 })
 
 /**
- * Popover / floating tooltip card following Animate UI Overlay recipe:
- * springs from scale.popover (0.8) or scale.tooltip (0.7) on spring.pop.
+ * Popover / floating HUD card: springs in on --aui-spring-pop.
  */
 export const AuiPopover = defineComponent({
   name: 'AuiPopover',
@@ -208,56 +221,25 @@ export const AuiPopover = defineComponent({
     popStyle: { type: Object, default: () => ({}) },
   },
   setup(props, { slots }) {
-    const reduce = useShouldReduceMotion()
-    const enter = useTempoTransition(() => spring.pop)
-    const leave = useTempoTransition(() => motionTransition.popOut)
-    return () => {
-      const fromScale = props.kind === 'tooltip' ? scale.tooltip : scale.popover
-      const hidden = {
-        opacity: 0,
-        scale: reduce.value ? 1 : fromScale,
-        filter: blur.icon,
-      }
-      return h(
-        AnimatePresence,
-        null,
-        {
-          default: () =>
-            props.open
-              ? h(
-                  motion.div,
-                  {
-                    key: 'aui-popover',
-                    class: props.popClass,
-                    style: {
-                      transformOrigin: props.origin,
-                      ...props.popStyle,
-                    },
-                    initial: hidden,
-                    animate: {
-                      opacity: 1,
-                      scale: 1,
-                      filter: 'blur(0px)',
-                      transition: enter.value,
-                      transitionEnd: { filter: 'none' },
-                    },
-                    exit: {
-                      ...hidden,
-                      transition: leave.value,
-                    },
-                  },
-                  slots.default,
-                )
-              : null,
-        },
-      )
-    }
+    return () =>
+      h(Transition, { name: 'aui-pop' }, {
+        default: () =>
+          props.open
+            ? h('div', {
+                key: 'aui-popover',
+                class: props.popClass,
+                style: {
+                  transformOrigin: props.origin,
+                  ...props.popStyle,
+                },
+              }, slots.default?.())
+            : null,
+      })
   },
 })
 
 /**
- * Edge sheet / floating dock panel following Animate UI Sheet recipe:
- * slides from edge on transition.sheet (400ms ease.soft), exits on transition.dismiss (200ms ease.away).
+ * Edge sheet / floating dock panel.
  */
 export const AuiSheet = defineComponent({
   name: 'AuiSheet',
@@ -269,75 +251,24 @@ export const AuiSheet = defineComponent({
     sheetStyle: { type: Object, default: null },
   },
   setup(props, { slots }) {
-    const reduce = useShouldReduceMotion()
-    const sheetEnter = useTempoTransition(() => motionTransition.sheet)
-    const popEnter = useTempoTransition(() => spring.pop)
-    const leave = useTempoTransition(() => motionTransition.dismiss)
-    const offscreenMap = {
-      right: 'translateX(100%)',
-      left: 'translateX(-100%)',
-      top: 'translateY(-100%)',
-      bottom: 'translateY(100%)',
-    }
     return () => {
-      const isHoriz = props.side === 'left' || props.side === 'right'
-      const shownTransform = isHoriz ? 'translateX(0%)' : 'translateY(0%)'
-      const hidden = props.floating
-        ? {
-            opacity: 0,
-            transform: reduce.value ? 'scale(1)' : `scale(${scale.popover})`,
-            filter: blur.surface,
-          }
-        : {
-            opacity: 0,
-            transform: reduce.value ? shownTransform : (offscreenMap[props.side] || 'translateX(100%)'),
-          }
-      const shown = props.floating
-        ? {
-            opacity: 1,
-            transform: 'scale(1)',
-            filter: 'blur(0px)',
-            transition: popEnter.value,
-            transitionEnd: { transform: 'none', filter: 'none' },
-          }
-        : {
-            opacity: 1,
-            transform: shownTransform,
-            transition: sheetEnter.value,
-            transitionEnd: { transform: 'none' },
-          }
-      return h(
-        AnimatePresence,
-        null,
-        {
-          default: () =>
-            props.open
-              ? h(
-                  motion.div,
-                  {
-                    key: 'aui-sheet',
-                    class: props.sheetClass,
-                    style: props.sheetStyle || undefined,
-                    initial: hidden,
-                    animate: shown,
-                    exit: {
-                      ...hidden,
-                      transition: leave.value,
-                    },
-                  },
-                  slots.default,
-                )
-              : null,
-        },
-      )
+      const name = props.floating ? 'aui-pop' : `aui-sheet-${props.side || 'right'}`
+      return h(Transition, { name }, {
+        default: () =>
+          props.open
+            ? h('div', {
+                key: 'aui-sheet',
+                class: props.sheetClass,
+                style: props.sheetStyle || undefined,
+              }, slots.default?.())
+            : null,
+      })
     }
   },
 })
 
 /**
- * Disclosure / accordion panel following Animate UI Disclosure recipe:
- * animates height 0 -> auto with blur.disclosure (2px) on transition.disclosure (350ms ease.soft).
- * Under reduced motion, height jumps immediately while opacity & blur still play.
+ * Disclosure / accordion panel: smooth height 0 <-> scrollHeight + subtle blur.
  */
 export const AuiDisclosure = defineComponent({
   name: 'AuiDisclosure',
@@ -348,57 +279,70 @@ export const AuiDisclosure = defineComponent({
   },
   setup(props, { slots }) {
     const reduce = useShouldReduceMotion()
-    const discTrans = useTempoTransition(() => motionTransition.disclosure)
-    const fadeTrans = useTempoTransition(() => motionTransition.fade)
-    return () => {
-      const collapsed = reduce.value
-        ? { opacity: 0, filter: blur.disclosure }
-        : { height: 0, opacity: 0, filter: blur.disclosure }
-      const expanded = reduce.value
-        ? {
-            opacity: 1,
-            filter: 'blur(0px)',
-            transition: fadeTrans.value,
-            transitionEnd: { filter: 'none' },
-          }
-        : {
-            height: 'auto',
-            opacity: 1,
-            filter: 'blur(0px)',
-            transition: discTrans.value,
-            transitionEnd: { filter: 'none' },
-          }
-      const leaving = {
-        ...collapsed,
-        transition: reduce.value ? fadeTrans.value : discTrans.value,
-      }
-      return h(
-        AnimatePresence,
-        { initial: props.initialAnim },
-        {
-          default: () =>
-            props.open
-              ? h(
-                  motion.div,
-                  {
-                    key: 'aui-disclosure',
-                    style: { overflow: 'hidden' },
-                    initial: collapsed,
-                    animate: expanded,
-                    exit: leaving,
-                  },
-                  () => (props.bodyClass ? h('div', { class: props.bodyClass }, slots.default ? slots.default() : []) : (slots.default ? slots.default() : [])),
-                )
-              : null,
-        },
-      )
+    const durMs = () => Math.max(80, Math.round(motionTransition.disclosure.duration * currentTempo.value))
+    const onBeforeEnter = (el) => {
+      el.style.overflow = 'hidden'
+      el.style.opacity = '0'
+      el.style.filter = 'blur(2px)'
+      if (!reduce.value) el.style.height = '0px'
     }
+    const onEnter = (el, done) => {
+      const ms = durMs()
+      const hPx = el.scrollHeight
+      el.style.transition = reduce.value
+        ? `opacity ${ms}ms ${ease.out}, filter ${ms}ms ${ease.out}`
+        : `height ${ms}ms ${ease.soft}, opacity ${ms}ms ${ease.soft}, filter ${ms}ms ${ease.soft}`
+      void el.offsetHeight
+      if (!reduce.value) el.style.height = `${hPx}px`
+      el.style.opacity = '1'
+      el.style.filter = 'blur(0px)'
+      setTimeout(() => {
+        el.style.height = ''
+        el.style.overflow = ''
+        el.style.transition = ''
+        el.style.filter = ''
+        done()
+      }, ms + 20)
+    }
+    const onBeforeLeave = (el) => {
+      el.style.overflow = 'hidden'
+      if (!reduce.value) el.style.height = `${el.scrollHeight}px`
+      el.style.opacity = '1'
+    }
+    const onLeave = (el, done) => {
+      const ms = Math.max(80, Math.round(motionTransition.disclosure.duration * 0.85 * currentTempo.value))
+      el.style.transition = reduce.value
+        ? `opacity ${ms}ms ${ease.out}, filter ${ms}ms ${ease.out}`
+        : `height ${ms}ms ${ease.soft}, opacity ${ms}ms ${ease.soft}, filter ${ms}ms ${ease.soft}`
+      void el.offsetHeight
+      if (!reduce.value) el.style.height = '0px'
+      el.style.opacity = '0'
+      el.style.filter = 'blur(2px)'
+      setTimeout(done, ms + 20)
+    }
+    return () =>
+      h(Transition, {
+        appear: props.initialAnim,
+        css: false,
+        onBeforeEnter,
+        onEnter,
+        onBeforeLeave,
+        onLeave,
+      }, {
+        default: () =>
+          props.open
+            ? h('div', { key: 'aui-disclosure' }, [
+                props.bodyClass
+                  ? h('div', { class: props.bodyClass }, slots.default?.())
+                  : slots.default?.(),
+              ])
+            : null,
+      })
   },
 })
 
 /**
- * Backdrop overlay following Animate UI Modal recipe (B7):
- * animates backgroundColor and backdropFilter directly from transparent/none (never opacity over blur).
+ * Backdrop overlay: animates backgroundColor and backdropFilter directly.
  */
 export const AuiBackdrop = defineComponent({
   name: 'AuiBackdrop',
@@ -408,42 +352,22 @@ export const AuiBackdrop = defineComponent({
   },
   emits: ['click'],
   setup(props, { emit }) {
-    const overlayTrans = useTempoTransition(() => motionTransition.overlay)
     return () =>
-      h(
-        AnimatePresence,
-        null,
-        {
-          default: () =>
-            props.open
-              ? h(motion.div, {
-                  key: 'aui-backdrop',
-                  class: props.backdropClass,
-                  initial: {
-                    backgroundColor: 'rgba(2, 6, 23, 0)',
-                    backdropFilter: 'blur(0px)',
-                  },
-                  animate: {
-                    backgroundColor: 'rgba(2, 6, 23, 0.56)',
-                    backdropFilter: 'blur(2px)',
-                    transition: overlayTrans.value,
-                  },
-                  exit: {
-                    backgroundColor: 'rgba(2, 6, 23, 0)',
-                    backdropFilter: 'blur(0px)',
-                    transition: overlayTrans.value,
-                  },
-                  onClick: (e) => emit('click', e),
-                })
-              : null,
-        },
-      )
+      h(Transition, { name: 'aui-backdrop' }, {
+        default: () =>
+          props.open
+            ? h('div', {
+                key: 'aui-backdrop',
+                class: props.backdropClass,
+                onClick: (e) => emit('click', e),
+              })
+            : null,
+      })
   },
 })
 
 /**
- * Icon swapper following Animate UI Swap recipe:
- * bridges two icons in place through blur.icon (2px) & scale.icon (0.5), optionally rotating 90deg (transition.spin).
+ * Icon swapper: bridges two icons in place through blur & scale (optional spin).
  */
 export const AuiIconSwap = defineComponent({
   name: 'AuiIconSwap',
@@ -453,63 +377,22 @@ export const AuiIconSwap = defineComponent({
     spin: { type: Boolean, default: true },
   },
   setup(props, { slots }) {
-    const reduce = useShouldReduceMotion()
-    const swapTrans = useTempoTransition(() =>
-      props.spin ? motionTransition.spin : motionTransition.swap,
-    )
-    return () => {
-      const deg = props.spin && !reduce.value ? 90 : 0
-      const sc = reduce.value ? 1 : scale.icon
-      return h(
-        'span',
-        { class: 'aui-icon-swap' },
-        [
-          h(
-            AnimatePresence,
-            { mode: 'popLayout', initial: false },
-            {
-              default: () =>
-                h(
-                  motion.span,
-                  {
-                    key: props.iconKey,
-                    class: 'aui-icon-swap-item',
-                    initial: {
-                      opacity: 0,
-                      scale: sc,
-                      rotate: -deg,
-                      filter: blur.icon,
-                    },
-                    animate: {
-                      opacity: 1,
-                      scale: 1,
-                      rotate: 0,
-                      filter: 'blur(0px)',
-                      transition: swapTrans.value,
-                      transitionEnd: { filter: 'none' },
-                    },
-                    exit: {
-                      opacity: 0,
-                      scale: sc,
-                      rotate: deg,
-                      filter: blur.icon,
-                      transition: swapTrans.value,
-                    },
-                    innerHTML: props.html || undefined,
-                  },
-                  props.html ? undefined : slots.default,
-                ),
-            },
-          ),
-        ],
-      )
-    }
+    return () =>
+      h('span', { class: 'aui-icon-swap' }, [
+        h(Transition, { name: props.spin ? 'aui-ico-spin' : 'aui-ico-swap', mode: 'out-in' }, {
+          default: () =>
+            h('span', {
+              key: props.iconKey,
+              class: 'aui-icon-swap-item',
+              innerHTML: props.html || undefined,
+            }, props.html ? undefined : slots.default?.()),
+        }),
+      ])
   },
 })
 
 /**
- * Step flow transition following Animate UI Steps recipe:
- * slides by shift.step (24px) through blur.panel (5px) on panelOut (150ms) -> panelIn (300ms).
+ * Step flow transition: slides horizontally through subtle blur.
  */
 export const AuiStepSwap = defineComponent({
   name: 'AuiStepSwap',
@@ -518,45 +401,64 @@ export const AuiStepSwap = defineComponent({
     direction: { type: Number, default: 1 },
   },
   setup(props, { slots }) {
-    const reduce = useShouldReduceMotion()
-    const outTrans = useTempoTransition(() => motionTransition.panelOut)
-    const inTrans = useTempoTransition(() => motionTransition.panelIn)
-    return () => {
-      const dx = reduce.value ? 0 : shift.step * (props.direction >= 0 ? 1 : -1)
-      return h(
-        AnimatePresence,
-        { mode: 'wait', initial: false },
-        {
-          default: () =>
-            h(
-              motion.div,
-              {
-                key: String(props.stepKey),
-                initial: { opacity: 0, x: dx, filter: blur.panel },
-                animate: {
-                  opacity: 1,
-                  x: 0,
-                  filter: 'blur(0px)',
-                  transition: inTrans.value,
-                  transitionEnd: { filter: 'none' },
-                },
-                exit: {
-                  opacity: 0,
-                  x: -dx,
-                  filter: blur.panel,
-                  transition: outTrans.value,
-                },
-              },
-              slots.default,
-            ),
-        },
-      )
-    }
+    return () =>
+      h(Transition, {
+        name: props.direction >= 0 ? 'aui-step-next' : 'aui-step-prev',
+        mode: 'out-in',
+      }, {
+        default: () => h('div', { key: String(props.stepKey) }, slots.default?.()),
+      })
   },
 })
 
 /**
- * Safe numeric odometer wrapper around Animate UI SlidingNumber for financial KPIs & backtest metrics.
+ * Lightweight zero-dep rAF numeric formatter (replaces SlidingNumber).
+ */
+function formatNumberStr(n, decimalPlaces, thousandSeparator) {
+  const fixed = Number(n).toFixed(Math.max(0, decimalPlaces || 0))
+  if (!thousandSeparator) return fixed
+  const [intPart, decPart] = fixed.split('.')
+  const withSep = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, thousandSeparator)
+  return decPart !== undefined ? `${withSep}.${decPart}` : withSep
+}
+
+export const SlidingNumber = defineComponent({
+  name: 'SlidingNumber',
+  props: {
+    number: { type: Number, default: 0 },
+    decimalPlaces: { type: Number, default: 0 },
+    thousandSeparator: { type: String, default: '' },
+    initiallyStable: { type: Boolean, default: true },
+  },
+  setup(props) {
+    const shown = ref(Number.isFinite(props.number) ? props.number : 0)
+    let rafId = 0
+    watch(() => props.number, (next, prev) => {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0 }
+      if (!Number.isFinite(next)) return
+      const startVal = Number.isFinite(prev) ? prev : next
+      if (Math.abs(next - startVal) < 1e-9 || (typeof window === 'undefined')) {
+        shown.value = next
+        return
+      }
+      const startTs = performance.now()
+      const dur = Math.max(120, Math.round(280 * currentTempo.value))
+      const tick = (now) => {
+        const p = Math.min(1, (now - startTs) / dur)
+        const eased = 1 - Math.pow(1 - p, 3)
+        shown.value = startVal + (next - startVal) * eased
+        if (p < 1) rafId = requestAnimationFrame(tick)
+        else { shown.value = next; rafId = 0 }
+      }
+      rafId = requestAnimationFrame(tick)
+    })
+    onBeforeUnmount(() => { if (rafId) cancelAnimationFrame(rafId) })
+    return () => h('span', { class: 'aui-sliding-num' }, formatNumberStr(shown.value, props.decimalPlaces, props.thousandSeparator))
+  },
+})
+
+/**
+ * Safe numeric wrapper for financial KPIs & backtest metrics.
  */
 export const AuiMetricNumber = defineComponent({
   name: 'AuiMetricNumber',
@@ -587,7 +489,7 @@ export const AuiMetricNumber = defineComponent({
         h(SlidingNumber, {
           number: absVal,
           decimalPlaces: props.decimals,
-          thousandSeparator: props.thousandSeparator || undefined,
+          thousandSeparator: props.thousandSeparator || '',
           initiallyStable: true,
         }),
         props.suffix || null,

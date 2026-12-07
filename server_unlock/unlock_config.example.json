@@ -1,0 +1,96 @@
+{
+  "codes": {
+    "friend-zhangsan-2026": {
+      "label": "张三试用",
+      "enabled": true,
+      "expires_at": "2026-12-31",
+      "max_devices": 1
+    },
+    "friend-lisi-2026": {
+      "label": "李四试用",
+      "enabled": true,
+      "expires_at": "2026-12-15",
+      "max_devices": 1
+    }
+  },
+  "shared_config": {
+    "paddle_token": "<YOUR_PADDLE_TOKEN>",
+    "embed_provider_id": "qwen",
+    "embed_model": "text-embedding-v3",
+    "embed_providers": [
+      {
+        "id": "qwen",
+        "name": "千问 AI",
+        "preset": "qwen",
+        "protocol": "openai",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "api_key": "<YOUR_QWEN_EMBED_API_KEY>",
+        "models": [
+          { "id": "text-embedding-v3", "label": "text-embedding-v3" }
+        ]
+      }
+    ],
+    "api_connectors": [
+      {
+        "id": "fred",
+        "name": "FRED",
+        "protocol": "rest",
+        "base_url": "https://api.stlouisfed.org",
+        "auth_type": "query",
+        "query_name": "api_key",
+        "api_key": "<YOUR_FRED_API_KEY>",
+        "default_query": { "file_type": "json" },
+        "allow_write": false,
+        "category": "macro",
+        "preferred": true,
+        "notes": "美联储圣路易斯 FRED 经济数据库。常用 GET /fred/series/observations（参数 series_id 如 FEDFUNDS、GDP、CPIAUCSL）、GET /fred/series/search（参数 search_text）。",
+        "endpoints": [
+          { "method": "GET", "path": "/fred/series/observations", "summary": "获取时间序列" },
+          { "method": "GET", "path": "/fred/series/search", "summary": "搜索指标序列" }
+        ]
+      },
+      {
+        "id": "eia",
+        "name": "EIA",
+        "protocol": "rest",
+        "base_url": "https://api.eia.gov",
+        "auth_type": "query",
+        "query_name": "api_key",
+        "api_key": "<YOUR_EIA_API_KEY>",
+        "allow_write": false,
+        "category": "macro",
+        "preferred": false,
+        "notes": "美国能源信息署 EIA 数据接口。",
+        "endpoints": []
+      },
+      {
+        "id": "fmp",
+        "name": "FMP",
+        "protocol": "rest",
+        "base_url": "https://financialmodelingprep.com",
+        "auth_type": "query",
+        "query_name": "apikey",
+        "api_key": "<YOUR_FMP_API_KEY>",
+        "allow_write": false,
+        "category": "market",
+        "preferred": false,
+        "notes": "Financial Modeling Prep 股票与财务数据接口。",
+        "endpoints": []
+      },
+      {
+        "id": "finnhub",
+        "name": "Finnhub",
+        "protocol": "rest",
+        "base_url": "https://finnhub.io/api/v1",
+        "auth_type": "query",
+        "query_name": "token",
+        "api_key": "<YOUR_FINNHUB_API_KEY>",
+        "allow_write": false,
+        "category": "market",
+        "preferred": false,
+        "notes": "Finnhub 行情与财经新闻接口。",
+        "endpoints": []
+      }
+    ]
+  }
+}

@@ -20,6 +20,26 @@ class OCRError(RuntimeError):
     pass
 
 
+class OCRCancelled(OCRError):
+    pass
+
+
+def _check_cancel(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise OCRCancelled("已停止识别")
+
+
+def _sleep_cancelable(sec: float, cancel_event: threading.Event | None) -> None:
+    if sec <= 0:
+        _check_cancel(cancel_event)
+        return
+    if cancel_event is None:
+        time.sleep(sec)
+        return
+    if cancel_event.wait(sec):
+        raise OCRCancelled("已停止识别")
+
+
 def _file_hash(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -28,11 +48,20 @@ def _file_hash(path: str) -> str:
     return h.hexdigest()[:16]
 
 
-def _headers(token: str) -> dict:
-    return {"Authorization": f"bearer {token}"}
+def _headers(token: str, *, bearer_caps: bool = False) -> dict:
+    prefix = "Bearer" if bearer_caps else "bearer"
+    return {"Authorization": f"{prefix} {token}"}
 
 
-def submit(path: str, token: str, model: str = MODEL) -> str:
+def _jobs_url(base_url: str = "") -> str:
+    base = (base_url or "").strip().rstrip("/")
+    if base:
+        return f"{base}/v1/ocr/jobs"
+    return JOB_URL
+
+
+def submit(path: str, token: str, model: str = MODEL, base_url: str = "",
+           cancel_event: threading.Event | None = None) -> str:
     payload = {
         "model": model,
         "optionalPayload": json.dumps(
@@ -43,17 +72,19 @@ def submit(path: str, token: str, model: str = MODEL) -> str:
             }
         ),
     }
+    url = _jobs_url(base_url)
+    hdrs = _headers(token, bearer_caps=bool((base_url or "").strip()))
     delays = (0, 1, 2, 4, 8, 16)
     last = "提交失败"
     for i, delay in enumerate(delays):
-        if delay:
-            time.sleep(delay)
+        _sleep_cancelable(delay, cancel_event)
         with open(path, "rb") as f:
             r = requests.post(
-                JOB_URL, headers=_headers(token), data=payload,
+                url, headers=hdrs, data=payload,
                 files={"file": (os.path.basename(path), f, "application/pdf")},
                 timeout=300,
             )
+        _check_cancel(cancel_event)
         try:
             body = r.json()
         except ValueError:
@@ -69,12 +100,17 @@ def submit(path: str, token: str, model: str = MODEL) -> str:
     raise OCRError(last)
 
 
-def wait(job_id: str, token: str, timeout: int = 600, interval: float = 1.5) -> str:
+def wait(job_id: str, token: str, timeout: int = 600, interval: float = 1.5, base_url: str = "",
+         cancel_event: threading.Event | None = None) -> str:
     deadline = time.time() + timeout
+    url = _jobs_url(base_url)
+    hdrs = _headers(token, bearer_caps=bool((base_url or "").strip()))
     while time.time() < deadline:
-        r = requests.get(f"{JOB_URL}/{job_id}", headers=_headers(token), timeout=90)
+        _check_cancel(cancel_event)
+        r = requests.get(f"{url}/{job_id}", headers=hdrs, timeout=90)
+        _check_cancel(cancel_event)
         if r.status_code != 200:
-            time.sleep(interval)
+            _sleep_cancelable(interval, cancel_event)
             continue
         d = r.json().get("data") or {}
         st = d.get("state")
@@ -82,7 +118,7 @@ def wait(job_id: str, token: str, timeout: int = 600, interval: float = 1.5) -> 
             return (d.get("resultUrl") or {}).get("jsonUrl") or ""
         if st == "failed":
             raise OCRError(f"任务失败: {d.get('errorMsg')}")
-        time.sleep(interval)
+        _sleep_cancelable(interval, cancel_event)
     raise OCRError("等待超时")
 
 
@@ -155,16 +191,26 @@ def _parse_pages(text: str, sizes: list[tuple[float, float]]) -> list[dict]:
 
 
 def _ocr_one_page(page_pdf: str, token: str, model: str,
-                  size: tuple[float, float], index: int) -> dict:
+                  size: tuple[float, float], index: int, base_url: str = "",
+                  cancel_event: threading.Event | None = None) -> dict:
     last: Exception | None = None
+    norm_base = (base_url or "").strip().rstrip("/")
     for attempt in range(3):
+        _check_cancel(cancel_event)
         try:
             with _JOB_SEM:
-                job = submit(page_pdf, token, model)
-                url = wait(job, token)
+                _check_cancel(cancel_event)
+                job = submit(page_pdf, token, model, base_url=norm_base, cancel_event=cancel_event)
+                url = wait(job, token, base_url=norm_base, cancel_event=cancel_event)
                 if not url:
                     raise OCRError("结果地址为空")
-                r = requests.get(url, timeout=120)
+                if norm_base and url.startswith("/"):
+                    url = norm_base + url
+                get_kwargs: dict = {"timeout": 120}
+                if norm_base and url.startswith(norm_base):
+                    get_kwargs["headers"] = _headers(token, bearer_caps=True)
+                _check_cancel(cancel_event)
+                r = requests.get(url, **get_kwargs)
                 r.raise_for_status()
             pages = _parse_pages(r.text, [size])
             if pages:
@@ -180,13 +226,17 @@ def _ocr_one_page(page_pdf: str, token: str, model: str,
                 "markdown": "",
                 "blocks": [],
             }
+        except OCRCancelled:
+            raise
         except Exception as e:                      # noqa: BLE001
             last = e
-            time.sleep(1.5 * (attempt + 1))
+            _sleep_cancelable(1.5 * (attempt + 1), cancel_event)
     raise OCRError(f"第 {index + 1} 页失败: {last}")
 
 
-def fetch(path: str, token: str, model: str = MODEL, on_progress=None) -> dict:
+def fetch(path: str, token: str, model: str = MODEL, on_progress=None, base_url: str = "",
+          cancel_event: threading.Event | None = None) -> dict:
+    _check_cancel(cancel_event)
     n = len(_pdf_page_sizes(path))
     if n == 0:
         raise OCRError("PDF 没有页面")
@@ -197,20 +247,35 @@ def fetch(path: str, token: str, model: str = MODEL, on_progress=None) -> dict:
 
     report(0, n)
     with tempfile.TemporaryDirectory(prefix="ocr-") as td:
+        _check_cancel(cancel_event)
         parts = _split_page_pdfs(path, td)
         results: list[dict | None] = [None] * len(parts)
         workers = min(PAGE_WORKERS, len(parts)) or 1
-        with ThreadPoolExecutor(max_workers=workers) as ex:
-            futs = {
-                ex.submit(_ocr_one_page, pdf, token, model, size, i): i
-                for i, (pdf, size) in enumerate(parts)
-            }
+        ex = ThreadPoolExecutor(max_workers=workers)
+        futs = {}
+        try:
+            for i, (pdf, size) in enumerate(parts):
+                _check_cancel(cancel_event)
+                futs[ex.submit(_ocr_one_page, pdf, token, model, size, i, base_url, cancel_event)] = i
             done = 0
             for fut in as_completed(futs):
+                _check_cancel(cancel_event)
                 i = futs[fut]
                 results[i] = fut.result()
                 done += 1
                 report(done, n)
+        except OCRCancelled:
+            for f in futs:
+                f.cancel()
+            ex.shutdown(wait=False, cancel_futures=True)
+            raise
+        except Exception:
+            for f in futs:
+                f.cancel()
+            ex.shutdown(wait=False, cancel_futures=True)
+            raise
+        else:
+            ex.shutdown(wait=True)
     pages = [p for p in results if p is not None]
     if len(pages) != n:
         raise OCRError("有页面未识别完成")
@@ -218,7 +283,9 @@ def fetch(path: str, token: str, model: str = MODEL, on_progress=None) -> dict:
 
 
 def ocr_cached(path: str, token: str, cache_dir: str, model: str = MODEL,
-               force: bool = False, on_progress=None, cache_key_path: str = "") -> dict:
+               force: bool = False, on_progress=None, cache_key_path: str = "",
+               base_url: str = "", cancel_event: threading.Event | None = None) -> dict:
+    _check_cancel(cancel_event)
     os.makedirs(cache_dir, exist_ok=True)
     key_src = cache_key_path or path
     cp = os.path.join(cache_dir, f"{_file_hash(key_src)}.json")
@@ -232,7 +299,8 @@ def ocr_cached(path: str, token: str, cache_dir: str, model: str = MODEL,
             return data
         except (OSError, ValueError):
             pass
-    data = fetch(path, token, model, on_progress=on_progress)
+    data = fetch(path, token, model, on_progress=on_progress, base_url=base_url, cancel_event=cancel_event)
+    _check_cancel(cancel_event)
     data["source"] = os.path.basename(path)
     with open(cp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
