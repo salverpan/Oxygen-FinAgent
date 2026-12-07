@@ -175,14 +175,28 @@ class QuantManager:
         for p in cands:
             if os.path.isfile(p):
                 return p
+        if getattr(sys, "frozen", False):
+            return ""
         return sys.executable
 
     def worker_script(self) -> str:
-        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "quant_worker.py")
+        cands = [
+            os.path.join(self.base_dir, "quant_src", "quant_worker.py"),
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "quant_worker.py"),
+        ]
+        for p in cands:
+            if os.path.isfile(p):
+                return p
+        return cands[-1]
 
     def _run_worker_sync(self, cmd: str, params: dict | None = None, timeout: float = 60.0) -> dict:
         py = self.quant_python()
         script = self.worker_script()
+        if not py or not os.path.isfile(script):
+            return {
+                "ok": False,
+                "error": "Quant Lab environment (.venv_quant) is not installed yet. Run install_quant.bat in the O2 folder to enable backtesting & factor analysis.",
+            }
         td = tempfile.mkdtemp(prefix="o2-qsync-")
         in_path = os.path.join(td, "in.json")
         out_path = os.path.join(td, "out.json")
@@ -773,6 +787,15 @@ class QuantManager:
         self._update_job(job_id, status="running", progress=5, stage="正在启动量化计算引擎...")
         py = self.quant_python()
         script = self.worker_script()
+        if not py or not os.path.isfile(script):
+            self._update_job(
+                job_id,
+                status="failed",
+                progress=0,
+                stage="缺少量化环境 (.venv_quant)",
+                error="Quant Lab environment (.venv_quant) is not installed yet. Run install_quant.bat in the O2 folder to enable backtesting & factor analysis.",
+            )
+            return
         td = tempfile.mkdtemp(prefix=f"o2-qjob-{job_id}-")
         in_path = os.path.join(td, "in.json")
         out_path = os.path.join(td, "out.json")

@@ -20,7 +20,6 @@ import uuid
 import xml.etree.ElementTree as ET
 import zlib
 
-import activation as activation_mod
 import providers as prov_mod
 
 DEFAULT_TIMEOUT_MS = 30_000
@@ -757,8 +756,7 @@ def normalize_connector(raw: dict | None) -> dict:
 
 def public_connector(raw: dict) -> dict:
     n = normalize_connector(raw)
-    cloud_managed = bool(raw.get("cloud_managed")) if isinstance(raw, dict) else False
-    has_key = cloud_managed or bool(n["api_key"] or n["api_secret"])
+    has_key = bool(n["api_key"] or n["api_secret"])
     return {
         "id": n["id"],
         "name": n["name"],
@@ -784,9 +782,8 @@ def public_connector(raw: dict) -> dict:
         "preferred": n["preferred"],
         "has_key": has_key,
         "hasKey": has_key,
-        "api_key_set": cloud_managed or bool(n["api_key"]),
+        "api_key_set": bool(n["api_key"]),
         "api_secret_set": bool(n["api_secret"]),
-        "cloud_managed": cloud_managed,
         "notes": n["notes"],
         "endpoints": list(n["endpoints"]),
         "hub_binding": [dict(b) for b in (n.get("hub_binding") or [])],
@@ -796,7 +793,7 @@ def public_connector(raw: dict) -> dict:
 
 
 def merged_connectors(connectors_or_cfg) -> list[dict]:
-    """Return local connectors merged with any active cloud-managed connectors."""
+    """Return normalized local connectors."""
     if hasattr(connectors_or_cfg, "data"):
         data = connectors_or_cfg.data or {}
     elif isinstance(connectors_or_cfg, dict):
@@ -804,33 +801,11 @@ def merged_connectors(connectors_or_cfg) -> list[dict]:
     else:
         return [normalize_connector(c) for c in (connectors_or_cfg or []) if isinstance(c, dict)]
 
-    local = [
+    return [
         normalize_connector(c)
         for c in (data.get("api_connectors") or [])
-        if isinstance(c, dict) and not c.get("cloud_managed")
+        if isinstance(c, dict)
     ]
-    cloud = activation_mod.get_cloud_connectors(data)
-    if not cloud:
-        return local
-
-    out: list[dict] = []
-    seen_ids: set[str] = set()
-    seen_names: set[str] = set()
-    for c in cloud:
-        cid = str(c.get("id") or "").strip().lower()
-        cname = str(c.get("name") or "").strip().lower()
-        if cid:
-            seen_ids.add(cid)
-        if cname:
-            seen_names.add(cname)
-        out.append(c)
-    for c in local:
-        cid = str(c.get("id") or "").strip().lower()
-        cname = str(c.get("name") or "").strip().lower()
-        if (cid and cid in seen_ids) or (cname and cname in seen_names):
-            continue
-        out.append(c)
-    return out
 
 
 def migrate(data: dict) -> dict:
@@ -841,7 +816,7 @@ def migrate(data: dict) -> dict:
     out: list[dict] = []
     seen: set[str] = set()
     for item in raw:
-        if not isinstance(item, dict) or item.get("cloud_managed"):
+        if not isinstance(item, dict):
             continue
         c = normalize_connector(item)
         if c["id"] in seen:
@@ -862,7 +837,7 @@ def merge_save(data: dict, body: dict) -> None:
     out: list[dict] = []
     seen: set[str] = set()
     for item in raw:
-        if not isinstance(item, dict) or item.get("cloud_managed"):
+        if not isinstance(item, dict):
             continue
         cid = str(item.get("id") or "").strip()
         name = str(item.get("name") or "").strip()
@@ -2207,7 +2182,7 @@ def execute_api_call(args: dict, opts: dict | None = None) -> dict:
         normed = [
             normalize_connector(c)
             for c in (new_list or [])
-            if isinstance(c, dict) and not c.get("cloud_managed")
+            if isinstance(c, dict)
         ]
         if callable(opts.get("save_connectors")):
             opts["save_connectors"](normed)
@@ -2272,8 +2247,6 @@ def execute_api_call(args: dict, opts: dict | None = None) -> dict:
         hit = find_connector(connectors, target)
         if not hit:
             return {"ok": False, "error": "没有找到该连接。"}
-        if hit.get("cloud_managed"):
-            return {"ok": False, "error": "该连接由云端激活码托管，无法在本地删除。"}
         _save([c for c in connectors if c["id"] != hit["id"]])
         return {"ok": True, "deleted": hit["name"]}
 
@@ -2316,8 +2289,6 @@ def execute_api_call(args: dict, opts: dict | None = None) -> dict:
             return {"ok": False, "error": "save 需要提供连接名称 name。"}
         connectors = _load()
         existing = find_connector(connectors, a.get("id")) or find_connector(connectors, name)
-        if existing and existing.get("cloud_managed"):
-            return {"ok": False, "error": f"「{existing['name']}」由云端激活码托管，无法在本地修改。"}
         base_url = str(a.get("base_url") or a.get("baseUrl") or (existing or {}).get("base_url") or "").strip()
         if not base_url or base_url in ("https://", "http://"):
             return {
@@ -2430,91 +2401,6 @@ def execute_api_call(args: dict, opts: dict | None = None) -> dict:
             req_args["method"] = str(a.get("method") or "GET").upper()
         if not connector and not req_args.get("url"):
             return {"ok": False, "error": "测试需要提供 connector 或 url。"}
-
-    if connector and connector.get("cloud_managed") and str(connector.get("base_url") or "").startswith("cloud://"):
-        method = str(
-            req_args.get("method")
-            or ("POST" if (req_args.get("graphql_query") or req_args.get("rpc_method")) else "GET")
-        ).upper()
-        readonly = is_readonly_request(method, req_args, connector)
-        if sub and not readonly:
-            return {"ok": False, "error": "子代理只能执行只读请求，写入操作请交由主代理执行。"}
-        if not readonly and not connector.get("allow_write"):
-            return {
-                "ok": False,
-                "error": f"云端连接「{connector['name']}」当前为只读（未开启允许写入）。",
-            }
-        raw_timeout = a.get("timeout_ms") or a.get("timeoutMs") or opts.get("timeout_ms") or DEFAULT_TIMEOUT_MS
-        try:
-            timeout_ms = max(1000, min(int(float(raw_timeout)), MAX_TIMEOUT_MS))
-        except (TypeError, ValueError):
-            timeout_ms = DEFAULT_TIMEOUT_MS
-        t0 = time.time()
-        relay = activation_mod.call_connector(
-            getattr(cfg, "data", None) or {},
-            connector,
-            req_args,
-            timeout_ms=timeout_ms,
-        )
-        elapsed_ms = int((time.time() - t0) * 1000)
-        status = int(relay.get("status") or (200 if relay.get("ok") else 502))
-        content_type = str(relay.get("content_type") or relay.get("contentType") or "")
-        body_val = relay.get("body")
-        if body_val is None and "json" in relay:
-            body_val = relay.get("json")
-        if body_val is None and "text" in relay:
-            body_val = relay.get("text")
-        out: dict = {
-            "ok": bool(relay.get("ok")),
-            "status": status,
-            "method": method,
-            "url": f"cloud://{connector['id']}{str(req_args.get('path') or '')}",
-            "contentType": content_type,
-            "elapsedMs": elapsed_ms,
-            "connector": connector["name"],
-            "cloud_managed": True,
-        }
-        if isinstance(relay.get("headers"), dict) and relay["headers"]:
-            out["headers"] = relay["headers"]
-        parsed_json = body_val if isinstance(body_val, (dict, list)) else None
-        raw_text = ""
-        if parsed_json is None and body_val is not None:
-            raw_text = str(body_val)
-            s_trim = raw_text.strip()
-            if s_trim and len(s_trim) <= 2_000_000 and (s_trim[0] in ("{", "[") or "json" in content_type.lower()):
-                try:
-                    parsed_json = json.loads(s_trim)
-                except ValueError:
-                    parsed_json = None
-        extract_path = str(a.get("extract_path") or "").strip()
-        if parsed_json is not None and extract_path:
-            parsed_json = extract_by_path(parsed_json, extract_path)
-            out["extract_path"] = extract_path
-        if parsed_json is not None:
-            dumped = json.dumps(parsed_json, ensure_ascii=False)
-            out["chars"] = len(dumped)
-            if len(dumped) > max_inline:
-                spill_path = _spill_response(json.dumps(parsed_json, ensure_ascii=False, indent=2))
-                out["truncated"] = True
-                if spill_path:
-                    out["full_output_path"] = spill_path
-                out["json_summary"] = _summarize_large_json(parsed_json)
-                out["preview"] = dumped[:max_inline]
-            else:
-                out["json"] = parsed_json
-        else:
-            out["chars"] = len(raw_text)
-            if len(raw_text) > max_inline:
-                spill_path = _spill_response(raw_text, prefix="api-txt-")
-                out["truncated"] = True
-                if spill_path:
-                    out["full_output_path"] = spill_path
-                out["text"] = raw_text[:max_inline]
-            elif raw_text:
-                out["text"] = raw_text
-        if not out["ok"]:
-            out["error"] = str(relay.get("error") or f"HTTP {status}")
-        return out
 
     built = build_api_request(req_args, connector, http_fn=http_fn)
     if built.get("error"):

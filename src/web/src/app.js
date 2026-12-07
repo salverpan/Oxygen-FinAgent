@@ -3022,19 +3022,6 @@ const App = {
 
                   <!-- 4. 提供商 (llm) -->
                   <template v-if="showSettingsSec('llm')">
-                    <div class="oc-group" v-if="cfg.activation_active">
-                      <div class="oc-card">
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">
-                              <span>云端激活码模式已开启</span>
-                              <span class="oc-stat-badge ok">本地不保存密钥</span>
-                            </div>
-                            <div class="oc-row-desc">{{ L('Enter your own LLM key (stored in memory only); OCR, embeddings, and external APIs are cloud-managed.', '仅需填入大模型 Key（仅存内存）；OCR、向量与外部 API 由云端托管。') }}</div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
                     <div class="oc-group">
                       <div class="oc-group-head">
                         <h4 class="oc-group-title">服务商渠道</h4>
@@ -3251,11 +3238,10 @@ const App = {
                           <div class="oc-row-info">
                             <div class="oc-row-title">
                               <span>启用语义向量检索</span>
-                              <span v-if="cfg.embed_via_cloud" class="oc-stat-badge ok">云端激活托管</span>
                               <span :class="['oc-stat-badge', cfg.embed_use ? 'ok' : '']">{{ embedStatusText }}</span>
                             </div>
                             <div class="oc-row-desc">
-                              {{ cfg.embed_via_cloud ? L('Cloud-managed; no local key needed', '云端托管，无需本地密钥') : L('Auto-index semantic vectors for hybrid search', '自动构建语义向量，支持混合检索') }}
+                              {{ L('Auto-index semantic vectors for hybrid search', '自动构建语义向量，支持混合检索') }}
                             </div>
                           </div>
                           <div class="oc-row-ctrl">
@@ -3390,7 +3376,6 @@ const App = {
                           <div class="oc-row-info">
                             <div class="oc-row-title">
                               <span>启用联网搜索</span>
-                              <span v-if="cfg.web_search_via_cloud" class="oc-stat-badge ok">云端托管</span>
                               <span :class="['oc-stat-badge', webSearchActiveReady && cfg.web_search ? 'ok' : '']">{{ webSearchModeBadge }}</span>
                             </div>
                             <div class="oc-row-desc">{{ L('Live web search during chat', '问答时实时联网检索') }}</div>
@@ -3585,31 +3570,24 @@ const App = {
                             </div>
                           </div>
                           <div class="provider-form" v-if="currentApiConnector">
-                            <div v-if="currentApiConnector.cloud_managed" style="margin-bottom:12px;padding:10px 12px;border-radius:8px;background:rgba(16,185,129,.08);border:1px solid rgba(16,185,129,.22);display:flex;align-items:center;justify-content:space-between;gap:8px">
-                              <div>
-                                <div style="font-weight:600;font-size:13px">{{ currentApiConnector.name }} · 云端激活码托管</div>
-                                <div class="hint" style="margin-top:2px">该数据源由好友服务器中转代理，本地不保存密钥，可点击下方「测试连接」验证可用性。</div>
-                              </div>
-                              <span class="oc-stat-badge ok">云端托管</span>
-                            </div>
                             <a-form layout="vertical">
                               <div class="form-grid-2">
                                 <a-form-item label="连接名称">
-                                  <a-input v-model:value="currentApiConnector.name" :disabled="!!currentApiConnector.cloud_managed" placeholder="如 FRED、高德天气、企业ERP" />
+                                  <a-input v-model:value="currentApiConnector.name" placeholder="如 FRED、高德天气、企业ERP" />
                                 </a-form-item>
                                 <a-form-item label="API 协议">
-                                  <a-select v-model:value="currentApiConnector.protocol" :disabled="!!currentApiConnector.cloud_managed">
+                                  <a-select v-model:value="currentApiConnector.protocol">
                                     <a-select-option v-for="o in apiProtocols" :key="o.id" :value="o.id">{{ o.label }}</a-select-option>
                                   </a-select>
                                 </a-form-item>
                               </div>
-                              <a-form-item label="Base URL" v-if="!currentApiConnector.cloud_managed">
+                              <a-form-item label="Base URL">
                                 <div class="field-with-action">
                                   <a-input v-model:value="currentApiConnector.base_url" placeholder="https://api.example.com" />
                                   <a-button :loading="apiDiscovering" @click="discoverIntoConnector(currentApiConnector)">解析 OpenAPI</a-button>
                                 </div>
                               </a-form-item>
-                              <div class="form-grid-2" v-if="!currentApiConnector.cloud_managed">
+                              <div class="form-grid-2">
                                 <a-form-item label="鉴权方式">
                                   <a-select v-model:value="currentApiConnector.auth_type">
                                     <a-select-option v-for="o in apiAuthTypes" :key="o.id" :value="o.id">{{ o.label }}</a-select-option>
@@ -3628,7 +3606,7 @@ const App = {
                                   <a-input v-model:value="currentApiConnector.token_url" placeholder="https://example.com/oauth/token" />
                                 </a-form-item>
                               </div>
-                              <a-form-item v-if="!currentApiConnector.cloud_managed && currentApiConnector.auth_type !== 'none'" :label="apiKeyLabel(currentApiConnector.auth_type)">
+                              <a-form-item v-if="currentApiConnector.auth_type !== 'none'" :label="apiKeyLabel(currentApiConnector.auth_type)">
                                 <div class="field-with-action">
                                   <a-input-password v-model:value="currentApiConnector.api_key"
                                     :placeholder="currentApiConnector.api_key_set ? '已保存，留空保持不变' : '填入密钥，运行时自动注入'"
@@ -3636,7 +3614,7 @@ const App = {
                                   <a-button v-if="currentApiConnector.api_key_set" danger @click="clearApiConnectorKey(currentApiConnector)">清除</a-button>
                                 </div>
                               </a-form-item>
-                              <a-form-item v-if="!currentApiConnector.cloud_managed && needsApiSecret(currentApiConnector.auth_type)" :label="apiSecretLabel(currentApiConnector.auth_type)">
+                              <a-form-item v-if="needsApiSecret(currentApiConnector.auth_type)" :label="apiSecretLabel(currentApiConnector.auth_type)">
                                 <div class="field-with-action">
                                   <a-input-password v-model:value="currentApiConnector.api_secret"
                                     :placeholder="currentApiConnector.api_secret_set ? '已保存，留空保持不变' : '填入 Secret / 密码'"
@@ -3644,7 +3622,7 @@ const App = {
                                   <a-button v-if="currentApiConnector.api_secret_set" danger @click="clearApiConnectorSecret(currentApiConnector)">清除</a-button>
                                 </div>
                               </a-form-item>
-                              <div v-if="!currentApiConnector.cloud_managed && currentApiConnector.auth_type === 'hmac_sha256'" class="form-grid-2">
+                              <div v-if="currentApiConnector.auth_type === 'hmac_sha256'" class="form-grid-2">
                                 <a-form-item label="签名参数 / 头名称">
                                   <a-input v-model:value="currentApiConnector.signature_param" placeholder="signature" />
                                 </a-form-item>
@@ -3661,7 +3639,7 @@ const App = {
                                   </a-input-group>
                                 </a-form-item>
                               </div>
-                              <div class="form-grid-2" v-if="!currentApiConnector.cloud_managed">
+                              <div class="form-grid-2">
                                 <a-form-item label="数据分类">
                                   <a-select v-model:value="currentApiConnector.category">
                                     <a-select-option v-for="o in apiCategories" :key="o.id" :value="o.id">{{ o.label }}</a-select-option>
@@ -3681,7 +3659,7 @@ const App = {
                                 </a-form-item>
                               </div>
                               <a-form-item label="给 AI 的使用说明">
-                                <a-textarea v-model:value="currentApiConnector.notes" :disabled="!!currentApiConnector.cloud_managed" :auto-size="{ minRows: 3, maxRows: 8 }"
+                                <a-textarea v-model:value="currentApiConnector.notes" :auto-size="{ minRows: 3, maxRows: 8 }"
                                   placeholder="写明接口用途、路径、必填/选填参数及示例。" />
                               </a-form-item>
                               <a-form-item v-if="currentApiConnector.endpoints && currentApiConnector.endpoints.length" label="已登记端点">
@@ -3691,7 +3669,7 @@ const App = {
                                       <b>{{ ep.method }} {{ ep.path }}</b>
                                       <span v-if="ep.summary || ep.params" class="hint">{{ [ep.summary, ep.params ? ('参数: ' + ep.params) : ''].filter(Boolean).join(' · ') }}</span>
                                     </div>
-                                    <button v-if="!currentApiConnector.cloud_managed" type="button" class="model-row-del" @click="removeApiEndpoint(currentApiConnector, ei)">移除</button>
+                                    <button type="button" class="model-row-del" @click="removeApiEndpoint(currentApiConnector, ei)">移除</button>
                                   </div>
                                 </div>
                               </a-form-item>
@@ -3701,7 +3679,7 @@ const App = {
                                 <a-button :loading="apiTesting" @click="testApiConnector(currentApiConnector)">测试连接</a-button>
                                 <span v-if="apiTestHint" class="hint">{{ apiTestHint }}</span>
                               </div>
-                              <a-button v-if="!currentApiConnector.cloud_managed" danger @click="removeApiConnector(currentApiConnector)">删除连接</a-button>
+                              <a-button danger @click="removeApiConnector(currentApiConnector)">删除连接</a-button>
                             </div>
                           </div>
                           <div class="provider-form" v-else>
@@ -3921,16 +3899,15 @@ const App = {
                           <div class="oc-row-info">
                             <div class="oc-row-title">
                               <span>PaddleOCR-VL Token</span>
-                              <span v-if="cfg.paddle_via_cloud" class="oc-stat-badge ok">云端激活托管</span>
-                              <span v-else :class="['oc-stat-badge', cfg.paddle_token_set ? 'ok' : '']">
+                              <span :class="['oc-stat-badge', cfg.paddle_token_set ? 'ok' : '']">
                                 {{ cfg.paddle_token_set ? '已配置' : '未配置' }}
                               </span>
                             </div>
                             <div class="oc-row-desc">
-                              {{ cfg.paddle_via_cloud ? L('Cloud-managed; no local token needed', '云端托管，无需本地 Token') : L('OCR for scanned PDFs and tables', '识别扫描件 PDF 与图片表格') }}
+                              {{ L('OCR for scanned PDFs and tables', '识别扫描件 PDF 与图片表格') }}
                             </div>
                           </div>
-                          <div class="oc-row-ctrl oc-ctrl-wide" v-if="!cfg.paddle_via_cloud">
+                          <div class="oc-row-ctrl oc-ctrl-wide">
                             <div class="field-with-action" style="width:100%">
                               <a-input-password v-model:value="cfg.paddle_token"
                                 :placeholder="cfg.paddle_token_set ? '已保存，留空则不修改' : '填入 Token 后按回车保存'"
@@ -4175,60 +4152,30 @@ const App = {
                   <!-- 10. 关于 (about) -->
                   <template v-if="showSettingsSec('about')">
                     <div class="oc-group">
-                      <div class="oc-group-head">
-                        <h4 class="oc-group-title">云端激活码</h4>
-                        <span :class="['oc-stat-badge', cfg.activation_active ? 'ok' : '']">
-                          {{ cfg.activation_active ? '已激活' : '未激活' }}
-                        </span>
-                      </div>
+                      <h4 class="oc-group-title">{{ L('Application Info', '应用信息') }}</h4>
                       <div class="oc-card">
                         <div class="oc-row">
                           <div class="oc-row-info">
-                            <div class="oc-row-title">
-                              <span>服务器地址 (URL)</span>
-                              <span v-if="cfg.activation_active && cfg.activation_meta && cfg.activation_meta.label" class="oc-stat-badge ok">
-                                {{ cfg.activation_meta.label }}
-                              </span>
-                              <span v-if="cfg.activation_active && cfg.activation_meta && cfg.activation_meta.expires_at" class="oc-stat-badge">
-                                有效期至 {{ cfg.activation_meta.expires_at }}
-                              </span>
-                            </div>
-                          </div>
-                          <div class="oc-row-ctrl oc-ctrl-wide">
-                            <a-input v-model:value="activationForm.url" placeholder="https://your-server.example.com" />
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">激活码 (Key)</div>
-                          </div>
-                          <div class="oc-row-ctrl oc-ctrl-wide">
-                            <div class="field-with-action" style="width:100%">
-                              <a-input-password v-model:value="activationForm.code"
-                                :placeholder="cfg.activation_code_set ? '已配置激活码，留空保持不变' : '填入激活码后点击右侧激活'"
-                                @pressEnter="verifyActivation" />
-                              <a-button type="primary" :loading="activationForm.busy" @click="verifyActivation">
-                                {{ cfg.activation_active ? '重新验证' : '验证并激活' }}
-                              </a-button>
-                              <a-button v-if="cfg.activation_active" danger @click="clearActivation">退出激活</a-button>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div class="oc-row" v-if="cfg.activation_active">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">当前激活状态</div>
-                            <div class="oc-row-desc">
-                              已托管：
-                              {{ cfg.paddle_via_cloud ? '云端 OCR · ' : '' }}
-                              {{ cfg.embed_via_cloud ? '云端向量 · ' : '' }}
-                              {{ cfg.activation_meta && cfg.activation_meta.connectors_count ? ('外部 API (' + cfg.activation_meta.connectors_count + ' 个) · ') : '' }}
-                              本地不保存 Key。请在「提供商」填入自己的大模型 Key（如 DeepSeek）即可使用。
-                            </div>
+                            <div class="oc-row-title">{{ L('Version', '当前版本') }}</div>
+                            <div class="oc-row-desc">{{ L('O2 Financial Research & Workspace Terminal', 'O2 金融研报与智能工作台') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
-                            <span class="oc-stat-badge ok">云端中转中</span>
+                            <span class="oc-stat-badge ok">v1.0.0</span>
+                          </div>
+                        </div>
+                        <div class="oc-row" v-if="cacheReport.database && cacheReport.database.path">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Local Database', '本地数据库') }}</div>
+                            <div class="oc-row-desc ft-mono" style="word-break:break-all">{{ cacheReport.database.path }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <span class="oc-stat-badge">{{ formatBytes(cacheReport.database.bytes) }}</span>
+                          </div>
+                        </div>
+                        <div class="oc-row" v-if="cacheReport.browser_cache && cacheReport.browser_cache.path">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Browser Profile', '浏览器配置目录') }}</div>
+                            <div class="oc-row-desc ft-mono" style="word-break:break-all">{{ cacheReport.browser_cache.path }}</div>
                           </div>
                         </div>
                       </div>
@@ -9210,19 +9157,6 @@ const App = {
       market_source_mode: 'auto',
       detected_system_proxy: '',
       db_path: '',
-      activation_url: '',
-      activation_code_set: false,
-      activation_active: false,
-      activation_meta: {},
-      paddle_via_cloud: false,
-      embed_via_cloud: false,
-      web_search_via_cloud: false,
-    })
-    const activationForm = reactive({
-      url: '',
-      code: '',
-      busy: false,
-      error: '',
     })
     const protocols = ref([
       { id: 'openai', label: 'OpenAI 兼容 (v1/chat/completions)' },
@@ -9463,8 +9397,8 @@ const App = {
       },
       about: {
         title: L('About', '关于'),
-        desc: L('Cloud activation, version, and local paths', '云端激活、版本与运行路径'),
-        keywords: 'about 关于 激活码 activation 云端 服务器 代理 url key 版本 数据库 sqlite 路径 profile',
+        desc: L('Application version and local paths', '应用版本与运行路径'),
+        keywords: 'about 关于 版本 version 数据库 sqlite 路径 profile',
       },
     }))
     const settingsSection = ref('general')
@@ -9780,7 +9714,7 @@ const App = {
     }
     function apiConnectorsPayload(extra) {
       extra = extra || {}
-      return (cfg.api_connectors || []).filter((c) => !c.cloud_managed).map((c) => {
+      return (cfg.api_connectors || []).map((c) => {
         const o = {
           id: c.id,
           name: c.name,
@@ -9909,14 +9843,6 @@ const App = {
       cfg.market_proxy = c.market_proxy || ''
       cfg.market_source_mode = c.market_source_mode || 'auto'
       cfg.detected_system_proxy = c.detected_system_proxy || ''
-      cfg.activation_url = c.activation_url || ''
-      cfg.activation_code_set = !!c.activation_code_set
-      cfg.activation_active = !!c.activation_active
-      cfg.activation_meta = c.activation_meta && typeof c.activation_meta === 'object' ? c.activation_meta : {}
-      cfg.paddle_via_cloud = !!c.paddle_via_cloud
-      cfg.embed_via_cloud = !!c.embed_via_cloud
-      cfg.web_search_via_cloud = !!c.web_search_via_cloud
-      activationForm.url = cfg.activation_url || ''
       if (cfg.news_enabled && (tab.value === 'news' || tab.value === 'dashboard' || tab.value === 'markets')) {
         activateTabData(tab.value)
       }
@@ -9937,57 +9863,6 @@ const App = {
       }
       await nextTick()
       cfgReady = true
-    }
-
-    async function verifyActivation() {
-      const url = (activationForm.url || '').trim()
-      const code = (activationForm.code || '').trim()
-      if (!url) {
-        message.warning('请先填写服务器地址 (URL)')
-        return
-      }
-      if (!code && !cfg.activation_code_set) {
-        message.warning('请输入激活码')
-        return
-      }
-      activationForm.busy = true
-      activationForm.error = ''
-      try {
-        const res = await api.post('/api/activation/verify', { url, code })
-        if (!res || !res.ok) {
-          const msg = (res && res.error) || '激活验证失败'
-          activationForm.error = msg
-          message.error(msg)
-          return
-        }
-        activationForm.code = ''
-        await loadConfig()
-        await loadEmbedStatus()
-        await loadStats()
-        const lbl = (res.meta && res.meta.label) ? `（${res.meta.label}）` : ''
-        message.success(`云端激活成功${lbl}，本地配置文件已清空密钥`)
-      } catch (e) {
-        const msg = (e && e.message) || '无法连接激活服务器'
-        activationForm.error = msg
-        message.error(msg)
-      } finally {
-        activationForm.busy = false
-      }
-    }
-
-    async function clearActivation() {
-      activationForm.busy = true
-      try {
-        await api.post('/api/activation/clear', {})
-        activationForm.code = ''
-        activationForm.error = ''
-        await loadConfig()
-        await loadEmbedStatus()
-        await loadStats()
-        message.success('已退出云端激活模式，恢复本地配置')
-      } finally {
-        activationForm.busy = false
-      }
     }
 
     async function persistConfig(extra) {
@@ -10158,7 +10033,7 @@ const App = {
       (cfg.embed_providers || []).map((p) => [p.id, p.name, p.protocol, p.base_url, JSON.stringify(p.models)]),
       cfg.search_provider_id,
       (cfg.search_providers || []).map((p) => [p.id, p.name, p.protocol, p.base_url]),
-      (cfg.api_connectors || []).filter((c) => !c.cloud_managed).map((c) => [
+      (cfg.api_connectors || []).map((c) => [
         c.id, c.name, c.protocol, c.base_url, c.auth_type, c.auth_prefix,
         c.header_name, c.query_name, c.signature_param, c.signature_in,
         c.signature_encoding, c.token_url, c.allow_write, c.preferred, c.category, c.notes,
@@ -10185,7 +10060,7 @@ const App = {
     function apiConnectorStateText(c) {
       if (!c) return ''
       const proto = String(c.protocol || 'rest').toUpperCase()
-      const auth = c.cloud_managed ? '云端托管' : (c.auth_type === 'none' ? '免费' : (c.api_key_set || c.api_secret_set ? '已配密钥' : '待配密钥'))
+      const auth = c.auth_type === 'none' ? '免费' : (c.api_key_set || c.api_secret_set ? '已配密钥' : '待配密钥')
       return `${c.preferred ? '优先 · ' : ''}${proto} · ${auth}${c.allow_write ? ' · 可写' : ''}`
     }
     function apiKeyLabel(authType) {
@@ -12076,7 +11951,7 @@ const App = {
     })
     const deepseekSearchAvailable = computed(() => {
       const dsCh = (cfg.search_providers || []).find((p) => p && (p.id === 'deepseek' || p.protocol === 'deepseek'))
-      if ((dsCh && dsCh.api_key_set) || cfg.web_search_api_key_set || cfg.web_search_deepseek_ready || cfg.web_search_via_cloud) return true
+      if ((dsCh && dsCh.api_key_set) || cfg.web_search_api_key_set || cfg.web_search_deepseek_ready) return true
       return (cfg.providers || []).some((p) => (
         p && p.api_key_set && (
           String(p.base_url || '').toLowerCase().includes('deepseek.com')
@@ -16083,7 +15958,6 @@ const App = {
       toggleModelMenu, openPanel, setEffort, setContext, setChatModel, modelList,
       settingsPid, settingsEmbedPid, settingsApiId, settingsPrimary, settingsSection, settingsPillStyle, bindSettingsNav,
       settingsSearch, ocSettingsGroups, ocActiveMeta, isNavMatched, showSettingsSec, selectSettingsNav, exitSettings, onSettingsModelPick,
-      activationForm, verifyActivation, clearActivation,
       cacheReport, cacheClearing, formatBytes, loadCacheStatus, clearCacheTarget, openCacheDir,
       llmPillStyle, embedPillStyle, apiPillStyle, bindLlmProvider, bindEmbedProvider, bindApiConnector,
       currentProvider, currentEmbedProvider, currentApiConnector, addProvider, addEmbedProvider, addModel, addApiConnector,

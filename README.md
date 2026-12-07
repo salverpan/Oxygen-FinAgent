@@ -22,6 +22,7 @@
   <img src="https://img.shields.io/badge/DuckDB%20%2B%20Parquet-Quant%20Warehouse-FFF000?logo=duckdb&logoColor=black" alt="DuckDB + Parquet" />
   <img src="https://img.shields.io/badge/Rust%20Tantivy%20%2B%20USearch-News%20Engine-EA580C" alt="Tantivy + USearch" />
   <img src="https://img.shields.io/badge/i18n-EN%20%2F%20中文-6366F1" alt="Bilingual EN / 中文" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-22C55E" alt="MIT License" /></a>
 </p>
 
 <p>
@@ -400,17 +401,27 @@ O2/
 
 ## 🚀 Quick Start
 
-### Prerequisites
+### Option A: Download Pre-Built Desktop Release (Windows x64 — Fastest)
+
+Download from **[GitHub Releases](https://github.com/salverpan/Oxygen-FinAgent/releases)** — includes the full Python core & embedded **Electron 35** browser shell with zero Python/Node setup required:
+
+- **`O2-v0.1.0-win-x64-setup.exe`** — One-click Windows installer (no admin privileges required).
+- **`O2-v0.1.0-win-x64-portable.zip`** — Unzip and run `O2.exe` directly.
+- *(Optional)* Double-click `install_quant.bat` in the O2 folder to install the isolated `.venv_quant` Quant Lab add-on (requires Python 3.10+).
+
+### Option B: Run From Source (Developers / macOS / Linux / Windows)
+
+#### Prerequisites
 
 - **Python 3.11+** (core backend)
 - **Node.js 18+** (frontend bundling & optional Electron desktop shell)
-- *(Optional)* **Python 3.10** for the isolated Quant Lab worker (`.venv_quant`)
+- *(Optional)* **Python 3.10+** for the isolated Quant Lab worker (`.venv_quant`)
 
-### 1. Clone & Install Core Python Environment
+#### 1. Clone & Install Core Python Environment
 
 ```bash
-git clone https://github.com/salverpan/O2Agent_AI-Stock-Analyze.git
-cd O2Agent_AI-Stock-Analyze
+git clone https://github.com/salverpan/Oxygen-FinAgent.git
+cd Oxygen-FinAgent
 
 python -m venv .venv
 # Windows PowerShell:
@@ -418,18 +429,17 @@ python -m venv .venv
 # macOS / Linux:
 # source .venv/bin/activate
 
-pip install httpx curl_cffi requests jieba numpy pandas duckdb pyarrow \
-            pymupdf python-docx pillow tantivy usearch xxhash \
-            trafilatura lxml networkx pywebview pywin32
+pip install -r requirements.txt
 ```
 
 *(Optional — enable Quantitative Backtesting & Factor Lab)*:
 
 ```bash
+# Windows one-click helper:
+.\install_quant.bat
+# Or manually on any OS:
 python -m venv .venv_quant
-.\.venv_quant\Scripts\pip.exe install vectorbt pyqlib lightgbm alphalens-reloaded \
-            empyrical-reloaded TA-Lib cvxpy scikit-learn scipy statsmodels \
-            numba duckdb pyarrow baostock pytdx curl_cffi
+.\.venv_quant\Scripts\pip.exe install -r requirements-quant.txt
 ```
 
 ### 2. Build Frontend & Install Desktop Shell

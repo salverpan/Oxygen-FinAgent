@@ -4,7 +4,6 @@ import json
 import os
 import threading
 
-import activation as activation_mod
 import providers as prov_mod
 import embed as embed_mod
 import api_tool as api_mod
@@ -69,9 +68,6 @@ DEFAULT_CONFIG = {
     "quant_auto_sync_us_time": "06:30",
     "quant_auto_sync_scopes": ["cn_all", "cn_fundamentals", "etf_pool", "hk_stocks", "us_stocks", "us_etf", "global"],
     "quant_default_years": 10,
-    "activation_url": "",
-    "activation_code": "",
-    "activation_meta": {},
 }
 
 
@@ -104,14 +100,9 @@ class Config:
                 self.data["base_url"] = ch.get("base_url") or self.data.get("base_url")
                 self.data["api_key"] = ch.get("api_key") or ""
             os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-            to_write = (
-                activation_mod.sanitize_for_disk(self.data)
-                if activation_mod.is_active(self.data)
-                else self.data
-            )
             tmp_path = f"{self.path}.tmp.{os.getpid()}.{threading.get_ident()}"
             with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(to_write, f, ensure_ascii=False, indent=2)
+                json.dump(self.data, f, ensure_ascii=False, indent=2)
             os.replace(tmp_path, self.path)
 
     @property

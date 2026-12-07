@@ -1,17 +1,16 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
-import sqlite3
 import subprocess
+import sys
+import tempfile
+import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-SRC_DOCS = os.path.join(ROOT, "docs")
-DB = os.path.join(ROOT, "data", "zdl.sqlite")
 DIST = os.path.join(ROOT, "dist")
-OUT_DOCS = os.path.join(ROOT, "build", "docs_pack", "docs")
-JPEG_Q = 70
-MAX_SIDE = 1800
+APP_VERSION = os.environ.get("O2_VERSION", "0.1.0").strip() or "0.1.0"
 ISCC_CANDIDATES = [
     os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Inno Setup 6", "ISCC.exe"),
     os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Inno Setup 6", "ISCC.exe"),
@@ -19,145 +18,11 @@ ISCC_CANDIDATES = [
 ]
 
 
-def resolve_src(rel: str, abs_path: str) -> str:
-    if abs_path and os.path.isfile(abs_path):
-        return abs_path
-    cand = os.path.join(SRC_DOCS, (rel or "").replace("/", os.sep))
-    return cand if os.path.isfile(cand) else ""
-
-
-def compress_pdf(src: str, dst: str) -> None:
-    import pymupdf
-
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    doc = pymupdf.open(src)
-    seen: set[int] = set()
-    for page in doc:
-        for info in page.get_images(full=True):
-            xref = info[0]
-            if xref in seen:
-                continue
-            seen.add(xref)
-            try:
-                pix = pymupdf.Pixmap(doc, xref)
-            except Exception:
-                continue
-            if pix.n - pix.alpha >= 4:
-                pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-            w, h = pix.width, pix.height
-            if w < 400 and h < 400:
-                continue
-            scale = min(1.0, MAX_SIDE / max(w, h, 1))
-            if scale < 0.99:
-                pix = pymupdf.Pixmap(pix, int(w * scale), int(h * scale), None)
-            try:
-                data = pix.tobytes("jpeg", jpg_quality=JPEG_Q)
-                doc.update_stream(xref, data)
-            except Exception:
-                pass
-    tmp = dst + ".tmp"
-    doc.save(
-        tmp,
-        garbage=4,
-        deflate=True,
-        deflate_images=True,
-        deflate_fonts=True,
-        clean=True,
-    )
-    doc.close()
-    os.replace(tmp, dst)
-
-
-def _file_count(folder: str) -> int:
-    if not os.path.isdir(folder):
-        return 0
-    n = 0
-    for _root, _dirs, files in os.walk(folder):
-        n += len(files)
-    return n
-
-
-def copy_docs() -> tuple[int, int, int, int]:
-    if not os.path.isfile(DB):
-        os.makedirs(OUT_DOCS, exist_ok=True)
-        return 0, 0, 0, 0
-    con = sqlite3.connect(DB)
-    rows = con.execute("SELECT rel_path, abs_path FROM docs").fetchall()
-    con.close()
-    if rows and _file_count(OUT_DOCS) >= len(rows):
-        size = sum(
-            os.path.getsize(os.path.join(r, f))
-            for r, _d, fs in os.walk(OUT_DOCS)
-            for f in fs
-        )
-        return len(rows), 0, size, size
-    if os.path.isdir(OUT_DOCS):
-        shutil.rmtree(OUT_DOCS)
-    os.makedirs(OUT_DOCS, exist_ok=True)
-    n_ok = n_fail = 0
-    src_bytes = dst_bytes = 0
-    for rel, abs_path in rows:
-        src = resolve_src(rel, abs_path)
-        if not src:
-            n_fail += 1
-            continue
-        dest = os.path.join(OUT_DOCS, rel.replace("/", os.sep))
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        src_bytes += os.path.getsize(src)
-        ext = os.path.splitext(src)[1].lower()
-        try:
-            if ext == ".pdf":
-                compress_pdf(src, dest)
-                if os.path.getsize(dest) >= os.path.getsize(src) * 0.95:
-                    shutil.copy2(src, dest)
-            else:
-                shutil.copy2(src, dest)
-            dst_bytes += os.path.getsize(dest)
-            n_ok += 1
-        except Exception:
-            shutil.copy2(src, dest)
-            dst_bytes += os.path.getsize(dest)
-            n_fail += 1
-    return n_ok, n_fail, src_bytes, dst_bytes
-
-
 def ensure_icon() -> str:
     path = os.path.join(ROOT, "assets", "app.ico")
     if os.path.isfile(path):
         return path
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    from PIL import Image, ImageDraw, ImageFont
-
-    sizes = [16, 32, 48, 64, 128, 256]
-    images = []
-    font_path = r"C:\Windows\Fonts\msyhbd.ttc"
-    if not os.path.isfile(font_path):
-        font_path = r"C:\Windows\Fonts\msyh.ttc"
-    for s in sizes:
-        im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
-        m = max(1, s // 16)
-        d.rounded_rectangle(
-            [m, m, s - 1 - m, s - 1 - m],
-            radius=max(2, s // 5),
-            fill=(29, 78, 216, 255),
-        )
-        try:
-            font = ImageFont.truetype(font_path, int(s * 0.44), index=0)
-        except OSError:
-            font = ImageFont.load_default()
-        text = "O2"
-        bbox = d.textbbox((0, 0), text, font=font)
-        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        d.text(
-            ((s - tw) / 2 - bbox[0], (s - th) / 2 - bbox[1] - s * 0.02),
-            text,
-            font=font,
-            fill=(255, 255, 255, 255),
-        )
-        images.append(im)
-    images[-1].save(path, format="ICO", sizes=[(s, s) for s in sizes])
-    return path
+    raise FileNotFoundError(f"Missing app icon: {path}")
 
 
 def find_iscc() -> str:
@@ -167,58 +32,179 @@ def find_iscc() -> str:
     found = shutil.which("iscc")
     if found:
         return found
-    raise FileNotFoundError("未找到 Inno Setup（ISCC.exe）")
-
-
-def write_readme() -> None:
-    text = (
-        "O2\n"
-        "\n"
-        "双击「O2-Setup.exe」安装后，从开始菜单或桌面快捷方式打开。\n"
-        "1. 打开「设置 → 关于」，填入服务器地址（URL）与激活码并点击「验证并激活」（OCR、向量与部分云端工具将走服务器中转，本地不保存密钥）。\n"
-        "2. 打开「设置 → 提供商」，填入您自己的大模型 API Key（如 DeepSeek）即可开始使用。\n"
-        "3. 新闻流已默认内置；本安装包不内置任何文档库文件，您可自由导入自己的文档。\n"
-        "关闭窗口即退出。卸载请用开始菜单里的卸载项，或系统设置 → 应用。\n"
-    )
-    os.makedirs(DIST, exist_ok=True)
-    with open(os.path.join(DIST, "使用说明.txt"), "w", encoding="utf-8") as f:
-        f.write(text)
+    raise FileNotFoundError("Inno Setup 6 (ISCC.exe) not found.")
 
 
 def folder_mb(path: str) -> float:
-    total = 0
     if os.path.isfile(path):
         return os.path.getsize(path) / 1024 / 1024
+    total = 0
     for r, _d, fs in os.walk(path):
         for f in fs:
             total += os.path.getsize(os.path.join(r, f))
     return total / 1024 / 1024
 
 
-def main() -> None:
-    import sys
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
 
-    with_docs = "--with-docs" in sys.argv[1:]
-    ensure_icon()
-    if with_docs:
-        copy_docs()
+
+def bundle_electron_runtime(app_dir: str) -> None:
+    """Copy minimal Electron 35 desktop runtime into dist/O2/desktop/ so O2.exe
+    launches the native Chromium shell & Browser-Use out of the box."""
+    src_desk = os.path.join(ROOT, "desktop")
+    dst_desk = os.path.join(app_dir, "desktop")
+    if os.path.isdir(dst_desk):
+        shutil.rmtree(dst_desk)
+    os.makedirs(dst_desk, exist_ok=True)
+
+    for fname in ("main.js", "preload.js", "aria-inject.js", "package.json"):
+        src_f = os.path.join(src_desk, fname)
+        if os.path.isfile(src_f):
+            shutil.copy2(src_f, os.path.join(dst_desk, fname))
+
+    src_elec = os.path.join(src_desk, "node_modules", "electron", "dist")
+    dst_elec = os.path.join(dst_desk, "node_modules", "electron", "dist")
+    if os.path.isdir(src_elec):
+        shutil.copytree(src_elec, dst_elec)
+        print(f"Bundled Electron runtime: {folder_mb(dst_desk):.1f} MB")
     else:
-        docs_pack_root = os.path.join(ROOT, "build", "docs_pack")
-        if os.path.isdir(docs_pack_root):
-            shutil.rmtree(docs_pack_root)
+        print("[WARN] Electron dist not found; packaged app will fall back to WebView2.")
+
+
+def bundle_quant_addon(app_dir: str) -> None:
+    """Copy lightweight Python quant worker scripts & 1-click installer so binary
+    release users can optionally activate the isolated .venv_quant Quant Lab."""
+    for fname in ("install_quant.bat", "requirements-quant.txt", "LICENSE"):
+        src_f = os.path.join(ROOT, fname)
+        if os.path.isfile(src_f):
+            shutil.copy2(src_f, os.path.join(app_dir, fname))
+
+    src_dir = os.path.join(ROOT, "src")
+    dst_qsrc = os.path.join(app_dir, "quant_src")
+    if os.path.isdir(dst_qsrc):
+        shutil.rmtree(dst_qsrc)
+    os.makedirs(dst_qsrc, exist_ok=True)
+
+    for fn in os.listdir(src_dir):
+        if fn.endswith(".py"):
+            shutil.copy2(os.path.join(src_dir, fn), os.path.join(dst_qsrc, fn))
+
+    src_hub = os.path.join(src_dir, "data_hub")
+    if os.path.isdir(src_hub):
+        shutil.copytree(
+            src_hub,
+            os.path.join(dst_qsrc, "data_hub"),
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+
+
+def write_quickstart(app_dir: str) -> None:
+    text = (
+        f"O2 v{APP_VERSION} — Quick Start / 快速上手\n"
+        "============================================================\n\n"
+        "[English]\n"
+        "1. Launch O2.exe (or from Start Menu / Desktop shortcut).\n"
+        "2. 13 free market data providers & 84 multilingual news feeds work out of the box.\n"
+        "3. Open Settings -> Providers to add your LLM API key (OpenAI / DeepSeek / Anthropic / Gemini).\n"
+        "4. (Optional) Run install_quant.bat in this folder to enable the VectorBT/LightGBM Quant Lab.\n"
+        "5. Switch language (English / 简体中文) or Light/Dark theme anytime in Settings -> General.\n\n"
+        "[简体中文]\n"
+        "1. 双击 O2.exe（或从开始菜单/桌面快捷方式）启动。\n"
+        "2. 内置 13 个免费行情源与 84 路四语种新闻流，开箱即用。\n"
+        "3. 打开「设置 -> 提供商」，填入您自己的大模型 API Key 即可解锁 AI 智能体。\n"
+        "4. （可选）双击本目录下的 install_quant.bat，可一键安装独立量化实验舱环境 (.venv_quant)。\n"
+        "5. 在「设置 -> 通用」中可随时热切换中/英文界面与浅色/深色主题。\n"
+    )
+    with open(os.path.join(app_dir, "README-QuickStart.txt"), "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def build_portable_zip(app_dir: str, out_zip: str) -> None:
+    if os.path.isfile(out_zip):
+        os.remove(out_zip)
+    print(f"Creating portable ZIP: {out_zip} ...")
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for root, _dirs, files in os.walk(app_dir):
+            for fn in files:
+                abs_p = os.path.join(root, fn)
+                rel_p = os.path.relpath(abs_p, app_dir)
+                zf.write(abs_p, os.path.join("O2", rel_p))
+    print(f"Portable ZIP ready: {folder_mb(out_zip):.1f} MB  {out_zip}")
+
+
+def main() -> None:
+    skip_electron = "--no-electron" in sys.argv[1:]
+    ensure_icon()
+
+    # Clean stale docs_pack so public releases never accidentally bundle private docs
+    docs_pack_root = os.path.join(ROOT, "build", "docs_pack")
+    if os.path.isdir(docs_pack_root):
+        shutil.rmtree(docs_pack_root)
+
+    app_dir = os.path.join(DIST, "O2")
+    if os.path.isdir(app_dir):
+        shutil.rmtree(app_dir)
+
     py = os.path.join(ROOT, ".venv", "Scripts", "pyinstaller.exe")
     spec = os.path.join(ROOT, "build.spec")
     env = dict(os.environ)
-    env["O2_INCLUDE_DB"] = "1" if with_docs else "0"
+    env["O2_INCLUDE_DB"] = "0"
     subprocess.check_call([py, "--noconfirm", "--clean", spec], cwd=ROOT, env=env)
-    app_dir = os.path.join(DIST, "O2")
-    print(f"程序目录 {folder_mb(app_dir):.0f} MB  {app_dir}")
+
+    if not skip_electron:
+        bundle_electron_runtime(app_dir)
+    bundle_quant_addon(app_dir)
+    write_quickstart(app_dir)
+    print(f"Uncompressed app dir: {folder_mb(app_dir):.1f} MB  {app_dir}")
+
+    base_name = f"O2-v{APP_VERSION}-win-x64"
+    portable_zip = os.path.join(DIST, f"{base_name}-portable.zip")
+    setup_base = f"{base_name}-setup"
+    setup_exe = os.path.join(DIST, f"{setup_base}.exe")
+
+    build_portable_zip(app_dir, portable_zip)
+
     iscc = find_iscc()
-    subprocess.check_call([iscc, os.path.join(ROOT, "setup.iss")], cwd=ROOT)
-    setup = os.path.join(DIST, "O2-Setup.exe")
-    write_readme()
-    if os.path.isfile(setup):
-        print(f"安装包 {os.path.getsize(setup)/1024/1024:.0f} MB  {setup}")
+    tmp_iscc_out = tempfile.mkdtemp(prefix="o2_iscc_out_")
+    try:
+        subprocess.check_call(
+            [
+                iscc,
+                f"/DMyAppVersion={APP_VERSION}",
+                f"/DOutputBaseFilename={setup_base}",
+                f"/O{tmp_iscc_out}",
+                os.path.join(ROOT, "setup.iss"),
+            ],
+            cwd=ROOT,
+        )
+        built_setup = os.path.join(tmp_iscc_out, f"{setup_base}.exe")
+        if os.path.isfile(built_setup):
+            if os.path.isfile(setup_exe):
+                os.remove(setup_exe)
+            shutil.move(built_setup, setup_exe)
+            print(f"Installer EXE ready: {folder_mb(setup_exe):.1f} MB  {setup_exe}")
+    finally:
+        shutil.rmtree(tmp_iscc_out, ignore_errors=True)
+
+    # Generate SHA256SUMS.txt for GitHub Release verification
+    checksums = []
+    for p in (setup_exe, portable_zip):
+        if os.path.isfile(p):
+            checksums.append(f"{sha256_file(p)}  {os.path.basename(p)}")
+    sums_path = os.path.join(DIST, "SHA256SUMS.txt")
+    with open(sums_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(checksums) + "\n")
+    print("SHA256SUMS.txt written:")
+    for line in checksums:
+        print(" ", line)
 
 
 if __name__ == "__main__":

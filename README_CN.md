@@ -2,7 +2,7 @@
 
 <img src="./assets/readme/o2-logo.png" alt="O2 图标" width="88" height="88" />
 
-# O2
+# Oxygen-FinAgent
 
 **本地优先的 AI 投研终端、量化实验舱、全球多语种情报流与多模态知识库工作台**
 
@@ -22,6 +22,7 @@
   <img src="https://img.shields.io/badge/DuckDB%20%2B%20Parquet-量化数仓-FFF000?logo=duckdb&logoColor=black" alt="DuckDB + Parquet" />
   <img src="https://img.shields.io/badge/Rust%20Tantivy%20%2B%20USearch-情报引擎-EA580C" alt="Tantivy + USearch" />
   <img src="https://img.shields.io/badge/双语界面-EN%20%2F%20中文-6366F1" alt="中英双语" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-22C55E" alt="MIT License" /></a>
 </p>
 
 <p>
@@ -400,17 +401,27 @@ O2/
 
 ## 🚀 快速开始
 
-### 环境要求
+### 方式一：直接下载预编译安装包（Windows x64，推荐）
+
+前往 **[GitHub Releases](https://github.com/salverpan/Oxygen-FinAgent/releases)** 下载，已完整内置 Python 核心引擎与 **Electron 35 原生浏览器外壳**，无需配置任何开发环境：
+
+- **`O2-v0.1.0-win-x64-setup.exe`** — Windows 一键安装版（无需管理员权限）。
+- **`O2-v0.1.0-win-x64-portable.zip`** — 免安装绿色便携版，解压后双击 `O2.exe` 即可运行。
+- *（可选）* 双击程序目录内的 `install_quant.bat` 即可按需安装独立量化实验舱环境（`.venv_quant`，需本机有 Python 3.10+）。
+
+### 方式二：源码运行（开发者 / macOS / Linux / Windows）
+
+#### 环境要求
 
 - **Python 3.11+**（核心后端）
 - **Node.js 18+**（前端打包与可选的 Electron 桌面壳）
-- *（可选）* **Python 3.10**（用于隔离运行量化实验舱 `.venv_quant`）
+- *（可选）* **Python 3.10+**（用于隔离运行量化实验舱 `.venv_quant`）
 
-### 1. 克隆仓库并安装核心 Python 环境
+#### 1. 克隆仓库并安装核心 Python 环境
 
 ```bash
-git clone https://github.com/salverpan/O2Agent_AI-Stock-Analyze.git
-cd O2Agent_AI-Stock-Analyze
+git clone https://github.com/salverpan/Oxygen-FinAgent.git
+cd Oxygen-FinAgent
 
 python -m venv .venv
 # Windows PowerShell 激活：
@@ -418,18 +429,17 @@ python -m venv .venv
 # macOS / Linux 激活：
 # source .venv/bin/activate
 
-pip install httpx curl_cffi requests jieba numpy pandas duckdb pyarrow \
-            pymupdf python-docx pillow tantivy usearch xxhash \
-            trafilatura lxml networkx pywebview pywin32
+pip install -r requirements.txt
 ```
 
 *（可选 — 启用量化回测与因子实验舱）*：
 
 ```bash
+# Windows 一键安装：
+.\install_quant.bat
+# 或任意平台手动安装：
 python -m venv .venv_quant
-.\.venv_quant\Scripts\pip.exe install vectorbt pyqlib lightgbm alphalens-reloaded \
-            empyrical-reloaded TA-Lib cvxpy scikit-learn scipy statsmodels \
-            numba duckdb pyarrow baostock pytdx curl_cffi
+.\.venv_quant\Scripts\pip.exe install -r requirements-quant.txt
 ```
 
 ### 2. 构建前端与安装桌面外壳

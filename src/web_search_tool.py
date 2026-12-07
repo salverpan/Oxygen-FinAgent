@@ -7,7 +7,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import activation as activation_mod
 import providers as prov_mod
 
 DEFAULT_DEEPSEEK_BASE = "https://api.deepseek.com"
@@ -476,10 +475,6 @@ def resolve_deepseek_credentials(
         if is_deepseek_official(p.get("preset") or "", p.get("base_url") or ""):
             base = custom_base or (p.get("base_url") or DEFAULT_DEEPSEEK_BASE)
             return normalize_deepseek_root(base), key
-
-    ws_base, ws_key = activation_mod.resolve_web_search(data)
-    if ws_key:
-        return normalize_deepseek_root(ws_base or DEFAULT_DEEPSEEK_BASE), ws_key
 
     return normalize_deepseek_root(custom_base or DEFAULT_DEEPSEEK_BASE), ""
 

@@ -19,7 +19,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import activation as activation_mod
 import agent as agent_mod
 import api_tool as api_mod
 import attach as attach_mod
@@ -222,12 +221,6 @@ class State:
         self.widget_scheduler.start()
         catalog_mod.init(os.path.join(self.base, "build"))
         threading.Thread(target=catalog_mod.refresh, daemon=True).start()
-        if activation_mod.is_active(self.config.data):
-            threading.Thread(
-                target=activation_mod.refresh_silent,
-                args=(self.config.data,),
-                daemon=True,
-            ).start()
         try:
             with self.db() as con:
                 build_mod.ensure_schema(con)
@@ -592,10 +585,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._chat_title()
         if u.path == "/api/config":
             return self._save_config()
-        if u.path == "/api/activation/verify":
-            return self._activation_verify()
-        if u.path == "/api/activation/clear":
-            return self._activation_clear()
         if u.path == "/api/open":
             return self._open_file()
         if u.path == "/api/rebuild":
@@ -1019,15 +1008,7 @@ class Handler(BaseHTTPRequestHandler):
             for pid, spec in prov_mod.PRESETS.items()
         ]
         d["api_key_set"] = prov_mod.any_key(STATE.config.data)
-        d["activation_url"] = activation_mod.normalize_url(d.get("activation_url") or "")
-        d["activation_code"] = ""
-        d["activation_code_set"] = bool((STATE.config.data.get("activation_code") or "").strip())
-        d["activation_active"] = activation_mod.is_active(STATE.config.data)
-        d["activation_meta"] = activation_mod.get_meta(STATE.config.data)
-        d["paddle_via_cloud"] = activation_mod.ocr_enabled(STATE.config.data)
-        d["embed_via_cloud"] = activation_mod.embed_enabled(STATE.config.data)
-        d["web_search_via_cloud"] = activation_mod.web_search_enabled(STATE.config.data)
-        d["paddle_token_set"] = bool(d.get("paddle_token") or d["paddle_via_cloud"])
+        d["paddle_token_set"] = bool(d.get("paddle_token"))
         d["web_search_api_key_set"] = bool(d.get("web_search_api_key"))
         d["web_search_deepseek_ready"] = web_search_mod.deepseek_ready(STATE.config.data)
         d["api_key"] = ""
@@ -1339,44 +1320,9 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({
             "ok": True,
             "llm": STATE.config.enabled,
-            "paddle": bool(STATE.config.data.get("paddle_token") or activation_mod.ocr_enabled(STATE.config.data)),
+            "paddle": bool(STATE.config.data.get("paddle_token")),
             "web_search_deepseek_ready": web_search_mod.deepseek_ready(STATE.config.data),
         })
-
-    def _activation_verify(self) -> None:
-        body = self._body()
-        raw_url = str(body.get("url") if body.get("url") is not None else (STATE.config.data.get("activation_url") or "")).strip()
-        raw_code = str(body.get("code") or "").strip()
-        if not raw_code:
-            existing_url = activation_mod.normalize_url(STATE.config.data.get("activation_url") or "")
-            if activation_mod.normalize_url(raw_url) == existing_url:
-                raw_code = str(STATE.config.data.get("activation_code") or "").strip()
-        try:
-            meta = activation_mod.verify(raw_url, raw_code)
-        except ValueError as e:
-            return self._err(str(e))
-        except Exception as e:  # noqa: BLE001
-            return self._err(f"激活验证失败：{e}")
-        STATE.config.data["activation_url"] = activation_mod.normalize_url(raw_url)
-        STATE.config.data["activation_code"] = raw_code
-        STATE.config.data["activation_meta"] = meta
-        if activation_mod.embed_enabled(STATE.config.data) and meta.get("embed_model"):
-            STATE.config.data["embed_model"] = meta["embed_model"]
-        STATE.config.save()
-        return self._json({
-            "ok": True,
-            "active": True,
-            "url": STATE.config.data["activation_url"],
-            "meta": meta,
-        })
-
-    def _activation_clear(self) -> None:
-        STATE.config.data["activation_url"] = ""
-        STATE.config.data["activation_code"] = ""
-        STATE.config.data["activation_meta"] = {}
-        activation_mod.clear_runtime_state()
-        STATE.config.save()
-        return self._json({"ok": True, "active": False})
 
     def _web_search_test(self) -> None:
         body = self._body()
@@ -1814,12 +1760,6 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         cid = str(body.get("id") or body.get("connector") or "").strip()
         existing = api_mod.find_connector(api_mod.merged_connectors(STATE.config.data), cid)
-        if existing and existing.get("cloud_managed"):
-            out = api_mod.execute_api_call(
-                {"action": "test", "connector": existing["id"], "path": body.get("path") or ""},
-                {"cfg": STATE.config, "timeout_ms": 15000},
-            )
-            return self._json(out)
         if body.get("base_url") or body.get("baseUrl"):
             temp = dict(existing or {})
             temp.update(body)

@@ -14,7 +14,6 @@ import urllib.error
 import urllib.request
 from collections import OrderedDict
 
-import activation as activation_mod
 import attach as attach_mod
 import build as build_mod
 import catalog as catalog_mod
@@ -164,9 +163,9 @@ def require_keys(cfg, ext: str = ".pdf", has_native_text: bool = False) -> str |
     ext = (ext or "").lower()
     # 非扫描件或已自带文本层的文档，不强制要求 PaddleOCR Token
     if ext == ".pdf" and not has_native_text:
-        token, _ocr_base = activation_mod.resolve_ocr(cfg.data)
+        token = (cfg.data.get("paddle_token") or "").strip()
         if not token:
-            return "该 PDF 为无文本层的扫描件，请先在设置中填入 PaddleOCR Token，或在「关于」中配置云端激活码"
+            return "该 PDF 为无文本层的扫描件，请先在设置中填入 PaddleOCR Token"
     return None
 
 
@@ -490,7 +489,7 @@ def parse_upload(
         ex.extract_text(d)
         check_cancel(path)
 
-        token, ocr_base = activation_mod.resolve_ocr(cfg.data)
+        token = (cfg.data.get("paddle_token") or "").strip()
         cache = os.path.join(work_dir, "ocr_cloud")
         if force_ocr is None:
             force_ocr = (str(cfg.data.get("pdf_ocr_mode") or "smart").strip().lower() == "always")
@@ -518,13 +517,13 @@ def parse_upload(
                         prog(pct, f"正在识别 {done}/{total} 页", done, total, "ocr")
 
                 ok = ex.run_cloud_ocr(
-                    d, token, cache, on_progress=ocr_hook, base_url=ocr_base,
+                    d, token, cache, on_progress=ocr_hook,
                     cancel_event=cancel_event,
                 )
                 if not ok and not d.has_text:
                     raise ValueError(d.note or "PaddleOCR 识别失败")
             elif not d.has_text:
-                raise ValueError("该 PDF 是扫描件（无内置文本层），请先在设置中填入 PaddleOCR Token，或在「关于」中配置云端激活码")
+                raise ValueError("该 PDF 是扫描件（无内置文本层），请先在设置中填入 PaddleOCR Token")
             else:
                 prog(55, f"已抽取 PDF 文本与 {len(d.tables)} 张表格")
         elif ext in ex.IMAGE_EXTS:
@@ -534,7 +533,7 @@ def parse_upload(
             check_cancel(path)
             ocr_text = ""
             if token and ext != ".svg":
-                if ex.run_cloud_ocr(d, token, cache, base_url=ocr_base, cancel_event=cancel_event):
+                if ex.run_cloud_ocr(d, token, cache, cancel_event=cancel_event):
                     ocr_text = "\n".join(d.pages).strip()
             combined_parts = []
             if vision_desc:

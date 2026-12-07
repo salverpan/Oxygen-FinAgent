@@ -1,0 +1,27 @@
+# O2 Isolated Quantitative Lab Worker Dependencies (.venv_quant, Python 3.10+)
+numpy>=1.26.0
+pandas>=2.2.0
+scipy>=1.11.0
+scikit-learn>=1.4.0
+statsmodels>=0.14.0
+numba>=0.59.0
+duckdb>=1.1.0
+pyarrow>=17.0.0
+
+# Backtesting, Factor Evaluation & Portfolio Optimization
+vectorbt>=0.26.0
+lightgbm>=4.3.0
+alphalens-reloaded>=0.4.3
+empyrical-reloaded>=0.5.9
+cvxpy>=1.5.0
+ta>=0.11.0
+
+# Market Data Providers for Quant Warehouse Sync
+baostock>=0.8.8
+pytdx>=1.72
+curl_cffi>=0.7.0
+requests>=2.31.0
+httpx>=0.27.0
+
+# Optional: Install pyqlib & TA-Lib if wheels/compilers are available on your system:
+# pip install pyqlib TA-Lib

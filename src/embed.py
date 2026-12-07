@@ -9,7 +9,6 @@ import time
 import urllib.error
 import urllib.request
 from collections import OrderedDict
-import activation as activation_mod
 import providers as prov_mod
 
 try:
@@ -281,10 +280,7 @@ def resolve(data: dict) -> dict | None:
             "base_url": (ch.get("base_url") or "").rstrip("/"),
             "api_key": ch.get("api_key") or "",
             "model": mid,
-            "cloud_managed": False,
         }
-    if activation_mod.embed_enabled(data):
-        return activation_mod.resolve_embed_channel(data)
     if not ch:
         return None
     mid = str(data.get("embed_model") or "").strip()
@@ -305,14 +301,11 @@ def resolve(data: dict) -> dict | None:
         "base_url": (ch.get("base_url") or "").rstrip("/"),
         "api_key": ch.get("api_key") or "",
         "model": mid,
-        "cloud_managed": False,
     }
 
 
 def any_key(data: dict) -> bool:
     migrate(data)
-    if activation_mod.embed_enabled(data):
-        return True
     return any((p.get("api_key") or "").strip() for p in (data.get("embed_providers") or []))
 
 
@@ -587,7 +580,6 @@ def status(cfg, con) -> dict:
         "error": _job_error,
         "progress": {"done": _job_done, "total": _job_total},
         "ready": bool(ch and ch.get("api_key") and ch.get("model")),
-        "via_cloud": bool(ch and ch.get("cloud_managed")),
     }
 
 
