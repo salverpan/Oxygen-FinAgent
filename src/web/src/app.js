@@ -13037,7 +13037,7 @@ const App = {
       'capital_flow', 'rotation_quadrant', 'chokepoint_watch', 'analog_finder',
       'event_study', 'divergence_radar', 'custom_echarts',
       'macro_clock', 'corr_matrix', 'risk_drawdown', 'market_breadth',
-      'style_factor', 'commodity_dashboard', 'rate_spread_watch', 'intel_catalyst',
+      'style_factor', 'commodity_dashboard', 'rate_spread_watch', 'ust_spread_dual', 'intel_catalyst',
     ])
     function isQuantWidgetType(t) {
       return QUANT_WIDGET_TYPES.has(t)
@@ -13090,6 +13090,7 @@ const App = {
       style_factor: { type: 'style_factor', badge: 'SF', title: '风格轮动', defaultW: 10, defaultH: 10, minW: 5, minH: 6 },
       commodity_dashboard: { type: 'commodity_dashboard', badge: 'CD', title: '大宗商品', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
       rate_spread_watch: { type: 'rate_spread_watch', badge: 'RS', title: '利率利差', defaultW: 8, defaultH: 9, minW: 5, minH: 6 },
+      ust_spread_dual: { type: 'ust_spread_dual', badge: 'US', title: '美债利差双线', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
       intel_catalyst: { type: 'intel_catalyst', badge: 'IC', title: '催化快讯', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
       custom_echarts: { type: 'custom_echarts', badge: 'AI', title: '自定义图表', defaultW: 12, defaultH: 10, minW: 4, minH: 5 },
       sector_heatmap: { type: 'sector_heatmap', badge: 'H', title: '板块热力图', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
@@ -13162,6 +13163,7 @@ const App = {
       style_factor: { type: 'style_factor', badge: 'SF', title: '风格轮动', defaultW: 10, defaultH: 10, minW: 5, minH: 6 },
       commodity_dashboard: { type: 'commodity_dashboard', badge: 'CD', title: '大宗商品', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
       rate_spread_watch: { type: 'rate_spread_watch', badge: 'RS', title: '利率利差', defaultW: 8, defaultH: 9, minW: 5, minH: 6 },
+      ust_spread_dual: { type: 'ust_spread_dual', badge: 'US', title: '美债利差双线', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
       intel_catalyst: { type: 'intel_catalyst', badge: 'IC', title: '催化快讯', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
       custom_echarts: { type: 'custom_echarts', badge: 'AI', title: '自定义图表', defaultW: 12, defaultH: 10, minW: 4, minH: 5 },
     }

@@ -4277,6 +4277,158 @@ class MarketManager:
             self.store.cache_set(ckey, out, ttl=300)
             return out
 
+        if act == "ust_spreads":
+            from datetime import date as _date, timedelta as _td
+            rng = (qs.get("range") or ["2y"])[0].strip().lower()
+            days_map = {"6m": 186, "1y": 366, "2y": 732, "5y": 1827}
+            if rng not in days_map:
+                rng = "2y"
+            ckey = f"quant:ust_spreads:{rng}"
+            if not force:
+                cached = self.store.cache_get(ckey)
+                if cached:
+                    return cached
+
+            start_str = (_date.today() - _td(days=days_map[rng])).isoformat()
+            m2: dict[str, float] = {}
+            m3: dict[str, float] = {}
+            m10: dict[str, float] = {}
+            source = ""
+
+            conn = self._find_connector("fred")
+            fred_key = str((conn or {}).get("api_key") or "").strip()
+            if fred_key:
+                def _fred_series(sid: str) -> dict[str, float]:
+                    try:
+                        u = (
+                            "https://api.stlouisfed.org/fred/series/observations?"
+                            + urllib.parse.urlencode({
+                                "series_id": sid,
+                                "api_key": fred_key,
+                                "file_type": "json",
+                                "observation_start": start_str,
+                            })
+                        )
+                        r = _http_json(u, timeout=10.0)
+                        res: dict[str, float] = {}
+                        for o in ((r or {}).get("observations") or []):
+                            v = _num(o.get("value"))
+                            dt = str(o.get("date") or "")[:10]
+                            if dt and v is not None:
+                                res[dt] = round(v, 3)
+                        return res
+                    except Exception:
+                        return {}
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=3) as fex:
+                    f2 = fex.submit(_fred_series, "T10Y2Y")
+                    f3 = fex.submit(_fred_series, "T10Y3M")
+                    f10 = fex.submit(_fred_series, "DGS10")
+                    m2 = f2.result()
+                    m3 = f3.result()
+                    m10 = f10.result()
+                if m2 or m3:
+                    source = "FRED"
+
+            if not m2 and not m3:
+                # Zero-key fallback: EastMoney daily US Treasury yield curve (2Y/10Y/10Y-2Y)
+                # + optional FRED public CSV for 10Y-3M
+                def _em_ust() -> tuple[dict[str, float], dict[str, float]]:
+                    em_m2: dict[str, float] = {}
+                    em_m10: dict[str, float] = {}
+                    max_pages = 4 if rng == "5y" else 2
+                    for page in range(1, max_pages + 1):
+                        try:
+                            em_u = (
+                                "https://datacenter-web.eastmoney.com/api/data/v1/get?"
+                                "reportName=RPTA_WEB_TREASURYYIELD&"
+                                "columns=SOLAR_DATE,EMG00001306,EMG00001310,EMG01339436&"
+                                f"pageNumber={page}&pageSize=500&sortColumns=SOLAR_DATE&sortTypes=-1"
+                            )
+                            em_res = _http_json(em_u, timeout=8.0)
+                            rows = ((em_res or {}).get("result") or {}).get("data") or []
+                            if not rows:
+                                break
+                            reached_start = False
+                            for row in rows:
+                                dt = str(row.get("SOLAR_DATE") or "")[:10]
+                                if not dt:
+                                    continue
+                                if dt < start_str:
+                                    reached_start = True
+                                    continue
+                                r2 = _num(row.get("EMG00001306"))
+                                r10 = _num(row.get("EMG00001310"))
+                                sp = _num(row.get("EMG01339436"))
+                                if sp is None and r10 is not None and r2 is not None:
+                                    sp = r10 - r2
+                                if sp is not None:
+                                    em_m2[dt] = round(sp, 3)
+                                if r10 is not None:
+                                    em_m10[dt] = round(r10, 3)
+                            if reached_start or len(rows) < 500:
+                                break
+                        except Exception:
+                            break
+                    return em_m2, em_m10
+
+                def _fred_public_csv(sid: str) -> dict[str, float]:
+                    try:
+                        from data_hub.http_client import http_get_text
+                        u = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}&cosd={start_str}"
+                        txt = http_get_text(u, headers={"User-Agent": USER_AGENT}, timeout=4.5)
+                        res: dict[str, float] = {}
+                        for line in (txt or "").splitlines()[1:]:
+                            parts = line.split(",")
+                            if len(parts) < 2:
+                                continue
+                            dt = parts[0].strip()[:10]
+                            v = _num(parts[1].strip())
+                            if dt and v is not None:
+                                res[dt] = round(v, 3)
+                        return res
+                    except Exception:
+                        return {}
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as fex:
+                    fem = fex.submit(_em_ust)
+                    f3csv = fex.submit(_fred_public_csv, "T10Y3M")
+                    m2, m10 = fem.result()
+                    m3 = f3csv.result()
+                if m2 or m3:
+                    source = "EastMoney+FRED" if (m2 and m3) else ("EastMoney" if m2 else "FRED")
+
+            dates = sorted(set(m2.keys()) | set(m3.keys()))
+            if not dates:
+                return {"ok": False, "error": "暂无美债利差数据", "range": rng}
+
+            v2 = [m2.get(d) for d in dates]
+            v3 = [m3.get(d) for d in dates]
+            v10 = [m10.get(d) for d in dates]
+            last2 = next((x for x in reversed(v2) if x is not None), None)
+            last3 = next((x for x in reversed(v3) if x is not None), None)
+            last10 = next((x for x in reversed(v10) if x is not None), None)
+            out = {
+                "ok": True,
+                "range": rng,
+                "dates": dates,
+                "s10_2y": v2,
+                "s10_3m": v3,
+                "y10": v10,
+                "has_3m": any(x is not None for x in v3),
+                "has_y10": any(x is not None for x in v10),
+                "latest": {
+                    "s10_2y": last2,
+                    "s10_3m": last3,
+                    "y10": last10,
+                    "date": dates[-1],
+                },
+                "source": source,
+                "updated_at": int(time.time()),
+            }
+            self.store.cache_set(ckey, out, ttl=1800)
+            return out
+
         # Default: 4-Layer Institutional Cross-Market Risk Warning Engine
         # (Mahalanobis Turbulence + PCA Absorption Ratio + 5 Leading Chains + Hysteresis)
         sens = (qs.get("sensitivity") or ["standard"])[0].strip().lower()

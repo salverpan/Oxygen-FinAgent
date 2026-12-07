@@ -527,6 +527,16 @@ export const BUILTIN_GALLERY_CATALOG = [
     thumbnail: makeSvgThumb('rate_spread'),
   },
   {
+    type: 'ust_spread_dual',
+    title: '美债利差双线',
+    category: 'macro',
+    categoryLabel: '宏观',
+    scopes: ['dashboard', 'markets'],
+    defaultW: 12, defaultH: 10, minW: 6, minH: 7,
+    summary: '美债 10Y-2Y、10Y-3M 利差与 10Y 收益率走势',
+    thumbnail: makeSvgThumb('rate_spread'),
+  },
+  {
     type: 'intel_catalyst',
     title: '催化快讯',
     category: 'intel',
@@ -1598,6 +1608,7 @@ export const QuantWidget = {
     const divSensitivity = ref((props.config && props.config.sensitivity) || 'standard')
     const chokeMode = ref((props.config && props.config.chokeMode) || 'split')
     const catalystFilter = ref((props.config && props.config.catalystFilter) || 'all')
+    const ustRange = ref((props.config && props.config.range) || '2y')
 
     const rawData = ref(null)
     let redlineTimer = 0
@@ -1765,6 +1776,11 @@ export const QuantWidget = {
       emitConfig({ preset: 'custom', secid_a: formulaSecidA.value, name_a: formulaNameA.value, secid_b: formulaSecidB.value, name_b: formulaNameB.value, op: formulaOp.value })
     }
 
+    function onSetUstRange(r) {
+      ustRange.value = r
+      emitConfig({ range: r })
+    }
+
     function onSelectFactorPack(pk) {
       factorPack.value = pk
       emitConfig({ factor_pack: pk })
@@ -1815,6 +1831,7 @@ export const QuantWidget = {
       percentile_barcode: 300000,
       risk_drawdown: 300000,
       formula_spread: 300000,
+      ust_spread_dual: 1800000,
       analog_finder: 300000,
       event_study: 300000,
       rebased_compare: 180000,
@@ -1837,6 +1854,65 @@ export const QuantWidget = {
         const lim = Number(rebasedLimit.value) || 90
         return `/api/market/quant?action=rebased&limit=${lim}&secids=` + encodeURIComponent(sids)
       }
+      if (t === 'ust_spread_dual') {
+        if (!d || !d.ok || !Array.isArray(d.dates) || !d.dates.length) return null
+        const showY10 = cfg.showY10 !== false && !!d.has_y10
+        const showZero = cfg.zeroLine !== false
+        const showArea = cfg.areaFill !== false
+        const y10Name = L('10Y Yield', '10Y收益率')
+        const legendData = ['10Y-2Y']
+        const series = [{
+          name: '10Y-2Y',
+          type: 'line',
+          data: d.s10_2y || [],
+          showSymbol: false,
+          connectNulls: true,
+          lineStyle: { width: 2, color: '#ef4444' },
+          areaStyle: showArea ? { color: 'rgba(239,68,68,0.08)' } : undefined,
+          markLine: showZero ? {
+            silent: true,
+            symbol: 'none',
+            lineStyle: { color: '#94a3b8', type: 'dashed', width: 1 },
+            label: { formatter: '0', fontSize: 10 },
+            data: [{ yAxis: 0 }],
+          } : undefined,
+        }]
+        if (d.has_3m) {
+          legendData.push('10Y-3M')
+          series.push({
+            name: '10Y-3M',
+            type: 'line',
+            data: d.s10_3m || [],
+            showSymbol: false,
+            connectNulls: true,
+            lineStyle: { width: 2, color: '#3b82f6' },
+          })
+        }
+        if (showY10) {
+          legendData.push(y10Name)
+          series.push({
+            name: y10Name,
+            type: 'line',
+            yAxisIndex: 1,
+            data: d.y10 || [],
+            showSymbol: false,
+            connectNulls: true,
+            lineStyle: { width: 1.4, color: '#94a3b8', type: 'dotted' },
+          })
+        }
+        return {
+          tooltip: { trigger: 'axis' },
+          legend: { data: legendData, right: 12, top: 2, itemWidth: 14, itemHeight: 8, textStyle: { fontSize: 10.5 } },
+          grid: { containLabel: true, left: 12, right: showY10 ? 12 : 16, top: 28, bottom: 20 },
+          xAxis: { type: 'category', data: d.dates, axisLabel: { fontSize: 10, hideOverlap: true } },
+          yAxis: showY10 ? [
+            { type: 'value', scale: true, axisLabel: { fontSize: 10, formatter: (v) => (v > 0 ? '+' : '') + Number(v).toFixed(1) } },
+            { type: 'value', scale: true, splitLine: { show: false }, axisLabel: { fontSize: 10, formatter: (v) => Number(v).toFixed(1) + '%' } },
+          ] : { type: 'value', scale: true, axisLabel: { fontSize: 10, formatter: (v) => (v > 0 ? '+' : '') + Number(v).toFixed(1) } },
+          series,
+        }
+      }
+
       if (t === 'formula_spread') {
         if (formulaPreset.value === 'custom') {
           const qs = new URLSearchParams({
@@ -1878,6 +1954,11 @@ export const QuantWidget = {
         return `/api/market/quant?action=risk_metrics&secid=${encodeURIComponent(secid.value)}&limit=${riskLimit.value || 240}`
       }
       if (t === 'style_factor') return '/api/market/quant?action=style_rotation'
+      if (t === 'ust_spread_dual') {
+        const qs = new URLSearchParams({ action: 'ust_spreads', range: ustRange.value || '2y' })
+        if (force === true) qs.set('force', '1')
+        return '/api/market/quant?' + qs.toString()
+      }
       return ''
     }
 
@@ -1982,7 +2063,7 @@ export const QuantWidget = {
       corrGroup.value + ':' + corrLimit.value + ':' + (corrGroup.value === 'watchlist' ? (props.watchlist || []).map((w) => w.secid).join(',') : '')
     ))
 
-    watch(() => [props.type, secid.value, interval.value, barLimit.value, rebasedKey.value, formulaPreset.value, formulaSecidA.value, formulaSecidB.value, formulaOp.value, factorPack.value, barcodeSecidsParam.value, corrKey.value, riskLimit.value, divSensitivity.value], load)
+    watch(() => [props.type, secid.value, interval.value, barLimit.value, rebasedKey.value, formulaPreset.value, formulaSecidA.value, formulaSecidB.value, formulaOp.value, factorPack.value, barcodeSecidsParam.value, corrKey.value, riskLimit.value, divSensitivity.value, ustRange.value], load)
     watch(() => props.config, (nc) => {
       if (!nc) return
       if (nc.secid && nc.secid !== secid.value) secid.value = nc.secid
@@ -2007,6 +2088,7 @@ export const QuantWidget = {
       if (nc.defaultFilter && nc.defaultFilter !== divFilter.value) divFilter.value = nc.defaultFilter
       if (nc.chokeMode && nc.chokeMode !== chokeMode.value) chokeMode.value = nc.chokeMode
       if (nc.catalystFilter && nc.catalystFilter !== catalystFilter.value) catalystFilter.value = nc.catalystFilter
+      if (nc.range && nc.range !== ustRange.value) ustRange.value = nc.range
       if (nc.redline !== undefined && nc.redline !== redlineVal.value) redlineVal.value = nc.redline
       if (nc.redlineLabel && nc.redlineLabel !== redlineLabel.value) redlineLabel.value = nc.redlineLabel
       if (nc.group && nc.group !== rebasedGroup.value) rebasedGroup.value = nc.group
@@ -2398,6 +2480,65 @@ export const QuantWidget = {
             } : undefined,
             data: s.values,
           })),
+        }
+      }
+
+      if (t === 'ust_spread_dual') {
+        if (!d || !d.ok || !Array.isArray(d.dates) || !d.dates.length) return null
+        const showY10 = cfg.showY10 !== false && !!d.has_y10
+        const showZero = cfg.zeroLine !== false
+        const showArea = cfg.areaFill !== false
+        const y10Name = L('10Y Yield', '10Y收益率')
+        const legendData = ['10Y-2Y']
+        const series = [{
+          name: '10Y-2Y',
+          type: 'line',
+          data: d.s10_2y || [],
+          showSymbol: false,
+          connectNulls: true,
+          lineStyle: { width: 2, color: '#ef4444' },
+          areaStyle: showArea ? { color: 'rgba(239,68,68,0.08)' } : undefined,
+          markLine: showZero ? {
+            silent: true,
+            symbol: 'none',
+            lineStyle: { color: '#94a3b8', type: 'dashed', width: 1 },
+            label: { formatter: '0', fontSize: 10 },
+            data: [{ yAxis: 0 }],
+          } : undefined,
+        }]
+        if (d.has_3m) {
+          legendData.push('10Y-3M')
+          series.push({
+            name: '10Y-3M',
+            type: 'line',
+            data: d.s10_3m || [],
+            showSymbol: false,
+            connectNulls: true,
+            lineStyle: { width: 2, color: '#3b82f6' },
+          })
+        }
+        if (showY10) {
+          legendData.push(y10Name)
+          series.push({
+            name: y10Name,
+            type: 'line',
+            yAxisIndex: 1,
+            data: d.y10 || [],
+            showSymbol: false,
+            connectNulls: true,
+            lineStyle: { width: 1.4, color: '#94a3b8', type: 'dotted' },
+          })
+        }
+        return {
+          tooltip: { trigger: 'axis' },
+          legend: { data: legendData, right: 12, top: 2, itemWidth: 14, itemHeight: 8, textStyle: { fontSize: 10.5 } },
+          grid: { containLabel: true, left: 12, right: showY10 ? 12 : 16, top: 28, bottom: 20 },
+          xAxis: { type: 'category', data: d.dates, axisLabel: { fontSize: 10, hideOverlap: true } },
+          yAxis: showY10 ? [
+            { type: 'value', scale: true, axisLabel: { fontSize: 10, formatter: (v) => (v > 0 ? '+' : '') + Number(v).toFixed(1) } },
+            { type: 'value', scale: true, splitLine: { show: false }, axisLabel: { fontSize: 10, formatter: (v) => Number(v).toFixed(1) + '%' } },
+          ] : { type: 'value', scale: true, axisLabel: { fontSize: 10, formatter: (v) => (v > 0 ? '+' : '') + Number(v).toFixed(1) } },
+          series,
         }
       }
 
@@ -2891,7 +3032,7 @@ export const QuantWidget = {
       wrapRef, chartRef, boxW, boxH, loading,
       secid, secidName, interval, showBoll, redlineVal, redlineLabel,
       rebasedGroup, rebasedLimit, customCompareList, formulaPreset, formulaSecidA, formulaNameA, formulaSecidB, formulaNameB, formulaOp, factorPack,
-      corrGroup, corrLimit, riskLimit, styleView, barcodeZoneFilter, divFilter, chokeMode, catalystFilter,
+      corrGroup, corrLimit, riskLimit, styleView, barcodeZoneFilter, divFilter, chokeMode, catalystFilter, ustRange,
       rawData, customRecord, customDescription, customLiveCode, customLiveStatusText, customLastError, liveRefreshing, refreshLiveCustom,
       computedOption, isCustomLightweight, watchlistSet, barcodeRows,
       proKlineSummary, proKlineRedlines, klineOverlays, rebasedSummary, analogSummary, capitalFlowSummary, quadrantCounts, divRiskMeta, filteredDivergences,
@@ -2900,7 +3041,7 @@ export const QuantWidget = {
       STAR_SVG, STAR_FILL_SVG, REFRESH_SVG, FIT_SVG, DOWNLOAD_SVG, INSIGHT_SVG, SPARKLE_SVG,
       onPickMainSymbol, onSetInterval, onToggleBoll, onToggleKlineOverlay, onRedlineInput,
       onSelectRebasedGroup, onSetRebasedLimit, onAddCompareSymbol, onRemoveCompareSymbol,
-      onSelectFormulaPreset, onPickFormulaA, onPickFormulaB, onToggleFormulaOp, onSelectFactorPack,
+      onSelectFormulaPreset, onPickFormulaA, onPickFormulaB, onToggleFormulaOp, onSetUstRange, onSelectFactorPack,
       onSelectCorrGroup, onSetCorrLimit, onSetRiskLimit, onToggleCustomFitMode, onExportCustomPng,
       onAutoSnapshot, onChartClick, barZoneColor, fmtSmallPrice, fmtPctTxt, load, emitConfig,
       L, isEn, newsTitle, translateTextToEn,
@@ -2962,6 +3103,27 @@ export const QuantWidget = {
           <span v-for="it in customCompareList" :key="it.secid" class="sp-tag">
             <span>{{ it.name }}</span>
             <button type="button" @click="onRemoveCompareSymbol(it.secid)" aria-label="移除">×</button>
+          </span>
+        </div>
+      </div>
+
+      <div v-else-if="type === 'ust_spread_dual'" class="qw-ctrl">
+        <div class="qw-pills">
+          <button v-for="rg in ['6m','1y','2y','5y']" :key="rg" type="button"
+                  :class="['ft-chip', ustRange === rg ? 'on' : '']"
+                  @click="onSetUstRange(rg)">{{ rg.toUpperCase() }}</button>
+        </div>
+        <div v-if="rawData && rawData.ok && rawData.latest" style="margin-left:auto;display:inline-flex;align-items:center;gap:8px" class="ft-mono">
+          <span v-if="rawData.latest.s10_2y != null" style="font-size:11px;font-weight:700"
+                :style="{ color: rawData.latest.s10_2y < 0 ? '#ef4444' : '#10b981' }">
+            10Y-2Y {{ rawData.latest.s10_2y >= 0 ? '+' : '' }}{{ Number(rawData.latest.s10_2y).toFixed(2) }}
+          </span>
+          <span v-if="rawData.latest.s10_3m != null" style="font-size:11px;font-weight:700"
+                :style="{ color: rawData.latest.s10_3m < 0 ? '#ef4444' : '#3b82f6' }">
+            10Y-3M {{ rawData.latest.s10_3m >= 0 ? '+' : '' }}{{ Number(rawData.latest.s10_3m).toFixed(2) }}
+          </span>
+          <span v-if="rawData.latest.y10 != null && boxW >= 360" class="hint" style="font-size:10.5px">
+            10Y {{ Number(rawData.latest.y10).toFixed(2) }}%
           </span>
         </div>
       </div>
@@ -4015,6 +4177,28 @@ export const WidgetConfigDrawer = {
               <button type="button" :class="['wcd-ind-btn', cfg.smooth !== false ? 'on' : '']" @click="patchCfg({ smooth: cfg.smooth === false })">平滑曲线</button>
               <button type="button" :class="['wcd-ind-btn', cfg.zeroLine !== false ? 'on' : '']" @click="patchCfg({ zeroLine: cfg.zeroLine === false })">零轴</button>
               <button type="button" :class="['wcd-ind-btn', !!cfg.areaFill ? 'on' : '']" @click="patchCfg({ areaFill: !cfg.areaFill })">面积填充</button>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="w.type === 'ust_spread_dual'">
+          <div class="wcd-sec">
+            <div class="wcd-sec-title">{{ L('Range', '时间区间') }}</div>
+            <div class="wcd-row">
+              <span class="hint">{{ L('Window', '窗口') }}</span>
+              <div class="o2-text-tabs">
+                <button v-for="rg in ['6m','1y','2y','5y']" :key="rg" type="button"
+                        :class="['o2-text-tab', (cfg.range || '2y') === rg ? 'on' : '']"
+                        @click="patchCfg({ range: rg })">{{ rg.toUpperCase() }}</button>
+              </div>
+            </div>
+          </div>
+          <div class="wcd-sec">
+            <div class="wcd-sec-title">{{ L('Display', '显示项') }}</div>
+            <div class="wcd-ind-grid">
+              <button type="button" :class="['wcd-ind-btn', cfg.showY10 !== false ? 'on' : '']" @click="patchCfg({ showY10: cfg.showY10 === false })">{{ L('10Y Yield', '10Y收益率') }}</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.zeroLine !== false ? 'on' : '']" @click="patchCfg({ zeroLine: cfg.zeroLine === false })">{{ L('Zero Line', '零轴') }}</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.areaFill !== false ? 'on' : '']" @click="patchCfg({ areaFill: cfg.areaFill === false })">{{ L('Area Fill', '面积填充') }}</button>
             </div>
           </div>
         </template>

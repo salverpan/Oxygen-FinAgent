@@ -361,6 +361,8 @@ const EXACT_MAP = {
   '大宗商品': 'Commodities',
   '大宗期货': 'Commodities',
   '利率利差': 'Rate Spreads',
+  '美债利差双线': 'UST Yield Spreads',
+  '美债 10Y-2Y、10Y-3M 利差与 10Y 收益率走势': 'US Treasury 10Y-2Y, 10Y-3M spreads & 10Y yield',
   '催化快讯': 'Catalyst Wire',
   '自定义图表': 'Custom Chart',
   '板块热力图': 'Sector Heatmap',
