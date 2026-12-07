@@ -74,6 +74,16 @@ def bundle_electron_runtime(app_dir: str) -> None:
     dst_elec = os.path.join(dst_desk, "node_modules", "electron", "dist")
     if os.path.isdir(src_elec):
         shutil.copytree(src_elec, dst_elec)
+        # Keep only EN/ZH Chromium locales to optimize package size & startup I/O
+        loc_dir = os.path.join(dst_elec, "locales")
+        keep_locales = {"en-US.pak", "en-GB.pak", "zh-CN.pak", "zh-TW.pak"}
+        if os.path.isdir(loc_dir):
+            for fn in os.listdir(loc_dir):
+                if fn not in keep_locales:
+                    try:
+                        os.remove(os.path.join(loc_dir, fn))
+                    except OSError:
+                        pass
         print(f"Bundled Electron runtime: {folder_mb(dst_desk):.1f} MB")
     else:
         print("[WARN] Electron dist not found; packaged app will fall back to WebView2.")
@@ -131,7 +141,7 @@ def build_portable_zip(app_dir: str, out_zip: str) -> None:
     if os.path.isfile(out_zip):
         os.remove(out_zip)
     print(f"Creating portable ZIP: {out_zip} ...")
-    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for root, _dirs, files in os.walk(app_dir):
             for fn in files:
                 abs_p = os.path.join(root, fn)
@@ -161,6 +171,10 @@ def main() -> None:
 
     if not skip_electron:
         bundle_electron_runtime(app_dir)
+    # Trim unused jieba/lac_small data to reduce package footprint
+    lac_dir = os.path.join(app_dir, "_internal", "jieba", "lac_small")
+    if os.path.isdir(lac_dir):
+        shutil.rmtree(lac_dir, ignore_errors=True)
     bundle_quant_addon(app_dir)
     write_quickstart(app_dir)
     print(f"Uncompressed app dir: {folder_mb(app_dir):.1f} MB  {app_dir}")

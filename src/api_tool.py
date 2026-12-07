@@ -164,7 +164,7 @@ _CATEGORY_BY_NAME = {
     "eastmoney": "market",
     "eastmoneyhistory": "market",
     "coingecko": "market",
-    "山西证券tushare网关": "market",
+    "tushare": "market",
     "gleif": "filings",
     "secedgar": "filings",
     "comtrade": "trade",

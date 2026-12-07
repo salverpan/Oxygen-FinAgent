@@ -142,7 +142,7 @@ META_SYS = """你是企业级多模态文档结构化元数据抽取器。只返
   "tags": ["标签1", "标签2", "标签3"],
   "meta": {
     // 根据 doc_type 填入对应专属字段：
-    // regulation(制度法规): {"dept":"发文部门","doc_no":"文号","issued_date":"发布日期","status":"现行/试行/已废止","scope":"适用范围"}
+    // regulation(政策法规): {"dept":"发布机构/部门","doc_no":"文号","issued_date":"发布日期","status":"现行/试行/已废止","scope":"适用范围"}
     // finance(财报数据): {"entity":"公司主体","period":"报告期如2025Q3/2025年报","audit_status":"已审计/合并口径/预算","currency":"币种单位","metrics":"核心指标摘要"}
     // contract(合同协议): {"party_a":"甲方","party_b":"乙方","amount":"合同金额","sign_date":"签订日期","contract_status":"履行中/已完结"}
     // report(研报方案): {"stage":"可研/尽调/方案/纪要/汇报","author":"编制单位或作者","topic":"核心主题","issued_date":"日期"}
@@ -446,7 +446,7 @@ def parse_upload(
     digest = hashlib.sha256(data).hexdigest()
     if skip_existing and db_path:
         prog(8, "正在核对是否已入库")
-        hit = find_same_document(db_path, inferred_proj or "集团制度库", digest, src_root)
+        hit = find_same_document(db_path, inferred_proj or "默认资料库", digest, src_root)
         if hit:
             loc = f"{hit['project']} / {hit['folder']}" if hit.get("folder") else hit["project"]
             prog(100, f"已在库（{loc}），跳过", stage="done")
@@ -474,7 +474,7 @@ def parse_upload(
         prog(12, "正在解析文件与结构")
         d = ex.Doc(
             key=tmp_id,
-            project=inferred_proj or "集团制度库",
+            project=inferred_proj or "默认资料库",
             folder=inferred_folder,
             dept=inferred_folder.split("/")[-1] if inferred_folder else "",
             file_ext=ext,
@@ -593,7 +593,7 @@ def commit(
 ) -> dict:
     src = _find_tmp(work_dir, tmp_id)
     ext = os.path.splitext(src)[1].lower()
-    project = (meta.get("project") or "").strip() or "集团制度库"
+    project = (meta.get("project") or "").strip() or "默认资料库"
     folder = _safe_folder_path(meta.get("folder") or "")
     dept = (meta.get("dept") or (folder.split("/")[-1] if folder else "") or "").strip() or project
     doc_type = (meta.get("doc_type") or "general").strip().lower()
@@ -615,7 +615,7 @@ def commit(
         raise ValueError("文件名称不能为空")
 
     stem = _safe_filename((doc_no + " " + title).strip() if (doc_no and doc_type == "regulation") else title)
-    safe_proj = _safe_folder_path(project) or "集团制度库"
+    safe_proj = _safe_folder_path(project) or "默认资料库"
     src_base = os.path.basename(os.path.normpath(src_root or ""))
     folder_parts = [p for p in folder.split("/") if p] if folder else []
     sub_parts = folder_parts if (src_base and src_base == safe_proj) else ([safe_proj] + folder_parts)
@@ -735,7 +735,7 @@ def ai_organize_project(cfg, db_path: str, project: str) -> dict:
     import providers as prov_mod
     if prov_mod.any_key(cfg.data):
         sys_p = (
-            "你是项目资料归档专家。请将以下项目中的文件按业务主题与文件性质智能归入结构清晰的子文件夹（可使用多级路径如 '01-制度规范'、'02-财务报表'、'03-合同协议'、'04-方案与汇报' 或按部门/专题划分），"
+            "你是项目资料归档专家。请将以下项目中的文件按业务主题与文件性质智能归入结构清晰的子文件夹（可使用多级路径如 '01-政策规范'、'02-财务报表'、'03-合同协议'、'04-方案与汇报' 或按部门/专题划分），"
             "同时核对每个文件的 doc_type (regulation/finance/contract/report/spreadsheet/image/general)。"
             "只返回 JSON：{\"items\": [{\"id\": 1, \"folder\": \"子文件夹名\", \"doc_type\": \"性质\"}]}"
         )
@@ -751,7 +751,7 @@ def ai_organize_project(cfg, db_path: str, project: str) -> dict:
             plan = {}
 
     default_folder_map = {
-        "regulation": "01-制度与规范",
+        "regulation": "01-政策与规范",
         "contract": "02-合同与协议",
         "finance": "03-财报与预算",
         "report": "04-报告与方案",
@@ -828,7 +828,7 @@ def find_same_document(db_path: str, project: str, digest: str, src_root: str = 
     digest = (digest or "").strip().lower()
     if not digest or not db_path:
         return None
-    project = (project or "").strip() or "集团制度库"
+    project = (project or "").strip() or "默认资料库"
     con = sqlite3.connect(db_path, timeout=30.0)
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA busy_timeout=15000")

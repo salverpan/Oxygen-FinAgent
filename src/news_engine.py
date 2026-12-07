@@ -355,7 +355,7 @@ class USearchVectorIndex:
         )
         if os.path.exists(self.path):
             try:
-                # Read bytes via Python open() so Windows Unicode/Chinese paths (e.g. 物流集团制度库) always work
+                # Read bytes via Python open() so Windows Unicode/Chinese paths always work
                 with open(self.path, "rb") as f:
                     buf = f.read()
                 if buf:

@@ -41,7 +41,7 @@ from ..symbols import (
 
 
 # ---------------------------------------------------------------------------
-# 1. Optional External API: Tushare (e.g. 山西证券 TSDP or standard Tushare Pro)
+# 1. Optional External API: Tushare (Tushare Pro or compatible gateway)
 # ---------------------------------------------------------------------------
 class TushareExternalProvider(BaseDataProvider):
     name = "ext:tushare"

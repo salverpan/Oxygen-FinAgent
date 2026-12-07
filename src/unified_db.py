@@ -311,7 +311,7 @@ ZDL_BASE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS docs(
     id            INTEGER PRIMARY KEY,
     key           TEXT UNIQUE,
-    project       TEXT DEFAULT '集团制度库',
+    project       TEXT DEFAULT '默认资料库',
     folder        TEXT DEFAULT '',
     dept          TEXT,
     doc_type      TEXT DEFAULT 'regulation',
@@ -810,7 +810,7 @@ def init_unified_db(base_dir: str, bundled_zdl_path: str = "") -> str:
             con.executescript(ZDL_BASE_SCHEMA)
             con.commit()
 
-            # 1. Migrate legacy zdl.sqlite (institutional KB)
+            # 1. Migrate legacy KB database if present
             if not _migration_done(con, "migrate_zdl_v1"):
                 zdl_src = os.path.join(data_dir, "zdl.sqlite")
                 if not os.path.isfile(zdl_src) and bundled_zdl_path and os.path.isfile(bundled_zdl_path):

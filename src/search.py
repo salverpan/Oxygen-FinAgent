@@ -167,7 +167,7 @@ def _run_fts(con: sqlite3.Connection, match: str, wsql: str, params: list,
                d.issued_date, d.status, d.rel_path, d.category, d.n_pages,
                bm25(chunks_fts, 8.0, 3.0, 4.0, 1.0) AS score,
                IFNULL(ch.chunk_type, 'text'),
-               IFNULL(d.project, '集团制度库'),
+               IFNULL(d.project, '默认资料库'),
                IFNULL(d.folder, ''),
                IFNULL(d.doc_type, 'regulation'),
                IFNULL(d.file_ext, ''),
@@ -235,7 +235,7 @@ def _kb_off_clause(con: sqlite3.Connection, project: str, doc_id: int | None) ->
     if not names:
         return "", []
     marks = ",".join("?" * len(names))
-    return f"IFNULL(d.project, '集团制度库') NOT IN ({marks})", names
+    return f"IFNULL(d.project, '默认资料库') NOT IN ({marks})", names
 
 
 def search(
@@ -335,7 +335,7 @@ def search(
                    d.issued_date, d.status, d.rel_path, d.category, d.n_pages,
                    0.0 AS score,
                    IFNULL(ch.chunk_type, 'text'),
-                   IFNULL(d.project, '集团制度库'),
+                   IFNULL(d.project, '默认资料库'),
                    IFNULL(d.folder, ''),
                    IFNULL(d.doc_type, 'regulation'),
                    IFNULL(d.file_ext, ''),
@@ -379,7 +379,7 @@ def search(
                 "n_pages": r[16] or 0,
                 "score": float(r[17] or 0.0),
                 "chunk_type": r[18] or "text",
-                "project": r[19] or "集团制度库",
+                "project": r[19] or "默认资料库",
                 "folder": r[20] or "",
                 "doc_type": r[21] or "regulation",
                 "file_ext": r[22] or "",
@@ -442,7 +442,7 @@ def get_doc(con: sqlite3.Connection, doc_id: int) -> dict:
     row = con.execute(
         """SELECT id,dept,category,title,doc_no,issued_date,handler,status,
                   rel_path,abs_path,n_pages,text_source,note,
-                  IFNULL(project,'集团制度库'),IFNULL(folder,''),
+                  IFNULL(project,'默认资料库'),IFNULL(folder,''),
                   IFNULL(doc_type,'regulation'),IFNULL(file_ext,''),
                   IFNULL(chunk_profile,'laws'),IFNULL(summary,''),
                   IFNULL(tags,'[]'),IFNULL(meta_json,'{}')
@@ -465,7 +465,7 @@ def get_doc(con: sqlite3.Connection, doc_id: int) -> dict:
         "n_pages": row[10] or 0,
         "text_source": row[11] or "",
         "note": row[12] or "",
-        "project": row[13] or "集团制度库",
+        "project": row[13] or "默认资料库",
         "folder": row[14] or "",
         "doc_type": row[15] or "regulation",
         "file_ext": row[16] or os.path.splitext(row[8] or "")[1].lower(),
@@ -525,7 +525,7 @@ def find_docs(con: sqlite3.Connection, title: str = "", doc_no: str = "",
         order_params = [doc_no]
     sql = f"""
         SELECT d.id, d.title, d.doc_no, d.dept, d.status, d.issued_date,
-               COUNT(ch.id), IFNULL(d.project,'集团制度库'), IFNULL(d.folder,''),
+               COUNT(ch.id), IFNULL(d.project,'默认资料库'), IFNULL(d.folder,''),
                IFNULL(d.doc_type,'regulation')
           FROM docs d LEFT JOIN chunks ch ON ch.doc_id = d.id
          WHERE {" AND ".join(where)}
@@ -543,7 +543,7 @@ def find_docs(con: sqlite3.Connection, title: str = "", doc_no: str = "",
             "status": r[4] or "",
             "issued_date": r[5] or "",
             "n_chunks": r[6] or 0,
-            "project": r[7] or "集团制度库",
+            "project": r[7] or "默认资料库",
             "folder": r[8] or "",
             "doc_type": r[9] or "regulation",
         })
@@ -578,15 +578,15 @@ def hits_from_doc(doc: dict) -> list[dict]:
 def _build_project_tree(con: sqlite3.Connection) -> list[dict]:
     proj_map: dict[str, dict] = {}
     for r in con.execute("SELECT project, path FROM folders ORDER BY project, path"):
-        p, f = r[0] or "集团制度库", r[1] or ""
+        p, f = r[0] or "默认资料库", r[1] or ""
         node = proj_map.setdefault(p, {"name": p, "count": 0, "folders": {}})
         if f:
             node["folders"].setdefault(f, {"path": f, "name": f.split("/")[-1], "depth": f.count("/"), "count": 0})
 
     for r in con.execute(
-        "SELECT IFNULL(project,'集团制度库'), IFNULL(folder,''), COUNT(*) FROM docs GROUP BY project, folder"
+        "SELECT IFNULL(project,'默认资料库'), IFNULL(folder,''), COUNT(*) FROM docs GROUP BY project, folder"
     ):
-        p, f, cnt = r[0] or "集团制度库", r[1] or "", int(r[2] or 0)
+        p, f, cnt = r[0] or "默认资料库", r[1] or "", int(r[2] or 0)
         node = proj_map.setdefault(p, {"name": p, "count": 0, "folders": {}})
         node["count"] += cnt
         if f:
@@ -696,7 +696,7 @@ def list_docs(
     sql = f"""
         SELECT d.id, d.dept, d.title, d.doc_no, d.issued_date, d.status, d.category,
                d.rel_path, COUNT(ch.id),
-               IFNULL(d.project, '集团制度库'),
+               IFNULL(d.project, '默认资料库'),
                IFNULL(d.folder, ''),
                IFNULL(d.doc_type, 'regulation'),
                IFNULL(d.file_ext, ''),
@@ -728,7 +728,7 @@ def list_docs(
             "category": r[6] or ex.DOC_TYPES.get(dtype, {}).get("label", "通用文档"),
             "rel_path": rel_path,
             "n_chunks": int(r[8] or 0),
-            "project": r[9] or "集团制度库",
+            "project": r[9] or "默认资料库",
             "folder": r[10] or "",
             "doc_type": dtype,
             "file_ext": ext,

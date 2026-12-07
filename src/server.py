@@ -188,7 +188,7 @@ if getattr(sys, "frozen", False) or sys.stdout is None or sys.stderr is None:
 class State:
     def __init__(self) -> None:
         self.base = app_dir()
-        bundled = os.path.join(res_dir(), "data", "zdl.sqlite")
+        bundled = os.path.join(res_dir(), "data", "o2.sqlite")
         self.db_path = udb_mod.init_unified_db(self.base, bundled_zdl_path=bundled)
         self.config = cfg_mod.Config(os.path.join(self.base, "config.json"))
         self.lock = threading.Lock()
@@ -1521,7 +1521,7 @@ class Handler(BaseHTTPRequestHandler):
                     ingest_mod.discard_tmp(work_dir, meta["tmp_id"])
                     raise ingest_mod.IngestCancelled("已停止导入")
                 commit_meta = {
-                    "project": meta.get("project") or project or "集团制度库",
+                    "project": meta.get("project") or project or "默认资料库",
                     "folder": meta.get("folder") or folder or "",
                     "dept": meta.get("dept") or "",
                     "doc_type": meta.get("doc_type") or "general",

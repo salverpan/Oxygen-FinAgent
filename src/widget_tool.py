@@ -55,7 +55,7 @@ PROMPT = """
 2. **ECharts 5（多标的对比、板块、宏观、专题与业务数据）** — 按 L1→L2→L3 匹配：
    - **L1 内置模块 (`cite_widget`)**：场景吻合优先引用（可选 `widget_type` 见 schema 列表）。
    - **L2 活数据图 (`live_chart`)**：内置未覆盖且数据来自行情/宏观/舆情/外部 API 或需自动更新时选用，传 `code`（`def build(ctx, params) -> dict` 返回 ECharts option）+ `params` + `refresh_policy`。`ctx` 内置 `math/statistics/datetime/collections/itertools/functools/json/re` 及：`ctx.market.kline(secid, interval="1d", limit=120) / sectors(limit=40) / overview() / macro()`、`ctx.api.call(connector, path="", method="GET", query=None, body=None, headers=None, extract_path="", url="") / list() / describe(connector)`、`ctx.news.query(q="", hours=168, limit=80)`、`ctx.search.web(query, count=8) / kb(query, limit=8)`、`ctx.today() / now()`。
-   - **L3 静态快照 (`echarts`)**：仅用于固定数据（制度额度/静态表），传纯 JSON `option`（无 JS 函数）；>8 项改横向柱状图。
+   - **L3 静态快照 (`echarts`)**：仅用于固定数据（静态对照表/固定指标），传纯 JSON `option`（无 JS 函数）；>8 项改横向柱状图。
    - 通用规范：`title` 限 2~8 字纯名词短标（不写结论句/冒号副标题/括号补充）；`grid` 用 `{containLabel:true,left:12,right:16,top:28,bottom:20}`；不在 `option.title` 重复卡片标题；不在正文贴长 JSON/代码。存库/上看板设 `save_to_library`/`pin_to_dashboard`；口径不明优先 `ask_user`。
 
 3. **专题看板与原地维护**：`mode="topic_board"` 传 `workspace_name` + 3~6 个 `board_widgets`；修改/刷新已有模块先 `manage_widget(action="get"|"list")` 再 `update`/`refresh`，不重复新建。

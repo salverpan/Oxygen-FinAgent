@@ -189,7 +189,7 @@ DEFAULT_MARKET_LAYOUT: dict = {
             "name": "多市场网格",
             "widgets": [
                 {"id": "mw_indices", "type": "panel_indices", "title": "INDICES", "x": 0, "y": 0, "w": 8, "h": 12, "minW": 5, "minH": 6, "enabled": True, "config": {"panelId": "indices"}},
-                {"id": "mw_cn_logistics", "type": "panel_cn_logistics", "title": "CN LOGISTICS & CORE", "x": 8, "y": 0, "w": 8, "h": 12, "minW": 5, "minH": 6, "enabled": True, "config": {"panelId": "cn_logistics"}},
+                {"id": "mw_cn_logistics", "type": "panel_cn_logistics", "title": "CN CORE EQUITIES", "x": 8, "y": 0, "w": 8, "h": 12, "minW": 5, "minH": 6, "enabled": True, "config": {"panelId": "cn_logistics"}},
                 {"id": "mw_us_hk", "type": "panel_us_hk", "title": "US & HK EQUITIES", "x": 16, "y": 0, "w": 8, "h": 12, "minW": 5, "minH": 6, "enabled": True, "config": {"panelId": "us_hk"}},
                 {"id": "mw_forex", "type": "panel_forex", "title": "FOREX", "x": 0, "y": 12, "w": 8, "h": 10, "minW": 5, "minH": 6, "enabled": True, "config": {"panelId": "forex"}},
                 {"id": "mw_commodities", "type": "panel_commodities", "title": "COMMODITIES", "x": 8, "y": 12, "w": 8, "h": 10, "minW": 5, "minH": 6, "enabled": True, "config": {"panelId": "commodities"}},
@@ -214,7 +214,7 @@ DEFAULT_MARKET_LAYOUT: dict = {
             "widgets": [
                 {"id": "mw_kline_main", "type": "kline_main", "title": "K-LINE TERMINAL", "x": 0, "y": 0, "w": 16, "h": 14, "minW": 8, "minH": 8, "enabled": True, "config": {}},
                 {"id": "mw_watchlist", "type": "watchlist", "title": "WATCHLIST", "x": 16, "y": 0, "w": 8, "h": 14, "minW": 5, "minH": 6, "enabled": True, "config": {}},
-                {"id": "mw_cn_log_2", "type": "panel_cn_logistics", "title": "CN LOGISTICS & CORE", "x": 0, "y": 14, "w": 12, "h": 10, "minW": 5, "minH": 6, "enabled": True, "config": {"panelId": "cn_logistics"}},
+                {"id": "mw_cn_log_2", "type": "panel_cn_logistics", "title": "CN CORE EQUITIES", "x": 0, "y": 14, "w": 12, "h": 10, "minW": 5, "minH": 6, "enabled": True, "config": {"panelId": "cn_logistics"}},
                 {"id": "mw_indices_2", "type": "panel_indices", "title": "INDICES", "x": 12, "y": 14, "w": 12, "h": 10, "minW": 5, "minH": 6, "enabled": True, "config": {"panelId": "indices"}},
             ],
         },
@@ -1390,7 +1390,7 @@ class MarketManager:
         return None
 
     def _tushare_creds(self) -> tuple[str, str]:
-        conn = self._find_connector("tushare") or self._find_connector("山西证券")
+        conn = self._find_connector("tushare")
         if not conn:
             return "", ""
         base = str(conn.get("base_url") or "").strip()

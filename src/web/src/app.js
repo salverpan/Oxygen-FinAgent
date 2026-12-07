@@ -123,7 +123,7 @@ const ICO = {
 }
 
 const DOC_TYPE_SPECS = [
-  { id: 'regulation', label: '制度法规', color: 'blue', chunk: 'laws' },
+  { id: 'regulation', label: '政策法规', color: 'blue', chunk: 'laws' },
   { id: 'finance', label: '财报数据', color: 'green', chunk: 'report' },
   { id: 'contract', label: '合同协议', color: 'purple', chunk: 'laws' },
   { id: 'report', label: '研报方案', color: 'cyan', chunk: 'report' },
@@ -416,7 +416,7 @@ const App = {
       <template v-if="tab === 'search'">
         <div class="hero">
           <h2>多模态智能检索</h2>
-          <p class="lead">支持跨项目检索制度条文、财报指标、合同要素、结构化表格与图纸视觉索引。</p>
+          <p class="lead">支持跨项目检索政策条文、财报指标、合同要素、结构化表格与图纸视觉索引。</p>
           <div class="search-row">
             <a-input
               ref="searchInputEl"
@@ -4129,7 +4129,7 @@ const App = {
                               <span>本地知识库数据库</span>
                               <span class="oc-stat-badge">{{ formatBytes(cacheReport.database.bytes) }}</span>
                             </div>
-                            <div class="oc-row-desc">{{ cfg.db_path || cacheReport.database.path || 'data/zdl.sqlite' }}</div>
+                            <div class="oc-row-desc">{{ cfg.db_path || cacheReport.database.path || 'data/o2.sqlite' }}</div>
                           </div>
                           <div class="oc-row-ctrl">
                             <a-button size="small" @click="openCacheDir('data')">打开目录</a-button>
@@ -4326,7 +4326,7 @@ const App = {
     <div class="ingest-dest">
       <a-form-item label="项目">
         <a-auto-complete v-model:value="ingest.project" :options="projectOptions"
-                         placeholder="如：集团制度库" />
+                         placeholder="如：研究资料库" />
       </a-form-item>
       <a-form-item label="文件夹">
         <a-auto-complete v-model:value="ingest.folder" :options="folderOptions"
@@ -4422,7 +4422,7 @@ const App = {
           <a-auto-complete v-model:value="ingest.dept" :options="deptOptions" />
         </a-form-item>
         <a-form-item label="发文字号 / 编号">
-          <a-input v-model:value="ingest.doc_no" placeholder="如：发文字号或制度编号" />
+          <a-input v-model:value="ingest.doc_no" placeholder="如：发文字号或文档编号" />
         </a-form-item>
         <a-form-item label="效力状态">
           <a-select v-model:value="ingest.status">
@@ -9200,7 +9200,7 @@ const App = {
       fred: 'macro', eia: 'macro', treasuryfiscaldata: 'macro', bls: 'macro',
       ecb: 'macro', worldbank: 'macro', frankfurter: 'macro',
       yahoofinance: 'market', fmp: 'market', finnhub: 'market', eastmoney: 'market',
-      eastmoneyhistory: 'market', coingecko: 'market', '山西证券tushare网关': 'market',
+      eastmoneyhistory: 'market', coingecko: 'market', tushare: 'market',
       gleif: 'filings', secedgar: 'filings',
       comtrade: 'trade', comtradepreview: 'trade', imfportwatch: 'trade',
       vesselapi: 'trade', digitrafficais: 'trade',
@@ -10758,7 +10758,7 @@ const App = {
       saving: false,
       percent: 0,
       progressText: '',
-      project: '集团制度库',
+      project: '默认资料库',
       folder: '',
       dept: '',
       doc_type: 'regulation',
@@ -10846,7 +10846,7 @@ const App = {
       folderModal.mode = 'create'
       folderModal.origProject = ''
       folderModal.origPath = ''
-      folderModal.project = proj || catProject.value || '集团制度库'
+      folderModal.project = proj || catProject.value || '默认资料库'
       folderModal.path = parentPath ? (parentPath + '/') : ''
       folderModal.open = true
     }
@@ -11064,7 +11064,7 @@ const App = {
     function openEditMeta(record) {
       if (!record || !record.id) return
       metaModal.doc_id = record.id
-      metaModal.project = record.project || '集团制度库'
+      metaModal.project = record.project || '默认资料库'
       metaModal.folder = record.folder || ''
       metaModal.dept = record.dept || ''
       metaModal.doc_type = record.doc_type || 'regulation'
@@ -11142,7 +11142,7 @@ const App = {
       ingest.saving = false
       ingest.percent = 0
       ingest.progressText = ''
-      ingest.project = catProject.value || '集团制度库'
+      ingest.project = catProject.value || '默认资料库'
       ingest.folder = catFolder.value || ''
       ingest.dept = ''
       ingest.doc_type = catDocType.value || 'regulation'
@@ -11193,7 +11193,7 @@ const App = {
       // 若当前未选定项目，则默认以拖入的根文件夹作为项目名
       const firstRel = (filtered[0].webkitRelativePath || '').replace(/\\/g, '/')
       const rootFolder = firstRel.includes('/') ? firstRel.split('/')[0] : ''
-      ingest.project = catProject.value || rootFolder || '集团制度库'
+      ingest.project = catProject.value || rootFolder || '默认资料库'
       ingest.folder = catFolder.value || ''
       ingest.open = true
       runBatchIngest(filtered)
@@ -11227,7 +11227,7 @@ const App = {
 
     function applyIngestMeta(j, file) {
       ingest.tmp_id = j.tmp_id
-      ingest.project = j.project || ingest.project || '集团制度库'
+      ingest.project = j.project || ingest.project || '默认资料库'
       // 仅当用户手动指定文件夹或上传本地子文件夹时才保留 folder，不自动分类
       ingest.folder = ingest.folder || ((file && file.webkitRelativePath && file.webkitRelativePath.includes('/')) ? (j.folder || '') : '')
       ingest.dept = j.dept || ''
@@ -11440,7 +11440,7 @@ const App = {
         item.statusText = '正在入库…'
         const committed = await api.post('/api/docs/commit', {
           tmp_id: parsed.tmp_id,
-          project: parsed.project || ingest.project || '集团制度库',
+          project: parsed.project || ingest.project || '默认资料库',
           folder: item.folder,
           dept: parsed.dept || '',
           doc_type: parsed.doc_type || 'general',
@@ -11660,7 +11660,7 @@ const App = {
       try {
         const body = {
           tmp_id: ingest.tmp_id,
-          project: ingest.project || '集团制度库',
+          project: ingest.project || '默认资料库',
           folder: ingest.folder || '',
           dept: ingest.dept || ingest.folder || '',
           doc_type: ingest.doc_type || 'general',
@@ -13057,7 +13057,7 @@ const App = {
       'DESK NOTE · AI 简报': 'Golden Note',
       'QUANT LAB [M4]': '量化回测',
       'INDICES': '核心指数',
-      'CN LOGISTICS & CORE': 'A 股核心资产',
+      'CN CORE EQUITIES': 'A 股核心资产',
       'A 股物流与龙头': 'A 股核心资产',
       'US & HK EQUITIES': '美港核心资产',
       'FOREX': '全球外汇',

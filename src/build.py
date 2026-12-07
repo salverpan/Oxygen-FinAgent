@@ -31,7 +31,7 @@ DROP TABLE IF EXISTS blocks;
 CREATE TABLE docs(
     id            INTEGER PRIMARY KEY,
     key           TEXT UNIQUE,
-    project       TEXT DEFAULT '集团制度库',
+    project       TEXT DEFAULT '默认资料库',
     folder        TEXT DEFAULT '',
     dept          TEXT,
     doc_type      TEXT DEFAULT 'regulation',
@@ -160,7 +160,7 @@ def ensure_schema(con: sqlite3.Connection) -> None:
 
     doc_cols = {r[1] for r in cur.execute("PRAGMA table_info(docs)").fetchall()}
     add_doc_cols = [
-        ("project", "TEXT DEFAULT '集团制度库'"),
+        ("project", "TEXT DEFAULT '默认资料库'"),
         ("folder", "TEXT DEFAULT ''"),
         ("doc_type", "TEXT DEFAULT 'regulation'"),
         ("file_ext", "TEXT DEFAULT ''"),
@@ -194,7 +194,7 @@ def ensure_schema(con: sqlite3.Connection) -> None:
         proj, folder, dtype, fext, cprof, summ, mjson = r[7], r[8], r[9], r[10], r[11], r[12], r[13]
         need_update = False
         if not proj:
-            proj = "集团制度库"
+            proj = "默认资料库"
             need_update = True
         if not folder and dept and dept != proj:
             folder = dept
@@ -227,7 +227,7 @@ def ensure_schema(con: sqlite3.Connection) -> None:
             parts = [x for x in (doc_no, dept or folder, issued_date) if x]
             summ = " · ".join(parts) if parts else title
             need_update = True
-        cat_label = ex.DOC_TYPES.get(dtype, {}).get("label", "制度法规")
+        cat_label = ex.DOC_TYPES.get(dtype, {}).get("label", "政策法规")
         if need_update:
             cur.execute(
                 """UPDATE docs SET project=?, folder=?, doc_type=?, category=?,
@@ -366,8 +366,8 @@ def build(src_root: str, db_path: str, work_dir: str) -> dict:
                                 n_pages,text_source,note,content_hash)
                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
-                di, d.key, d.project or "集团制度库", d.folder or "", d.dept or "",
-                d.doc_type or "regulation", d.category or "制度法规", d.title,
+                di, d.key, d.project or "默认资料库", d.folder or "", d.dept or "",
+                d.doc_type or "regulation", d.category or "政策法规", d.title,
                 d.doc_no, d.issued_date, d.handler, d.status, d.rel_path, d.abs_path,
                 d.file_ext or os.path.splitext(d.rel_path)[1].lower(),
                 d.chunk_profile or "laws",
@@ -519,11 +519,11 @@ def upsert_document(db_path: str, d, doc_id: int | None = None) -> int:
     _register_folder_tree(cur, d.project, d.folder)
     vals = (
         d.key,
-        d.project or "集团制度库",
+        d.project or "默认资料库",
         d.folder or "",
         d.dept or d.folder or "",
         d.doc_type or "regulation",
-        d.category or ex.DOC_TYPES.get(d.doc_type or "regulation", {}).get("label", "制度法规"),
+        d.category or ex.DOC_TYPES.get(d.doc_type or "regulation", {}).get("label", "政策法规"),
         d.title,
         d.doc_no,
         d.issued_date,
@@ -626,12 +626,12 @@ def update_doc_metadata(db_path: str, doc_id: int, updates: dict, src_root: str 
         con.close()
         raise ValueError("文档不存在")
 
-    old_proj = row["project"] or "集团制度库"
+    old_proj = row["project"] or "默认资料库"
     old_folder = (row["folder"] or "").replace("\\", "/").strip("/")
     old_dept = row["dept"] or ""
     old_leaf = old_folder.split("/")[-1] if old_folder else old_proj
 
-    project = str(updates.get("project") if "project" in updates else old_proj).strip() or "集团制度库"
+    project = str(updates.get("project") if "project" in updates else old_proj).strip() or "默认资料库"
     folder = str(updates.get("folder") if "folder" in updates else old_folder).replace("\\", "/").strip("/")
     new_leaf = folder.split("/")[-1] if folder else project
 
@@ -1027,7 +1027,7 @@ def set_doc_status(db_path: str, doc_id: int, status: str) -> None:
 if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "./docs"
     base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    db = os.path.join(base, "data", "zdl.sqlite")
+    db = os.path.join(base, "data", "o2.sqlite")
     st = build(src, db, os.path.join(base, "build"))
     print(json.dumps(st, ensure_ascii=False, indent=2))
     print("db:", db, f"{os.path.getsize(db)/1024/1024:.1f} MB")

@@ -18,7 +18,7 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".svg",
 SUPPORTED_EXTS = DOC_EXTS | TABLE_EXTS | TEXT_EXTS | IMAGE_EXTS
 
 DOC_TYPES = {
-    "regulation": {"label": "制度法规", "default_chunk": "laws"},
+    "regulation": {"label": "政策法规", "default_chunk": "laws"},
     "finance": {"label": "财报数据", "default_chunk": "report"},
     "contract": {"label": "合同协议", "default_chunk": "laws"},
     "report": {"label": "研报方案", "default_chunk": "report"},
@@ -76,7 +76,7 @@ class Doc:
     category: str = "文档"
     rel_path: str = ""
     abs_path: str = ""
-    project: str = "集团制度库"
+    project: str = "默认资料库"
     folder: str = ""
     doc_type: str = ""
     file_ext: str = ""
@@ -112,7 +112,7 @@ def _decode_bytes(data: bytes) -> str:
     return data.decode("utf-8", "replace")
 
 
-def parse_rel_hierarchy(rel_path: str, default_project: str = "集团制度库") -> tuple[str, str, str]:
+def parse_rel_hierarchy(rel_path: str, default_project: str = "默认资料库") -> tuple[str, str, str]:
     norm = (rel_path or "").replace("\\", "/").strip("/")
     parts = [p for p in norm.split("/") if p and p != "."]
     if len(parts) <= 1:
@@ -120,7 +120,7 @@ def parse_rel_hierarchy(rel_path: str, default_project: str = "集团制度库")
     if len(parts) == 2:
         # 兼容单层部门目录结构：顶层视作默认项目下的文件夹，或本身即项目
         first = parts[0]
-        if first.endswith(("部", "室", "中心", "办", "办公室", "工会", "纪委", "党委", "董事会")):
+        if first.endswith(("部", "室", "中心", "办", "办公室", "部门", "委员会", "董事会")):
             return default_project, first, first
         return first, "", first
     project = parts[0]
@@ -224,8 +224,8 @@ def enrich_from_text(doc: Doc) -> None:
     head = "\n".join(doc.pages[:3]) if doc.pages else ""
     ext = (doc.file_ext or os.path.splitext(doc.abs_path or doc.rel_path)[1]).lower()
     doc.file_ext = ext
-    if not doc.project or (doc.project == "集团制度库" and doc.rel_path):
-        proj, folder, dept_guess = parse_rel_hierarchy(doc.rel_path, doc.project or "集团制度库")
+    if not doc.project or (doc.project == "默认资料库" and doc.rel_path):
+        proj, folder, dept_guess = parse_rel_hierarchy(doc.rel_path, doc.project or "默认资料库")
         if not doc.folder:
             doc.folder = folder
         if not doc.dept:
