@@ -2,7 +2,7 @@
 
 <img src="./assets/readme/o2-logo.png" alt="O2 Logo" width="88" height="88" />
 
-# O2
+# Oxygen-FinAgent
 
 **Local-First AI Research Terminal, Quantitative Lab, Global News Wire & Multimodal Knowledge Workbench**
 
