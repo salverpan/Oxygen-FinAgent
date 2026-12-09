@@ -111,6 +111,7 @@ ISO_COUNTRIES: dict[str, tuple[str, float, float]] = {
     "591": ("巴拿马", -80.1, 8.9),
     "192": ("古巴", -79.5, 21.5),
     "352": ("冰岛", -19.0, 64.9),
+    "702": ("新加坡", 103.8, 1.35),
 }
 
 # ---------------------------------------------------------------------------
@@ -317,8 +318,8 @@ GEO_ANCHORS: dict[str, tuple[str, float, float, str]] = {
     "strait of hormuz": ("364", 56.3, 26.5, "霍尔木兹海峡"),
     "波斯湾": ("364", 51.5, 26.8, "波斯湾"),
     "马六甲海峡": ("458", 101.0, 2.5, "马六甲海峡"),
-    "新加坡": ("458", 103.8, 1.35, "新加坡"),
-    "singapore": ("458", 103.8, 1.35, "新加坡"),
+    "新加坡": ("702", 103.8, 1.35, "新加坡"),
+    "singapore": ("702", 103.8, 1.35, "新加坡"),
     "巴拿马运河": ("591", -79.9, 9.1, "巴拿马运河"),
     "巴拿马": ("591", -79.5, 9.0, "巴拿马"),
     "好望角": ("710", 18.5, -34.35, "好望角"),
@@ -699,7 +700,7 @@ ISO_COUNTRIES_EN: dict[str, str] = {
     "496": "Mongolia", "036": "Australia", "554": "New Zealand", "124": "Canada",
     "484": "Mexico", "076": "Brazil", "032": "Argentina", "152": "Chile",
     "170": "Colombia", "604": "Peru", "862": "Venezuela", "192": "Cuba",
-    "591": "Panama", "702": "Singapore",
+    "591": "Panama", "702": "Singapore", "352": "Iceland",
 }
 
 
@@ -830,12 +831,14 @@ def aggregate_geo_intelligence(
             }
         return country_acc[iso]
 
+    entity_to_items: dict[int, set[int]] = defaultdict(set)
     for lk in item_entity_links:
         iid = int(lk["item_id"])
         eid = int(lk["entity_id"])
         it = item_by_id.get(iid)
         if not it:
             continue
+        entity_to_items[eid].add(iid)
         ename = lk.get("canonical_name") or ""
         etype = (lk.get("entity_type") or "ORG").upper()
         sent = lk.get("sentiment") or it["sentiment"] or "neutral"
@@ -889,15 +892,14 @@ def aggregate_geo_intelligence(
         if imps:
             en["impact_avg"] = round(sum(imps) / len(imps), 2)
 
-    # Also anchor EVENT entities to their most frequent co-occurring country
+    # Also anchor EVENT entities to their most frequent co-occurring country (O(K) via inverted index)
     for en in enriched_nodes:
         if en.get("entity_type") == "EVENT" and not en.get("iso"):
             iso_votes: dict[str, int] = defaultdict(int)
-            for iid, ents in item_ents.items():
-                if any(x["eid"] == en["id"] for x in ents):
-                    for x in ents:
-                        if x["meta"].get("iso") and not x["meta"].get("is_media"):
-                            iso_votes[x["meta"]["iso"]] += 1
+            for iid in entity_to_items.get(en["id"], ()):
+                for x in item_ents.get(iid, ()):
+                    if x["meta"].get("iso") and not x["meta"].get("is_media"):
+                        iso_votes[x["meta"]["iso"]] += 1
             if iso_votes:
                 top_iso = max(iso_votes.items(), key=lambda kv: kv[1])[0]
                 zh, lon, lat = ISO_COUNTRIES.get(top_iso, (top_iso, 0.0, 0.0))

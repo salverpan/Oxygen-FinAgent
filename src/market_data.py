@@ -1153,6 +1153,9 @@ class MarketManager:
             pass
         with self.store._lock, self.store.con() as c:
             c.execute("DELETE FROM kv_cache WHERE cache_key = 'overview' OR cache_key LIKE 'kline:%'")
+        with self.store._l1_lock:
+            for k in [k for k in self.store._l1_cache if k == "overview" or k.startswith("kline:")]:
+                self.store._l1_cache.pop(k, None)
 
     def test_proxy(self, proxy_override: str | None = None) -> dict:
         px = self.resolve_proxy(proxy_override)
@@ -1224,7 +1227,7 @@ class MarketManager:
                     h = _num(highs[i] if i < len(highs) else None, max(o, c))
                     l = _num(lows[i] if i < len(lows) else None, min(o, c))
                     v = _num(vols[i] if i < len(vols) else None, 0.0) or 0.0
-                    d_iso = datetime.datetime.fromtimestamp(int(ts), tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+                    d_iso = datetime.datetime.fromtimestamp(int(ts), tz=datetime.datetime.now().astimezone().tzinfo).strftime("%Y-%m-%d")
                     if d_iso in seen_d:
                         if bars and bars[-1]["time"] == d_iso:
                             bars[-1] = {
@@ -1777,11 +1780,12 @@ class MarketManager:
             if cached:
                 wl = self.store.list_watchlist()
                 qmap = cached.get("_qmap") or {}
-                cached["watchlist"] = [
+                out_cached = dict(cached)
+                out_cached["watchlist"] = [
                     {**w, **(qmap.get(w["secid"]) or {}), "secid": w["secid"], "symbol": w["symbol"], "name": w["name"]}
                     for w in wl
                 ]
-                return cached
+                return out_cached
 
         wl = self.store.list_watchlist()
         all_secids: list[str] = []
@@ -2138,13 +2142,14 @@ class MarketManager:
         res = _http_json(url, timeout=9.0)
         prices = (res or {}).get("prices") or []
         vols = (res or {}).get("total_volumes") or []
+        ltz = datetime.datetime.now().astimezone().tzinfo
         vol_by_day = {}
         for ts_ms, v in vols:
-            d = datetime.datetime.fromtimestamp(ts_ms / 1000.0, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+            d = datetime.datetime.fromtimestamp(ts_ms / 1000.0, tz=ltz).strftime("%Y-%m-%d")
             vol_by_day[d] = float(v or 0.0)
         by_day: dict[str, float] = {}
         for ts_ms, p in prices:
-            d = datetime.datetime.fromtimestamp(ts_ms / 1000.0, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+            d = datetime.datetime.fromtimestamp(ts_ms / 1000.0, tz=ltz).strftime("%Y-%m-%d")
             by_day[d] = float(p)
         bars: list[dict] = []
         prev_c = None
@@ -2200,7 +2205,7 @@ class MarketManager:
                 except ValueError:
                     pass
             try:
-                dt = datetime.datetime.fromisoformat(s[:10]).replace(tzinfo=datetime.timezone.utc)
+                dt = datetime.datetime.fromisoformat(s[:10]).replace(tzinfo=datetime.datetime.now().astimezone().tzinfo)
                 return int(dt.timestamp())
             except ValueError:
                 return None
@@ -2577,7 +2582,6 @@ class MarketManager:
             "User-Agent": USER_AGENT,
             "Referer": "https://quote.eastmoney.com/center/boardlist.html",
             "Accept": "*/*",
-            "Connection": "close",
         }
         qs_ulist = urllib.parse.urlencode({
             "fltt": "2",
@@ -3285,9 +3289,8 @@ class MarketManager:
     def _translate_geo_events(self, events: list[dict]) -> None:
         if not events:
             return
-        zh_cache = self.store.cache_get("geo_title_zh_map", allow_stale=True)
-        if not isinstance(zh_cache, dict):
-            zh_cache = {}
+        zh_cache_raw = self.store.cache_get("geo_title_zh_map", allow_stale=True)
+        zh_cache = dict(zh_cache_raw) if isinstance(zh_cache_raw, dict) else {}
 
         _STATIC_OPT_ZH = {
             "yes": "是",
@@ -3369,54 +3372,51 @@ class MarketManager:
 
         if not missing_map or is_en_ui:
             return
-        try:
-            import news as news_mod
-            ch = news_mod.resolve_news_llm(self.cfg.data)
-            if not ch:
-                return
-            sys_p = (
-                "你是金融与地缘预测市场翻译官。将以下 Polymarket 英文事件标题和选项标签精准译为简洁自然的简体中文"
-                "（知名公司如 NVIDIA/Apple/Microsoft 可译为英伟达/苹果/微软或保留常用中文简称，选项尽量简短直观）。"
-                "仅返回严格 JSON 对象，键与输入一致，值为中文，禁止任何解释。"
-            )
-            raw = news_mod._call_llm(
-                ch,
-                sys_p,
-                json.dumps(missing_map, ensure_ascii=False),
-                timeout=25.0,
-                usage_db=self.store.db_path,
-                usage_source="geo_translate",
-            )
-            parsed = news_mod._extract_json_payload(raw)
-            if isinstance(parsed, dict):
-                updated = False
-                for ev in events:
-                    orig = ev.get("title_orig") or ""
-                    zh = str(parsed.get(f"t:{ev['id']}") or "").strip()
-                    if zh and orig:
-                        zh_cache[orig] = zh
-                        ev["title_zh"] = zh
-                        ev["title"] = zh
-                        updated = True
-                    outs = ev.get("outcomes") or []
-                    for idx, o in enumerate(outs[:4]):
-                        ol = str(o.get("label_orig") or "").strip()
-                        ozh = str(parsed.get(f"o:{ev['id']}:{idx}") or "").strip()
-                        if ozh and ol:
-                            zh_cache[ol] = ozh
-                            o["label_zh"] = ozh
-                            o["label"] = ozh
+        # Run LLM translation asynchronously in background so /api/market/geopolitics never blocks HTTP threads
+        if getattr(self, "_geo_trans_inflight", False):
+            return
+        self._geo_trans_inflight = True
+        missing_copy = dict(missing_map)
+
+        def _bg_translate() -> None:
+            try:
+                import news as news_mod
+                ch = news_mod.resolve_news_llm(self.cfg.data)
+                if not ch:
+                    return
+                sys_p = (
+                    "你是金融与地缘预测市场翻译官。将以下 Polymarket 英文事件标题和选项标签精准译为简洁自然的简体中文"
+                    "（知名公司如 NVIDIA/Apple/Microsoft 可译为英伟达/苹果/微软或保留常用中文简称，选项尽量简短直观）。"
+                    "仅返回严格 JSON 对象，键与输入一致，值为中文，禁止任何解释。"
+                )
+                raw = news_mod._call_llm(
+                    ch,
+                    sys_p,
+                    json.dumps(missing_copy, ensure_ascii=False),
+                    timeout=25.0,
+                    usage_db=self.store.db_path,
+                    usage_source="geo_translate",
+                )
+                parsed = news_mod._extract_json_payload(raw)
+                if isinstance(parsed, dict):
+                    cur_raw = self.store.cache_get("geo_title_zh_map", allow_stale=True)
+                    merged_zh = dict(cur_raw) if isinstance(cur_raw, dict) else {}
+                    updated = False
+                    for mk, orig_txt in missing_copy.items():
+                        zh_val = str(parsed.get(mk) or "").strip()
+                        if zh_val and orig_txt:
+                            merged_zh[orig_txt] = zh_val
                             updated = True
-                    if outs:
-                        ev["top_outcome_orig"] = outs[0].get("label_orig") or ev.get("top_outcome") or ""
-                        ev["top_outcome_zh"] = outs[0].get("label_zh") or ev.get("top_outcome") or ""
-                        ev["top_outcome"] = outs[0].get("label") or ev.get("top_outcome") or ""
-                if updated:
-                    if len(zh_cache) > 600:
-                        zh_cache = dict(list(zh_cache.items())[-450:])
-                    self.store.cache_set("geo_title_zh_map", zh_cache, ttl=7 * 86400)
-        except Exception:
-            pass
+                    if updated:
+                        if len(merged_zh) > 600:
+                            merged_zh = dict(list(merged_zh.items())[-450:])
+                        self.store.cache_set("geo_title_zh_map", merged_zh, ttl=7 * 86400)
+            except Exception:
+                pass
+            finally:
+                self._geo_trans_inflight = False
+
+        threading.Thread(target=_bg_translate, name="o2-geo-translate", daemon=True).start()
 
     def search_symbols(self, q: str) -> dict:
         qs = (q or "").strip()

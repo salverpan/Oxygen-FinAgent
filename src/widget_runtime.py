@@ -414,14 +414,10 @@ class _SearchProxy:
     def kb(self, query: str, limit: int = 8) -> list[dict]:
         if not self._db_path:
             return []
-        import sqlite3
-        con = sqlite3.connect(self._db_path, timeout=10.0)
-        con.row_factory = sqlite3.Row
-        try:
+        import unified_db as udb_mod
+        with udb_mod.borrow(self._db_path, readonly=True, timeout=10.0) as con:
             hits = search_mod.search(con, str(query or "").strip(), limit=max(1, min(20, int(limit or 8))))
             return [dict(h) for h in hits] if isinstance(hits, list) else []
-        finally:
-            con.close()
 
 
 class WidgetContext:
@@ -468,7 +464,7 @@ def _validate_ast(code: str) -> None:
                 if root not in SAFE_IMPORTS:
                     raise ValueError(f"安全限制：不允许从 {node.module} 导入")
         elif isinstance(node, ast.Attribute):
-            if node.attr in FORBIDDEN_ATTRS or (node.attr.startswith("__") and node.attr.endswith("__")):
+            if node.attr in FORBIDDEN_ATTRS or node.attr.startswith("_") or node.attr in ("format", "format_map"):
                 raise ValueError(f"安全限制：禁止访问属性 {node.attr}")
         elif isinstance(node, ast.Name):
             if node.id in FORBIDDEN_NAMES:
@@ -524,6 +520,11 @@ _INFLIGHT_LOCKS: dict[str, threading.Lock] = {}
 def get_widget_run_lock(widget_id: str) -> threading.Lock:
     key = str(widget_id or "").strip() or "_anon_"
     with _INFLIGHT_GUARD:
+        if len(_INFLIGHT_LOCKS) > 256:
+            # Prune idle locks to prevent unbounded growth from arbitrary widget IDs
+            idle = [k for k, v in _INFLIGHT_LOCKS.items() if k != key and not v.locked()]
+            for k in idle[:128]:
+                _INFLIGHT_LOCKS.pop(k, None)
         lk = _INFLIGHT_LOCKS.get(key)
         if lk is None:
             lk = threading.Lock()

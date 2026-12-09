@@ -1,5 +1,5 @@
 import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue/dist/vue.esm-bundler.js'
-import * as echarts from 'echarts/core'
+import { getEchartsSync, loadEcharts } from '../echarts_loader.js'
 import { createChart, ColorType, CrosshairMode, CandlestickSeries, HistogramSeries, LineSeries, createSeriesMarkers } from 'lightweight-charts'
 import { KlineDrawBar, createKlineDrawingController } from '../kline_drawing.js'
 import { L, i18nStore } from '../i18n.js'
@@ -286,11 +286,25 @@ export const QuantStatsSyncedChart = {
     let inst = null
     let ro = null
 
+    let ecLoading = false
+    let unmounted = false
+
     function render() {
       const el = elRef.value
       const r = props.result
-      if (!el || !r || !r.series || !r.series.dates || !r.series.dates.length) return
-      if (!inst) inst = echarts.init(el)
+      if (!el || !el.clientWidth || !el.clientHeight || !r || !r.series || !r.series.dates || !r.series.dates.length) return
+      const ec = getEchartsSync()
+      if (!ec) {
+        if (!ecLoading) {
+          ecLoading = true
+          loadEcharts().then(() => {
+            ecLoading = false
+            if (!unmounted) render()
+          }).catch(() => { ecLoading = false })
+        }
+        return
+      }
+      if (!inst) inst = ec.init(el)
 
       const pal = resolvePalette(props.dark, props.colorScheme)
       const dates = r.series.dates
@@ -343,7 +357,7 @@ export const QuantStatsSyncedChart = {
           lineStyle: { width: 2, color: pal.accent },
           markLine,
           areaStyle: props.logScale ? undefined : {
-            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            color: new ec.graphic.LinearGradient(0, 0, 0, 1, [
               { offset: 0, color: props.dark ? 'rgba(10,132,255,0.22)' : 'rgba(0,122,255,0.15)' },
               { offset: 1, color: 'rgba(0,122,255,0.00)' },
             ]),
@@ -511,7 +525,8 @@ export const QuantStatsSyncedChart = {
             if (resizeRaf) cancelAnimationFrame(resizeRaf)
             resizeRaf = requestAnimationFrame(() => {
               resizeRaf = 0
-              if (inst) inst.resize()
+              if (!inst) render()
+              else inst.resize()
             })
           })
           ro.observe(elRef.value)
@@ -519,6 +534,7 @@ export const QuantStatsSyncedChart = {
       })
     })
     onBeforeUnmount(() => {
+      unmounted = true
       if (resizeRaf) cancelAnimationFrame(resizeRaf)
       if (ro) ro.disconnect()
       if (inst) { inst.dispose(); inst = null }

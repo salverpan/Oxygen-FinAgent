@@ -584,7 +584,6 @@ class TantivySearchIndex:
         if self._index is None:
             return 0
         with self._lock:
-            self._index.reload()
             return int(self._index.searcher().num_docs)
 
     @staticmethod
@@ -686,7 +685,7 @@ class TantivySearchIndex:
             return []
         q_str = " ".join(clean_toks)
         with self._lock:
-            self._index.reload()
+            # Index is already reloaded on every commit (upsert_batch/delete_batch/reset); avoid per-query reload
             searcher = self._index.searcher()
             if searcher.num_docs == 0:
                 return []

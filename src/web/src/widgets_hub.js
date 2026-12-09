@@ -1,31 +1,13 @@
-import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount, getCurrentInstance } from 'vue/dist/vue.esm-bundler.js'
+import { ref, shallowRef, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount, getCurrentInstance, defineAsyncComponent } from 'vue/dist/vue.esm-bundler.js'
 import { auiMessage as message } from './aui_components.js'
 import { pushUndoToast, clipUndoLabel } from './undo_toast.js'
 import { L, isEn, translateTextToEn, newsTitle, geoTitle, geoOutcome, geoTopOutcome } from './i18n.js'
 import { marketColorStore } from './quant/store.js'
-import { ProKlineV5, LightweightLiveChart } from './kline_drawing.js'
-import * as echarts from 'echarts/core'
-import {
-  TreemapChart, LineChart, BarChart, PieChart, ScatterChart,
-  RadarChart, CandlestickChart, HeatmapChart, FunnelChart,
-  SankeyChart, GraphChart, GaugeChart,
-} from 'echarts/charts'
-import {
-  TooltipComponent, GridComponent, TitleComponent, LegendComponent,
-  DataZoomComponent, MarkLineComponent, MarkPointComponent,
-  MarkAreaComponent, VisualMapComponent, RadarComponent, GraphicComponent,
-} from 'echarts/components'
-import { CanvasRenderer } from 'echarts/renderers'
+import { getEchartsSync, loadEcharts } from './echarts_loader.js'
+import { ensureDomainStyle } from './style_loader.js'
 
-echarts.use([
-  TreemapChart, LineChart, BarChart, PieChart, ScatterChart,
-  RadarChart, CandlestickChart, HeatmapChart, FunnelChart,
-  SankeyChart, GraphChart, GaugeChart,
-  TooltipComponent, GridComponent, TitleComponent, LegendComponent,
-  DataZoomComponent, MarkLineComponent, MarkPointComponent,
-  MarkAreaComponent, VisualMapComponent, RadarComponent, GraphicComponent,
-  CanvasRenderer,
-])
+const ProKlineV5 = defineAsyncComponent(() => import('./kline_drawing.js').then((m) => m.ProKlineV5))
+const LightweightLiveChart = defineAsyncComponent(() => import('./kline_drawing.js').then((m) => m.LightweightLiveChart))
 
 const STAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>'
 const STAR_FILL_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>'
@@ -760,6 +742,29 @@ export const BUILTIN_GALLERY_CATALOG = [
 
 export const GALLERY_MAP = Object.fromEntries(BUILTIN_GALLERY_CATALOG.map((x) => [x.type, x]))
 
+/**
+ * Extensible plugin hook to register custom widgets into the gallery catalog at runtime.
+ */
+export function registerWidget(spec) {
+  if (!spec || !spec.type) return false
+  const entry = {
+    category: 'quant',
+    categoryLabel: '扩展',
+    scopes: ['dashboard', 'markets'],
+    defaultW: 12,
+    defaultH: 11,
+    minW: 6,
+    minH: 7,
+    thumbnail: makeSvgThumb('quant'),
+    ...spec,
+  }
+  const idx = BUILTIN_GALLERY_CATALOG.findIndex((x) => x.type === entry.type)
+  if (idx >= 0) BUILTIN_GALLERY_CATALOG[idx] = entry
+  else BUILTIN_GALLERY_CATALOG.push(entry)
+  GALLERY_MAP[entry.type] = entry
+  return true
+}
+
 // ============== 通用全市场搜股 + 一键自选组件（支持键盘上下选择 + Enter + 批量点星自选） ==============
 export const SymbolPicker = {
   props: {
@@ -933,14 +938,19 @@ export const SymbolPicker = {
       if (open.value) positionPopover()
     }
 
-    onMounted(() => {
-      document.addEventListener('pointerdown', onDocPointerDown, true)
-      window.addEventListener('resize', onWinResizeOrScroll)
-    })
+    function bindOpenListeners(on) {
+      if (on) {
+        document.addEventListener('pointerdown', onDocPointerDown, true)
+        window.addEventListener('resize', onWinResizeOrScroll)
+      } else {
+        document.removeEventListener('pointerdown', onDocPointerDown, true)
+        window.removeEventListener('resize', onWinResizeOrScroll)
+      }
+    }
+    watch(open, (val) => bindOpenListeners(!!val))
     onBeforeUnmount(() => {
       clearTimeout(timer)
-      document.removeEventListener('pointerdown', onDocPointerDown, true)
-      window.removeEventListener('resize', onWinResizeOrScroll)
+      bindOpenListeners(false)
     })
 
     return {
@@ -1436,13 +1446,27 @@ export const O2Echarts = {
       }
     }
 
+    let echartsLoading = false
+    let unmounted = false
+
     function draw() {
       const el = elRef.value
       if (!el || !el.clientWidth || !el.clientHeight || !props.option) return
+      const ec = getEchartsSync()
+      if (!ec) {
+        if (!echartsLoading) {
+          echartsLoading = true
+          loadEcharts().then(() => {
+            echartsLoading = false
+            if (!unmounted) scheduleDraw()
+          }).catch(() => { echartsLoading = false })
+        }
+        return
+      }
       lastW = el.clientWidth
       lastH = el.clientHeight
       if (!inst) {
-        inst = echarts.init(el)
+        inst = ec.init(el)
         inst.on('click', (p) => emit('chart-click', p))
       }
       const dark = props.theme === 'dark'
@@ -1513,6 +1537,7 @@ export const O2Echarts = {
     watch(() => [props.option, props.theme, props.responsive, props.inCard], scheduleDraw)
 
     onBeforeUnmount(() => {
+      unmounted = true
       clearTimeout(snapTimer)
       clearTimeout(relayoutTimer)
       if (rafId) cancelAnimationFrame(rafId)
@@ -1610,7 +1635,7 @@ export const QuantWidget = {
     const catalystFilter = ref((props.config && props.config.catalystFilter) || 'all')
     const ustRange = ref((props.config && props.config.range) || '2y')
 
-    const rawData = ref(null)
+    const rawData = shallowRef(null)
     let redlineTimer = 0
 
     const watchlistSet = computed(() => new Set((props.watchlist || []).map((w) => w.secid)))
@@ -1973,7 +1998,10 @@ export const QuantWidget = {
       }
       const p = fetch(url).then((r) => r.json()).then((data) => {
         if (data && data.ok !== false) {
-          if (QUANT_FETCH_CACHE.size > 80) QUANT_FETCH_CACHE.clear()
+          if (QUANT_FETCH_CACHE.size >= 80) {
+            const oldestKey = QUANT_FETCH_CACHE.keys().next().value
+            if (oldestKey !== undefined) QUANT_FETCH_CACHE.delete(oldestKey)
+          }
           QUANT_FETCH_CACHE.set(ck, { ts: Date.now(), data })
         }
         return data
@@ -2030,7 +2058,11 @@ export const QuantWidget = {
       // Scheduled silent background refresh for structural macro/risk widgets (no tab-switch recompute)
       if (props.type === 'divergence_radar' || props.type === 'macro_clock') {
         const periodMs = QUANT_TTL_BY_TYPE[props.type] || 300000
-        autoRefreshTimer = setInterval(() => load(false), periodMs)
+        autoRefreshTimer = setInterval(() => {
+          if (typeof document !== 'undefined' && document.hidden) return
+          if (wrapRef.value && wrapRef.value.offsetParent === null) return
+          load(false)
+        }, periodMs)
       }
       if (wrapRef.value && typeof ResizeObserver !== 'undefined') {
         boxRo = new ResizeObserver((entries) => {
@@ -2064,7 +2096,20 @@ export const QuantWidget = {
     ))
 
     watch(() => [props.type, secid.value, interval.value, barLimit.value, rebasedKey.value, formulaPreset.value, formulaSecidA.value, formulaSecidB.value, formulaOp.value, factorPack.value, barcodeSecidsParam.value, corrKey.value, riskLimit.value, divSensitivity.value, ustRange.value], load)
-    watch(() => props.config, (nc) => {
+    watch(() => {
+      const nc = props.config
+      if (!nc) return ''
+      return [
+        nc.secid, nc.secidName, nc.interval, nc.limit, nc.rebasedLimit,
+        nc.overlays && nc.overlays.boll, nc.showBoll, nc.preset,
+        nc.secid_a, nc.name_a, nc.secid_b, nc.name_b, nc.op,
+        nc.factor_pack, nc.corrGroup, nc.corrLimit, nc.riskLimit,
+        nc.styleView, nc.sensitivity, nc.defaultFilter, nc.chokeMode,
+        nc.catalystFilter, nc.range, nc.redline, nc.redlineLabel,
+        nc.group, nc.customSymbols, nc.secids,
+      ].join('|')
+    }, () => {
+      const nc = props.config
       if (!nc) return
       if (nc.secid && nc.secid !== secid.value) secid.value = nc.secid
       if (nc.secidName !== undefined && nc.secidName !== secidName.value) secidName.value = nc.secidName
@@ -2098,7 +2143,7 @@ export const QuantWidget = {
           customCompareList.value = parsed
         }
       }
-    }, { deep: true })
+    })
 
     const customRecord = computed(() => {
       const cid = props.config && props.config.customWidgetId
@@ -2106,7 +2151,7 @@ export const QuantWidget = {
       return (props.customWidgets || []).find((x) => x.id === cid) || null
     })
 
-    const liveOption = ref(null)
+    const liveOption = shallowRef(null)
     const liveRunAt = ref(0)
     const liveError = ref('')
     const liveRefreshing = ref(false)
@@ -4684,6 +4729,7 @@ export const LazyChatVisual = {
   },
   emits: ['save-library', 'unsave-library', 'pin-dashboard', 'unpin-dashboard', 'open-settings', 'create-topic-board', 'pick-symbol', 'toggle-watchlist', 'edit-with-ai', 'visual-updated'],
   setup(props, { emit }) {
+    ensureDomainStyle('dashboard')
     const wrapRef = ref(null)
     const innerRef = ref(null)
     const inView = ref(true)

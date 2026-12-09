@@ -192,6 +192,7 @@ class State:
         self.db_path = udb_mod.init_unified_db(self.base, bundled_zdl_path=bundled)
         self.config = cfg_mod.Config(os.path.join(self.base, "config.json"))
         self.lock = threading.Lock()
+        self._rebuild_lock = threading.Lock()
         self.rebuilding = False
         self.managed_docs_dir = os.path.join(self.base, "data", "docs")
         os.makedirs(self.managed_docs_dir, exist_ok=True)
@@ -273,6 +274,25 @@ class State:
             return abs_path
         return abs_path or ""
 
+    def shutdown(self) -> None:
+        try:
+            self.widget_scheduler.stop()
+        except Exception:
+            pass
+        try:
+            embed_mod.stop()
+        except Exception:
+            pass
+        try:
+            widget_rt_mod._EXEC_POOL.shutdown(wait=False)
+        except Exception:
+            pass
+        try:
+            with self.db() as con:
+                con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except Exception:
+            pass
+
 
 STATE = State()
 
@@ -298,21 +318,30 @@ def _is_compressible(ctype: str) -> bool:
     return any(ct.startswith(p) for p in _COMPRESSIBLE_CTYPES)
 
 
-def _static_read_cached(cand: str, ctype: str, want_gz: bool = False) -> tuple[bytes, bytes | None, str]:
-    st = os.stat(cand)
+def _static_read_cached(
+    cand: str, ctype: str, want_gz: bool = False, st: os.stat_result | None = None
+) -> tuple[bytes, bytes | None, str]:
+    if st is None:
+        st = os.stat(cand)
     mtime_ns = st.st_mtime_ns
     size = st.st_size
     etag = f'W/"{mtime_ns:x}-{size:x}"'
+    need_gz_raw: bytes | None = None
     with _STATIC_CACHE_LOCK:
         hit = _STATIC_CACHE.get(cand)
         if hit and hit[0] == mtime_ns and hit[1] == size:
             _STATIC_CACHE.move_to_end(cand)
             if not want_gz or hit[4] is not None or len(hit[3]) < 1024 or not _is_compressible(ctype):
                 return hit[3], hit[4], hit[2]
-            raw = hit[3]
-            gz = gzip.compress(raw, compresslevel=5)
-            _STATIC_CACHE[cand] = (mtime_ns, size, etag, raw, gz)
-            return raw, gz, etag
+            need_gz_raw = hit[3]
+    if need_gz_raw is not None:
+        # Compress outside lock so concurrent static reads are never stalled
+        gz = gzip.compress(need_gz_raw, compresslevel=5)
+        with _STATIC_CACHE_LOCK:
+            hit2 = _STATIC_CACHE.get(cand)
+            if hit2 and hit2[0] == mtime_ns and hit2[1] == size:
+                _STATIC_CACHE[cand] = (mtime_ns, size, etag, need_gz_raw, gz)
+        return need_gz_raw, gz, etag
     with open(cand, "rb") as f:
         raw = f.read()
     gz = gzip.compress(raw, compresslevel=5) if (want_gz and len(raw) >= 1024 and _is_compressible(ctype)) else None
@@ -381,10 +410,49 @@ class Handler(BaseHTTPRequestHandler):
         ae = self.headers.get("Accept-Encoding") or ""
         return "gzip" in ae.lower()
 
+    def _etag_matches(self, etag: str) -> bool:
+        inm = (self.headers.get("If-None-Match") or "").strip()
+        if not inm:
+            return False
+        if inm == "*":
+            return True
+        norm_etag = etag[2:] if etag.startswith("W/") else etag
+        for token in inm.split(","):
+            t = token.strip()
+            if not t:
+                continue
+            nt = t[2:] if t.startswith("W/") else t
+            if t == etag or nt == norm_etag:
+                return True
+        return False
+
+    def _is_safe_host_and_origin(self, is_post: bool = False) -> bool:
+        host_hdr = (self.headers.get("Host") or "").strip().lower()
+        if host_hdr:
+            # Strip optional port (handling IPv6 [::1]:port)
+            if host_hdr.startswith("["):
+                hname = host_hdr.split("]", 1)[0].lstrip("[")
+            else:
+                hname = host_hdr.split(":", 1)[0]
+            if hname not in ("127.0.0.1", "localhost", "::1"):
+                return False
+        if is_post:
+            sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sfs == "cross-site":
+                return False
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin and origin.lower() != "null":
+                pu = urllib.parse.urlparse(origin)
+                if pu.scheme not in ("http", "https") or (pu.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
+                    return False
+        return True
+
     def _send(self, code: int, body: bytes, ctype: str = "application/json; charset=utf-8",
               cache: bool = False, etag: str | None = None,
-              gz_body: bytes | None = None, cache_control: str | None = None) -> None:
-        if etag and self.headers.get("If-None-Match") == etag:
+              gz_body: bytes | None = None, cache_control: str | None = None,
+              extra_headers: dict[str, str] | None = None,
+              head_only: bool = False) -> None:
+        if etag and self._etag_matches(etag):
             self.send_response(304)
             self.send_header("ETag", etag)
             self.send_header("Cache-Control", cache_control or "no-cache")
@@ -402,6 +470,7 @@ class Handler(BaseHTTPRequestHandler):
                 use_gz = True
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        self.send_header("X-Content-Type-Options", "nosniff")
         if use_gz:
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
@@ -410,8 +479,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         cc = cache_control if cache_control is not None else ("private, max-age=86400" if cache else "no-store")
         self.send_header("Cache-Control", cc)
+        if extra_headers:
+            for hk, hv in extra_headers.items():
+                self.send_header(hk, hv)
         self.end_headers()
-        self.wfile.write(payload)
+        if not head_only:
+            self.wfile.write(payload)
 
     def _json(self, obj, code: int = 200) -> None:
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
@@ -419,16 +492,48 @@ class Handler(BaseHTTPRequestHandler):
     def _err(self, msg: str, code: int = 400) -> None:
         self._json({"ok": False, "error": msg}, code)
 
-    def _body(self) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
-        if not n:
+    def _body(self, max_bytes: int = 16 * 1024 * 1024) -> dict:
+        raw_cl = self.headers.get("Content-Length")
+        if not raw_cl:
             return {}
         try:
-            return json.loads(self.rfile.read(n).decode("utf-8"))
+            n = int(raw_cl)
         except ValueError:
             return {}
+        if n <= 0 or n > max_bytes:
+            return {}
+        try:
+            data = json.loads(self.rfile.read(n).decode("utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (ValueError, UnicodeDecodeError):
+            return {}
+
+    def do_HEAD(self) -> None:                      # noqa: N802
+        if not self._is_safe_host_and_origin(is_post=False):
+            return self._send(403, b"", "text/plain; charset=utf-8", head_only=True)
+        u = urllib.parse.urlparse(self.path)
+        path = u.path
+        if path in ("/", "/index.html"):
+            return self._serve_static("index.html", "text/html; charset=utf-8", head_only=True)
+        if path == "/favicon.ico":
+            return self._serve_static("favicon.ico", "image/x-icon", head_only=True)
+        if path.startswith("/vendor/") or path.startswith("/chunks/") or path.startswith("/styles/") or path == "/app.js":
+            rel = path.lstrip("/")
+            ext = os.path.splitext(rel)[1].lower()
+            ctype = {
+                ".js": "application/javascript; charset=utf-8",
+                ".css": "text/css; charset=utf-8",
+                ".woff2": "font/woff2",
+                ".woff": "font/woff",
+                ".ttf": "font/ttf",
+                ".svg": "image/svg+xml",
+            }.get(ext, "application/octet-stream")
+            return self._serve_static(rel, ctype, head_only=True)
+        return self._send(404, b"", "text/plain; charset=utf-8", head_only=True)
 
     def do_GET(self) -> None:
+        if not self._is_safe_host_and_origin(is_post=False):
+            return self._err("forbidden host", 403)
         u = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(u.query)
         path = u.path
@@ -437,7 +542,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._serve_static("index.html", "text/html; charset=utf-8")
         if path == "/favicon.ico":
             return self._serve_static("favicon.ico", "image/x-icon")
-        if path.startswith("/vendor/") or path == "/app.js":
+        if path.startswith("/vendor/") or path.startswith("/chunks/") or path.startswith("/styles/") or path == "/app.js":
             rel = path.lstrip("/")
             ext = os.path.splitext(rel)[1].lower()
             ctype = {
@@ -578,6 +683,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._err("not found", 404)
 
     def do_POST(self) -> None:                      # noqa: N802
+        if not self._is_safe_host_and_origin(is_post=True):
+            return self._err("forbidden origin or host", 403)
         u = urllib.parse.urlparse(self.path)
         if u.path == "/api/chat":
             return self._chat()
@@ -705,32 +812,41 @@ class Handler(BaseHTTPRequestHandler):
             return self._widgets_topic_board()
         return self._err("not found", 404)
 
-    def _serve_static(self, rel: str, ctype: str) -> None:
+    def _serve_static(self, rel: str, ctype: str, head_only: bool = False) -> None:
         rel = rel.replace("\\", "/").lstrip("/")
         if ".." in rel.split("/"):
             return self._err("bad path", 400)
         for base in (os.path.join(res_dir(), "web"), os.path.join(HERE, "web")):
-            cand = os.path.normpath(os.path.join(base, rel))
-            if not cand.startswith(os.path.normpath(base)):
+            base_real = os.path.realpath(base)
+            cand = os.path.realpath(os.path.join(base_real, rel))
+            try:
+                if os.path.commonpath([base_real, cand]) != base_real:
+                    continue
+            except ValueError:
                 continue
             if os.path.isfile(cand):
-                cc = "public, max-age=604800" if rel.startswith("vendor/") else "no-cache"
+                if rel.startswith("chunks/"):
+                    cc = "public, max-age=31536000, immutable"
+                elif rel.startswith("vendor/"):
+                    cc = "public, max-age=604800"
+                else:
+                    cc = "no-cache"
                 try:
                     st = os.stat(cand)
                     etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
-                    if self.headers.get("If-None-Match") == etag:
+                    if self._etag_matches(etag):
                         self.send_response(304)
                         self.send_header("ETag", etag)
                         self.send_header("Cache-Control", cc)
                         self.send_header("Content-Length", "0")
                         self.end_headers()
                         return
-                    raw, gz, etag = _static_read_cached(cand, ctype, want_gz=self._accepts_gzip())
+                    raw, gz, etag = _static_read_cached(cand, ctype, want_gz=self._accepts_gzip(), st=st)
                 except OSError:
                     break
-                # 字体与 vendor 静态资源允许长期缓存；主入口用 ETag 强校验（304 零传输）
-                return self._send(200, raw, ctype, etag=etag, gz_body=gz, cache_control=cc)
-        self._send(404, f"{rel} 不存在".encode("utf-8"), "text/plain; charset=utf-8")
+                # Content-hashed chunks & vendor static assets allow long-lived cache; entry uses ETag 304
+                return self._send(200, raw, ctype, etag=etag, gz_body=gz, cache_control=cc, head_only=head_only)
+        self._send(404, f"{rel} 不存在".encode("utf-8"), "text/plain; charset=utf-8", head_only=head_only)
 
     def _stats(self) -> None:
         out = {"docs": 0, "chunks": 0, "built_at": "", "src_root": STATE.src_root}
@@ -775,14 +891,14 @@ class Handler(BaseHTTPRequestHandler):
                         refs = json.loads(r[0])
                     except ValueError:
                         refs = []
-                for pref in refs:
-                    if len(pref) == 2 and int(pref[0]) == page_no:
-                        b = con.execute(
-                            "SELECT x0,y0,x1,y1 FROM blocks WHERE doc_id=? AND page=? AND seq=?",
-                            (doc_id, page_no, int(pref[1])),
-                        ).fetchone()
-                        if b:
-                            rects.append([b[0], b[1], b[2], b[3]])
+                seqs = [int(pref[1]) for pref in refs if len(pref) == 2 and int(pref[0]) == page_no]
+                if seqs:
+                    ph = ",".join("?" * len(seqs))
+                    for b in con.execute(
+                        f"SELECT x0,y0,x1,y1 FROM blocks WHERE doc_id=? AND page=? AND seq IN ({ph})",
+                        (doc_id, page_no, *seqs),
+                    ).fetchall():
+                        rects.append([b[0], b[1], b[2], b[3]])
 
         if not path or not os.path.exists(path):
             return self._err("文件不存在", 404)
@@ -792,7 +908,10 @@ class Handler(BaseHTTPRequestHandler):
                 with open(path, "rb") as f:
                     raw_img = f.read()
                 if ext == ".svg":
-                    return self._send(200, raw_img, "image/svg+xml", cache=True)
+                    return self._send(
+                        200, raw_img, "image/svg+xml", cache=True,
+                        extra_headers={"Content-Security-Policy": "default-src 'none'; sandbox"},
+                    )
                 jpeg, mime = attach_mod.to_vision_jpeg(raw_img, ext)
                 return self._send(200, jpeg, mime, cache=True)
             except Exception as e:
@@ -1346,6 +1465,12 @@ class Handler(BaseHTTPRequestHandler):
         p = STATE.doc_path(row[0], row[1])
         if not p or not os.path.exists(p):
             return self._err(f"文件不存在：{p}")
+        _blocked_exec_exts = {
+            ".exe", ".bat", ".cmd", ".com", ".vbs", ".vbe", ".js", ".jse",
+            ".wsf", ".wsh", ".ps1", ".msi", ".scr", ".pif", ".lnk", ".hta",
+        }
+        if os.path.splitext(p)[1].lower() in _blocked_exec_exts:
+            return self._err("禁止直接打开可执行文件", 403)
         try:
             if sys.platform == "win32":
                 os.startfile(p)                    # noqa: S606
@@ -1357,9 +1482,10 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"ok": True})
 
     def _rebuild(self) -> None:
-        if STATE.rebuilding:
-            return self._json({"ok": False, "error": "正在重建，请稍候"})
-        STATE.rebuilding = True
+        with STATE._rebuild_lock:
+            if STATE.rebuilding:
+                return self._json({"ok": False, "error": "正在重建，请稍候"})
+            STATE.rebuilding = True
 
         def run() -> None:
             try:
@@ -1375,7 +1501,8 @@ class Handler(BaseHTTPRequestHandler):
                           encoding="utf-8") as f:
                     json.dump({"error": str(e)}, f, ensure_ascii=False)
             finally:
-                STATE.rebuilding = False
+                with STATE._rebuild_lock:
+                    STATE.rebuilding = False
                 if STATE.config.data.get("embed_running"):
                     embed_mod.start_job(STATE.config, STATE.db_path)
 
@@ -1383,8 +1510,11 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"ok": True, "msg": "已开始重建索引"})
 
     def _read_raw(self) -> bytes:
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > ingest_mod.MAX_UPLOAD + 1024 * 1024:
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ValueError("无效的 Content-Length")
+        if n < 0 or n > ingest_mod.MAX_UPLOAD + 1024 * 1024:
             raise ValueError("请求体过大")
         return self.rfile.read(n) if n else b""
 
@@ -1640,8 +1770,8 @@ class Handler(BaseHTTPRequestHandler):
         if not project:
             return self._err("请先选择一个项目")
         try:
-            with STATE.lock:
-                out = ingest_mod.ai_organize_project(STATE.config, STATE.db_path, project)
+            # Do not hold global STATE.lock across external LLM network calls
+            out = ingest_mod.ai_organize_project(STATE.config, STATE.db_path, project)
         except Exception as e:                       # noqa: BLE001
             return self._err(str(e))
         return self._json(out)
@@ -1737,6 +1867,8 @@ class Handler(BaseHTTPRequestHandler):
         token = str(body.get("token") or "").strip()
         if not ctl_url or not token:
             return self._err("missing ctl_url or token")
+        if not re.match(r"^http://127\.0\.0\.1:\d{1,5}/?$", ctl_url):
+            return self._err("invalid ctl_url", 400)
         browser_mod.register_bridge(ctl_url, token)
         try:
             mode = STATE.config.data.get("browser_download_mode", "sandbox")
@@ -1905,25 +2037,27 @@ class Handler(BaseHTTPRequestHandler):
         p = self._chats_path()
         if not os.path.isfile(p):
             return self._json({"ok": True, "chats": [], "active_id": ""})
+        chats_list: list = []
+        active_id = ""
         try:
             with _CHATS_LOCK:
                 st = os.stat(p)
                 if _CHATS_CACHE and _CHATS_CACHE[0] == p and _CHATS_CACHE[1] == st.st_mtime_ns and _CHATS_CACHE[2] == st.st_size:
-                    return self._json({"ok": True, "chats": _CHATS_CACHE[3], "active_id": _CHATS_CACHE[4]})
-                with open(p, encoding="utf-8") as f:
-                    data = json.load(f)
-                if isinstance(data, list):
-                    chats_list, active_id = data, ""
-                elif isinstance(data, dict):
-                    chats_list = data.get("chats") if isinstance(data.get("chats"), list) else []
-                    active_id = str(data.get("active_id") or "")
+                    chats_list, active_id = _CHATS_CACHE[3], _CHATS_CACHE[4]
                 else:
-                    chats_list, active_id = [], ""
-                _CHATS_CACHE = (p, st.st_mtime_ns, st.st_size, chats_list, active_id)
-                return self._json({"ok": True, "chats": chats_list, "active_id": active_id})
+                    with open(p, encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, list):
+                        chats_list, active_id = data, ""
+                    elif isinstance(data, dict):
+                        chats_list = data.get("chats") if isinstance(data.get("chats"), list) else []
+                        active_id = str(data.get("active_id") or "")
+                    else:
+                        chats_list, active_id = [], ""
+                    _CHATS_CACHE = (p, st.st_mtime_ns, st.st_size, chats_list, active_id)
         except Exception:
-            pass
-        return self._json({"ok": True, "chats": [], "active_id": ""})
+            chats_list, active_id = [], ""
+        return self._json({"ok": True, "chats": chats_list, "active_id": active_id})
 
     def _chats_save(self) -> None:
         global _CHATS_CACHE
@@ -2771,6 +2905,25 @@ class QuietHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = os.name != "nt"
     request_queue_size = 64
+    _max_concurrency = 64
+
+    def __init__(self, *args, **kwargs) -> None:
+        self._conn_sem = threading.Semaphore(self._max_concurrency)
+        super().__init__(*args, **kwargs)
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._conn_sem.release()
+
+    def process_request(self, request, client_address) -> None:
+        self._conn_sem.acquire()
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._conn_sem.release()
+            raise
 
     def server_bind(self) -> None:
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -2887,8 +3040,10 @@ def main(port: int = 8765, use_gui: bool = True) -> None:
     finally:
         try:
             httpd.shutdown()
+            httpd.server_close()
         except Exception:
             pass
+        STATE.shutdown()
 
 
 if __name__ == "__main__":

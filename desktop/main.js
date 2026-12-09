@@ -182,7 +182,11 @@ function installSignInUserAgentHook() {
 function normalizeInputUrl(raw) {
   const s = String(raw || '').trim()
   if (!s) return DEFAULT_HOME
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) return s
+  if (/^https?:\/\//i.test(s) || /^about:blank$/i.test(s)) return s
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) {
+    // Reject unsafe schemes (file:, javascript:, data:, etc.)
+    return DEFAULT_HOME
+  }
   if (/^(localhost|\d{1,3}(?:\.\d{1,3}){3})(:\d+)?(\/.*)?$/i.test(s)) {
     return 'http://' + s
   }
@@ -544,17 +548,19 @@ function configureBrowserSession() {
   browserSession.setUserAgent(cleanUserAgent)
   installSignInUserAgentHook()
 
-  browserSession.setPermissionRequestHandler((_wc, _permission, callback) => {
-    callback(true)
+  const _SAFE_PERMS = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock'])
+  browserSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(_SAFE_PERMS.has(String(permission || '')))
   })
-  browserSession.setPermissionCheckHandler(() => true)
+  browserSession.setPermissionCheckHandler((_wc, permission) => _SAFE_PERMS.has(String(permission || '')))
   if (typeof browserSession.setDevicePermissionHandler === 'function') {
-    browserSession.setDevicePermissionHandler(() => true)
+    browserSession.setDevicePermissionHandler(() => false)
   }
 
   browserSession.on('will-download', (_event, item) => {
     const dlDir = getDownloadDir()
-    const baseName = item.getFilename() || ('download-' + Date.now())
+    const rawName = item.getFilename() || ('download-' + Date.now())
+    const baseName = path.basename(String(rawName)).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || ('download-' + Date.now())
     let target = path.join(dlDir, baseName)
     if (fs.existsSync(target)) {
       const ext = path.extname(baseName)
@@ -988,8 +994,7 @@ function createTab(initialUrl = DEFAULT_HOME, makeActive = true, skipAutoLoad = 
       session: browserSession,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
-      plugins: true,
+      sandbox: true,
       spellcheck: false,
       backgroundThrottling: false,
     },
@@ -1025,9 +1030,19 @@ function createTab(initialUrl = DEFAULT_HOME, makeActive = true, skipAutoLoad = 
     return { action: 'deny' }
   })
 
-  wc.on('certificate-error', (event, _url, _error, _cert, callback) => {
-    event.preventDefault()
-    callback(true)
+  wc.on('certificate-error', (event, certUrl, _error, _cert, callback) => {
+    // Only permit self-signed TLS on loopback; enforce normal TLS validation for all external origins
+    let isLocal = false
+    try {
+      const h = new URL(certUrl).hostname
+      isLocal = (h === '127.0.0.1' || h === 'localhost' || h === '::1')
+    } catch (_e) {}
+    if (isLocal) {
+      event.preventDefault()
+      callback(true)
+    } else {
+      callback(false)
+    }
   })
 
   wc.on('will-prevent-unload', (event) => {
@@ -2610,10 +2625,17 @@ async function handleControlAction(body) {
   }
 }
 
+function _timingSafeEq(a, b) {
+  const sa = Buffer.from(String(a || ''), 'utf8')
+  const sb = Buffer.from(String(b || ''), 'utf8')
+  if (sa.length !== sb.length) return false
+  return crypto.timingSafeEqual(sa, sb)
+}
+
 function startControlServer() {
   return new Promise((resolve, reject) => {
     ctlServer = http.createServer((req, res) => {
-      if (req.headers['x-o2-token'] !== ctlToken) {
+      if (!_timingSafeEq(req.headers['x-o2-token'], ctlToken)) {
         res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ ok: false, error: 'forbidden' }))
         return
@@ -2866,6 +2888,15 @@ async function createMainWindow() {
 
   const startHidden = process.argv.includes('--hidden')
   const iconPath = path.join(ROOT_DIR, 'assets', 'app.ico')
+  let initialBg = '#fafafa'
+  try {
+    const cfgPath = path.join(ROOT_DIR, 'config.json')
+    if (fs.existsSync(cfgPath)) {
+      const cfgJson = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
+      if (cfgJson && cfgJson.ui_theme === 'dark') initialBg = '#0b0f17'
+    }
+  } catch (_e) {}
+
   mainWindow = new BrowserWindow({
     title: 'O2',
     show: !startHidden,
@@ -2873,14 +2904,14 @@ async function createMainWindow() {
     height: 860,
     minWidth: 960,
     minHeight: 640,
-    backgroundColor: '#fafafa',
+    backgroundColor: initialBg,
     autoHideMenuBar: true,
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   })
   mainWindow.setMenuBarVisibility(false)
@@ -2919,6 +2950,9 @@ async function createMainWindow() {
     Menu.buildFromTemplate(items).popup({ window: mainWindow })
   })
 
+  // Load UI immediately without blocking on bridge registration or background tab restoration
+  mainWindow.loadURL(targetUrl)
+
   const saved = loadSavedTabs()
   if (saved && saved.tabs && saved.tabs.length) {
     let preferredIndex = 0
@@ -2933,14 +2967,23 @@ async function createMainWindow() {
     createTab(DEFAULT_HOME, true)
   }
 
-  await registerBridgeWithBackend()
-  setInterval(() => {
+  registerBridgeWithBackend().catch(() => {})
+  const bridgeTimer = setInterval(() => {
     registerBridgeWithBackend().catch(() => {})
-  }, 15000).unref()
-
-  mainWindow.loadURL(targetUrl)
+  }, 15000)
+  bridgeTimer.unref()
 
   mainWindow.on('closed', () => {
+    clearInterval(bridgeTimer)
+    for (const t of tabs.values()) {
+      try {
+        if (t.view && t.view.webContents && !t.view.webContents.isDestroyed()) {
+          if (t.view.webContents.debugger.isAttached()) t.view.webContents.debugger.detach()
+        }
+      } catch (_e) {}
+    }
+    tabs.clear()
+    tabOrder.length = 0
     mainWindow = null
   })
 }
@@ -2970,7 +3013,15 @@ app.on('before-quit', () => {
   if (ctlServer) {
     try { ctlServer.close() } catch (_e) {}
   }
-  if (pyProc) {
-    try { pyProc.kill() } catch (_e) {}
+  if (pyProc && pyProc.pid) {
+    try {
+      if (process.platform === 'win32') {
+        spawn('taskkill', ['/pid', String(pyProc.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+      } else {
+        pyProc.kill('SIGTERM')
+      }
+    } catch (_e) {
+      try { pyProc.kill() } catch (_e2) {}
+    }
   }
 })

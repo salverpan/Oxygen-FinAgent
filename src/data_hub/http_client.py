@@ -412,7 +412,7 @@ def _request_via_httpx(
             last_exc = e
             if attempt < max_retries and _is_retryable_exc(e):
                 _bump("retries")
-                _reset_httpx_client(mode, proxy)
+                # Do NOT close shared httpx.Client mid-flight (breaks concurrent threads); let httpx recycle sockets
                 time.sleep(0.22 * (attempt + 1) + random.uniform(0.0, 0.1))
                 continue
             raise
@@ -452,21 +452,28 @@ def _request_bytes(
     mode, proxy = _resolve_proxy_mode(proxy_url, url)
 
     # Tier 1: curl_cffi (Chrome TLS fingerprint + thread-local Keep-Alive) for sensitive hosts
+    def _is_timeout_err(exc: Exception) -> bool:
+        s = (str(exc) + " " + type(exc).__name__).lower()
+        return "timed out" in s or "timeout" in s or isinstance(exc, TimeoutError)
+
     if _prefer_cffi(url):
         try:
             return _request_via_cffi(
                 method, url,
                 headers=headers, data=data, timeout=timeout,
-                mode=mode, proxy=proxy, max_retries=max_retries,
+                mode=mode, proxy=proxy, max_retries=min(max_retries, 1),
             )
         except urllib.error.HTTPError as he:
-            # Propagate definitive 4xx (except 403/429 which might pass on httpx)
-            if he.code not in (403, 429) or _httpx is None:
+            # Propagate definitive 4xx/429 (only retry on httpx for 403 TLS/WAF fingerprint mismatch)
+            if he.code != 403 or _httpx is None:
                 _bump("errors")
                 raise
-        except Exception:
+        except Exception as e:
+            # Do not amplify timeouts across 3 tiers (prevents 7x-14x retry storms)
+            if _is_timeout_err(e):
+                _bump("errors")
+                raise
             if _httpx is None:
-                # Fall through to urllib below
                 pass
 
     # Tier 2: httpx pooled client (Keep-Alive connection pool)
@@ -475,12 +482,15 @@ def _request_bytes(
             return _request_via_httpx(
                 method, url,
                 headers=headers, data=data, timeout=timeout,
-                mode=mode, proxy=proxy, max_retries=max_retries,
+                mode=mode, proxy=proxy, max_retries=min(max_retries, 1),
             )
         except urllib.error.HTTPError:
             _bump("errors")
             raise
-        except Exception:
+        except Exception as e:
+            if _is_timeout_err(e):
+                _bump("errors")
+                raise
             # Final fallback to urllib for unusual proxy/TLS environments
             pass
 

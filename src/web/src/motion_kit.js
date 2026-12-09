@@ -279,24 +279,33 @@ export const AuiDisclosure = defineComponent({
   },
   setup(props, { slots }) {
     const reduce = useShouldReduceMotion()
+    let pendingTimer = 0
+    const clearPending = () => { if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = 0 } }
     const durMs = () => Math.max(80, Math.round(motionTransition.disclosure.duration * currentTempo.value))
     const onBeforeEnter = (el) => {
+      clearPending()
       el.style.overflow = 'hidden'
       el.style.opacity = '0'
-      el.style.filter = 'blur(2px)'
-      if (!reduce.value) el.style.height = '0px'
+      if (!reduce.value) {
+        el.style.filter = 'blur(2px)'
+        el.style.height = '0px'
+      }
     }
     const onEnter = (el, done) => {
+      clearPending()
       const ms = durMs()
       const hPx = el.scrollHeight
       el.style.transition = reduce.value
-        ? `opacity ${ms}ms ${ease.out}, filter ${ms}ms ${ease.out}`
+        ? `opacity ${ms}ms ${ease.out}`
         : `height ${ms}ms ${ease.soft}, opacity ${ms}ms ${ease.soft}, filter ${ms}ms ${ease.soft}`
       void el.offsetHeight
-      if (!reduce.value) el.style.height = `${hPx}px`
+      if (!reduce.value) {
+        el.style.height = `${hPx}px`
+        el.style.filter = 'blur(0px)'
+      }
       el.style.opacity = '1'
-      el.style.filter = 'blur(0px)'
-      setTimeout(() => {
+      pendingTimer = setTimeout(() => {
+        pendingTimer = 0
         el.style.height = ''
         el.style.overflow = ''
         el.style.transition = ''
@@ -305,21 +314,29 @@ export const AuiDisclosure = defineComponent({
       }, ms + 20)
     }
     const onBeforeLeave = (el) => {
+      clearPending()
       el.style.overflow = 'hidden'
       if (!reduce.value) el.style.height = `${el.scrollHeight}px`
       el.style.opacity = '1'
     }
     const onLeave = (el, done) => {
+      clearPending()
       const ms = Math.max(80, Math.round(motionTransition.disclosure.duration * 0.85 * currentTempo.value))
       el.style.transition = reduce.value
-        ? `opacity ${ms}ms ${ease.out}, filter ${ms}ms ${ease.out}`
+        ? `opacity ${ms}ms ${ease.out}`
         : `height ${ms}ms ${ease.soft}, opacity ${ms}ms ${ease.soft}, filter ${ms}ms ${ease.soft}`
       void el.offsetHeight
-      if (!reduce.value) el.style.height = '0px'
+      if (!reduce.value) {
+        el.style.height = '0px'
+        el.style.filter = 'blur(2px)'
+      }
       el.style.opacity = '0'
-      el.style.filter = 'blur(2px)'
-      setTimeout(done, ms + 20)
+      pendingTimer = setTimeout(() => {
+        pendingTimer = 0
+        done()
+      }, ms + 20)
     }
+    onBeforeUnmount(clearPending)
     return () =>
       h(Transition, {
         appear: props.initialAnim,
@@ -431,14 +448,17 @@ export const SlidingNumber = defineComponent({
     initiallyStable: { type: Boolean, default: true },
   },
   setup(props) {
+    const reduce = useShouldReduceMotion()
+    const elRef = ref(null)
     const shown = ref(Number.isFinite(props.number) ? props.number : 0)
     let rafId = 0
     watch(() => props.number, (next, prev) => {
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0 }
       if (!Number.isFinite(next)) return
       const startVal = Number.isFinite(prev) ? prev : next
-      if (Math.abs(next - startVal) < 1e-9 || (typeof window === 'undefined')) {
+      if (reduce.value || Math.abs(next - startVal) < 1e-9 || (typeof window === 'undefined')) {
         shown.value = next
+        if (elRef.value) elRef.value.textContent = formatNumberStr(next, props.decimalPlaces, props.thousandSeparator)
         return
       }
       const startTs = performance.now()
@@ -446,14 +466,21 @@ export const SlidingNumber = defineComponent({
       const tick = (now) => {
         const p = Math.min(1, (now - startTs) / dur)
         const eased = 1 - Math.pow(1 - p, 3)
-        shown.value = startVal + (next - startVal) * eased
-        if (p < 1) rafId = requestAnimationFrame(tick)
-        else { shown.value = next; rafId = 0 }
+        const val = startVal + (next - startVal) * eased
+        if (elRef.value) {
+          elRef.value.textContent = formatNumberStr(val, props.decimalPlaces, props.thousandSeparator)
+        }
+        if (p < 1) {
+          rafId = requestAnimationFrame(tick)
+        } else {
+          shown.value = next
+          rafId = 0
+        }
       }
       rafId = requestAnimationFrame(tick)
     })
     onBeforeUnmount(() => { if (rafId) cancelAnimationFrame(rafId) })
-    return () => h('span', { class: 'aui-sliding-num' }, formatNumberStr(shown.value, props.decimalPlaces, props.thousandSeparator))
+    return () => h('span', { ref: elRef, class: 'aui-sliding-num' }, formatNumberStr(shown.value, props.decimalPlaces, props.thousandSeparator))
   },
 })
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import queue
 import sqlite3
 import threading
 import time
@@ -13,6 +14,9 @@ _INITIALIZED: set[str] = set()
 _WAL_LOCK = threading.Lock()
 _WAL_DONE: set[str] = set()
 _THREAD_LOCAL = threading.local()
+_POOL_LOCK = threading.Lock()
+_POOLS: dict[tuple[str, bool], queue.LifoQueue] = {}
+_POOL_MAX_PER_KEY = 16
 
 UNIFIED_SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -38,6 +42,7 @@ CREATE TABLE IF NOT EXISTS kv_cache (
     fetched_at INTEGER NOT NULL,
     ttl INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_kv_cache_exp ON kv_cache(fetched_at, ttl);
 
 CREATE TABLE IF NOT EXISTS watchlist (
     secid TEXT PRIMARY KEY,
@@ -336,6 +341,7 @@ CREATE TABLE IF NOT EXISTS docs(
 CREATE INDEX IF NOT EXISTS idx_docs_project ON docs(project, folder);
 CREATE INDEX IF NOT EXISTS idx_docs_type ON docs(doc_type);
 CREATE INDEX IF NOT EXISTS idx_docs_hash ON docs(project, content_hash);
+CREATE INDEX IF NOT EXISTS idx_docs_status_dept ON docs(status, dept);
 
 CREATE TABLE IF NOT EXISTS folders(
     id         INTEGER PRIMARY KEY,
@@ -364,6 +370,7 @@ CREATE TABLE IF NOT EXISTS chunks(
     block_refs TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id);
+CREATE INDEX IF NOT EXISTS idx_chunks_doc_seq ON chunks(doc_id, seq);
 CREATE INDEX IF NOT EXISTS idx_chunks_type ON chunks(chunk_type);
 
 CREATE TABLE IF NOT EXISTS blocks(
@@ -390,6 +397,7 @@ CREATE TABLE IF NOT EXISTS chunk_emb(
     model       TEXT,
     provider_id TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_chunk_emb_pm ON chunk_emb(provider_id, model);
 
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 
@@ -435,7 +443,8 @@ CREATE TABLE IF NOT EXISTS llm_usage_log (
 CREATE INDEX IF NOT EXISTS idx_llm_usage_ts ON llm_usage_log(ts DESC);
 CREATE INDEX IF NOT EXISTS idx_llm_usage_source_ts ON llm_usage_log(source, ts DESC);
 """
-_USAGE_TABLE_READY: set[int] = set()
+_USAGE_TABLE_LOCK = threading.Lock()
+_USAGE_TABLE_READY: set[str] = set()
 
 
 def extract_llm_usage(obj: dict | None, protocol: str = "openai") -> dict:
@@ -518,13 +527,27 @@ def extract_llm_usage(obj: dict | None, protocol: str = "openai") -> dict:
 
 
 def _ensure_usage_table(con: sqlite3.Connection) -> None:
-    cid = id(con)
-    if cid in _USAGE_TABLE_READY:
+    db_key = ""
+    try:
+        r = con.execute("PRAGMA database_list").fetchone()
+        if r and len(r) >= 3 and r[2]:
+            db_key = os.path.normcase(os.path.abspath(str(r[2])))
+    except sqlite3.Error:
+        db_key = ""
+    if not db_key:
+        db_key = f"id:{id(con)}"
+    if db_key in _USAGE_TABLE_READY:
         return
-    con.executescript(_LLM_USAGE_DDL)
-    if len(_USAGE_TABLE_READY) > 256:
-        _USAGE_TABLE_READY.clear()
-    _USAGE_TABLE_READY.add(cid)
+    with _USAGE_TABLE_LOCK:
+        if db_key in _USAGE_TABLE_READY:
+            return
+        for stmt in _LLM_USAGE_DDL.split(";"):
+            s = stmt.strip()
+            if s:
+                con.execute(s)
+        if len(_USAGE_TABLE_READY) > 64:
+            _USAGE_TABLE_READY.clear()
+        _USAGE_TABLE_READY.add(db_key)
 
 
 def record_llm_usage(
@@ -651,8 +674,8 @@ def get_unified_db_path(base_dir: str) -> str:
 def configure_connection(con: sqlite3.Connection, *, readonly: bool = False, db_path: str = "") -> sqlite3.Connection:
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA busy_timeout=15000")
-    con.execute("PRAGMA cache_size=-65536")
-    con.execute("PRAGMA mmap_size=268435456")
+    con.execute("PRAGMA cache_size=-16384")
+    con.execute("PRAGMA mmap_size=134217728")
     con.execute("PRAGMA temp_store=MEMORY")
     if not readonly:
         norm = os.path.abspath(db_path) if db_path else ""
@@ -664,6 +687,17 @@ def configure_connection(con: sqlite3.Connection, *, readonly: bool = False, db_
                         _WAL_DONE.add(norm)
         con.execute("PRAGMA synchronous=NORMAL")
     return con
+
+
+def _get_pool(key: tuple[str, bool]) -> queue.LifoQueue:
+    p = _POOLS.get(key)
+    if p is None:
+        with _POOL_LOCK:
+            p = _POOLS.get(key)
+            if p is None:
+                p = queue.LifoQueue(maxsize=_POOL_MAX_PER_KEY)
+                _POOLS[key] = p
+    return p
 
 
 def connect(db_path: str, *, readonly: bool = False, timeout: float = 30.0) -> sqlite3.Connection:
@@ -678,23 +712,28 @@ def connect(db_path: str, *, readonly: bool = False, timeout: float = 30.0) -> s
 
 @contextlib.contextmanager
 def borrow(db_path: str, *, readonly: bool = False, timeout: float = 30.0):
-    """Thread-local persistent SQLite connection with reentrant transaction management."""
-    conns = getattr(_THREAD_LOCAL, "conns", None)
-    if conns is None:
-        conns = {}
-        _THREAD_LOCAL.conns = conns
+    """Bounded pooled SQLite connection with reentrant same-thread transaction management."""
+    active = getattr(_THREAD_LOCAL, "active", None)
+    if active is None:
+        active = {}
+        _THREAD_LOCAL.active = active
     depths = getattr(_THREAD_LOCAL, "depths", None)
     if depths is None:
         depths = {}
         _THREAD_LOCAL.depths = depths
     key = (os.path.abspath(db_path), bool(readonly))
-    con = conns.get(key)
-    if con is None:
-        con = connect(db_path, readonly=readonly, timeout=timeout)
-        conns[key] = con
-        depths[key] = 0
     depth = depths.get(key, 0)
+    con = active.get(key)
+    if con is None:
+        pool = _get_pool(key)
+        try:
+            con = pool.get_nowait()
+        except queue.Empty:
+            con = connect(db_path, readonly=readonly, timeout=timeout)
+        active[key] = con
+        depth = 0
     depths[key] = depth + 1
+    broken = False
     try:
         yield con
         if depth == 0 and not readonly and con.in_transaction:
@@ -705,14 +744,27 @@ def borrow(db_path: str, *, readonly: bool = False, timeout: float = 30.0):
                 if con.in_transaction:
                     con.rollback()
             except sqlite3.Error:
-                conns.pop(key, None)
+                broken = True
+        raise
+    finally:
+        new_depth = max(0, depths.get(key, 1) - 1)
+        depths[key] = new_depth
+        if new_depth == 0:
+            active.pop(key, None)
+            if broken:
                 try:
                     con.close()
                 except Exception:
                     pass
-        raise
-    finally:
-        depths[key] = max(0, depths.get(key, 1) - 1)
+            else:
+                pool = _get_pool(key)
+                try:
+                    pool.put_nowait(con)
+                except queue.Full:
+                    try:
+                        con.close()
+                    except Exception:
+                        pass
 
 
 @contextlib.contextmanager

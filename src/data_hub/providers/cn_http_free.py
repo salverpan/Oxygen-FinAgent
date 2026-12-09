@@ -23,6 +23,7 @@ from ..schema import (
     UnifiedAnnouncement,
     UnifiedBar,
     UnifiedQuote,
+    convert_tz_datetime_str,
     normalize_date_str,
     normalize_datetime_str,
     safe_float,
@@ -145,7 +146,7 @@ class TencentProvider(BaseDataProvider):
         for r in rows:
             if not isinstance(r, list) or len(r) < 5:
                 continue
-            dt_str = normalize_datetime_str(r[0])
+            dt_str = convert_tz_datetime_str(normalize_datetime_str(r[0]), 8.0)
             c = safe_float(r[2], None)
             if not dt_str or c is None or c <= 0:
                 continue
@@ -329,7 +330,7 @@ class SinaProvider(BaseDataProvider):
         prev_c: float | None = None
         for r in rows:
             dt_raw = r.get("day") or ""
-            dt_str = normalize_datetime_str(dt_raw) if scale == 5 else normalize_date_str(dt_raw)
+            dt_str = convert_tz_datetime_str(normalize_datetime_str(dt_raw), 8.0) if scale == 5 else normalize_date_str(dt_raw)
             c = safe_float(r.get("close"), None)
             if not dt_str or c is None or c <= 0:
                 continue

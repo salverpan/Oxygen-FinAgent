@@ -26,6 +26,10 @@ from ..schema import (
     UnifiedBar,
     UnifiedFundamental,
     UnifiedQuote,
+    epoch_to_local_date,
+    epoch_to_local_datetime,
+    local_today,
+    local_tz,
     normalize_date_str,
     normalize_datetime_str,
     safe_float,
@@ -67,8 +71,11 @@ class YahooProvider(BaseDataProvider):
         if range_str:
             params["range"] = range_str
         elif start_date and end_date:
-            p1 = int(datetime.datetime(start_date.year, start_date.month, start_date.day, tzinfo=datetime.timezone.utc).timestamp())
-            p2 = int(datetime.datetime(end_date.year, end_date.month, end_date.day, 23, 59, 59, tzinfo=datetime.timezone.utc).timestamp())
+            ltz = local_tz()
+            p1 = int(datetime.datetime(start_date.year, start_date.month, start_date.day, tzinfo=ltz).timestamp())
+            p2 = int(datetime.datetime(end_date.year, end_date.month, end_date.day, 23, 59, 59, tzinfo=ltz).timestamp())
+            if end_date >= local_today():
+                p2 = max(p2, int(time.time()) + 300)
             params["period1"] = str(p1)
             params["period2"] = str(p2)
         else:
@@ -138,8 +145,15 @@ class YahooProvider(BaseDataProvider):
             h = float(highs[i]) * ratio if i < len(highs) and highs[i] is not None else ac
             l = float(lows[i]) * ratio if i < len(lows) and lows[i] is not None else ac
             v = float(vols[i]) if i < len(vols) and vols[i] is not None else 0.0
-            dt = datetime.datetime.fromtimestamp(int(ts), tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+            dt = epoch_to_local_date(int(ts))
             if dt in seen:
+                if out and out[-1].trade_time == dt:
+                    prev_bar = out[-1]
+                    prev_bar.high = round(max(prev_bar.high, h), 4)
+                    prev_bar.low = round(min(prev_bar.low, l), 4)
+                    prev_bar.close = round(ac, 4)
+                    prev_bar.volume = round(max(prev_bar.volume, v), 2)
+                    prev_bar.amount = round(ac * prev_bar.volume, 2)
                 continue
             seen.add(dt)
             out.append(
@@ -197,14 +211,12 @@ class YahooProvider(BaseDataProvider):
             return []
         meta = r0.get("meta") or {}
         nm = str(meta.get("shortName") or sym)
-        tz_off = int(meta.get("gmtoffset") or 0)
         ts_list = r0.get("timestamp") or []
         q0 = (((r0.get("indicators") or {}).get("quote") or [{}])[0]) or {}
         opens, highs, lows, closes, vols = (
             q0.get("open") or [], q0.get("high") or [], q0.get("low") or [],
             q0.get("close") or [], q0.get("volume") or [],
         )
-        tz = datetime.timezone(datetime.timedelta(seconds=tz_off))
         out: list[UnifiedBar] = []
         seen: set[str] = set()
         prev_c: float | None = None
@@ -215,7 +227,7 @@ class YahooProvider(BaseDataProvider):
             c = float(c)
             if c <= 0:
                 continue
-            dt_str = datetime.datetime.fromtimestamp(int(ts), tz=tz).strftime("%Y-%m-%d %H:%M:%S")
+            dt_str = epoch_to_local_datetime(int(ts))
             if dt_str in seen:
                 continue
             seen.add(dt_str)

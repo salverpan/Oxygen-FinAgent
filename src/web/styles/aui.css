@@ -1,0 +1,1246 @@
+/* O2 Modular Stylesheet: aui.css */
+/* ============== Animate UI 统一动效、弹簧按压、焦点环、主题擦除与无障碍包容性 ============== */
+/* A17: 焦点环零延迟即显、覆盖全站所有可交互元素 */
+button:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+a:focus-visible,
+.ws-tab:focus-visible,
+.nav-item:focus-visible,
+.att-nav-btn:focus-visible,
+.att-tab:focus-visible,
+.oc-nav-item:focus-visible,
+.oc-layout-card:focus-visible,
+.oc-chip:focus-visible,
+.ft-btn:focus-visible,
+.ft-chip:focus-visible,
+.ft-icon-btn:focus-visible,
+.ft-ico-btn:focus-visible,
+.news-pill-btn:focus-visible,
+.type-cap:focus-visible,
+.tree-node:focus-visible,
+.fg-add-fab:focus-visible,
+.chip:focus-visible,
+.ask-chip:focus-visible,
+.ask-opt:focus-visible,
+.mp-row:focus-visible,
+.mp-item:focus-visible,
+.model-pill:focus-visible,
+.bt-mt:focus-visible,
+.bt-vtab:focus-visible,
+.bt-tbtn:focus-visible,
+.bt-seg-btn:focus-visible,
+.bt-chip:focus-visible,
+.bt-preset-card:focus-visible,
+.bt-acc-h:focus-visible,
+.hit:focus-visible,
+.src:focus-visible,
+.news-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* B4: 全站按钮/标签/控件统一弹簧按压反馈 (scale.press = 0.97) */
+.nav-item,
+.att-nav-btn,
+.att-tab,
+.att-new-btn,
+.oc-nav-item,
+.oc-back-btn,
+.hist-item,
+.hist-tool,
+.hist-manage,
+.hist-close,
+.sider-newchat-btn,
+.chip,
+.attach-btn,
+.model-pill,
+.mp-row,
+.mp-item,
+.ask-arrow,
+.seg-item,
+.pdf-zoom-btn,
+.pdf-zoom-now,
+.bw-tab,
+.bw-btn,
+.bw-new,
+.ask-bw-tabpill,
+.ask-bw-human-btn,
+.tree-tool-btn,
+.tree-act-btn,
+.theme-toggle-btn,
+.news-pill-btn,
+.dash-ws-btn,
+.ws-tab,
+.ft-btn,
+.ft-ico-btn,
+.ft-badge-mini,
+.ep-pill,
+.ep-mini-btn,
+.ga-seg-btn,
+.ga-zbtn,
+.bt-mt,
+.bt-vtab,
+.bt-tbtn,
+.bt-seg-btn,
+.bt-chip,
+.bt-acc-h,
+.bt-stat-pill,
+.ant-btn {
+  transition:
+    background-color var(--aui-color),
+    border-color var(--aui-color),
+    color var(--aui-color),
+    box-shadow var(--aui-color),
+    transform var(--aui-spring-press);
+}
+.nav-item:active:not(:disabled),
+.att-nav-btn:active:not(:disabled),
+.att-tab:active:not(:disabled),
+.att-new-btn:active:not(:disabled),
+.oc-nav-item:active:not(:disabled),
+.oc-back-btn:active:not(:disabled),
+.oc-chip:active:not(:disabled),
+.oc-kbd-reset-btn:active:not(:disabled),
+.hist-tool:active:not(:disabled),
+.hist-manage:active:not(:disabled),
+.hist-close:active:not(:disabled),
+.sider-newchat-btn:active:not(:disabled),
+.chip:active:not(:disabled),
+.attach-btn:active:not(:disabled),
+.model-pill:active:not(:disabled),
+.mp-row:active:not(:disabled),
+.mp-item:active:not(:disabled),
+.ask-arrow:active:not(:disabled),
+.seg-item:active:not(:disabled),
+.pdf-zoom-btn:active:not(:disabled),
+.pdf-zoom-now:active:not(:disabled),
+.bw-tab:active:not(:disabled),
+.bw-btn:active:not(:disabled),
+.bw-new:active:not(:disabled),
+.ask-bw-tabpill:active:not(:disabled),
+.ask-bw-human-btn:active:not(:disabled),
+.tree-tool-btn:active:not(:disabled),
+.tree-act-btn:active:not(:disabled),
+.type-cap:active:not(:disabled),
+.theme-toggle-btn:active:not(:disabled),
+.news-pill-btn:active:not(:disabled),
+.dash-ws-btn:active:not(:disabled),
+.ws-tab:active:not(:disabled),
+.ft-btn:active:not(:disabled),
+.ft-chip:active:not(:disabled),
+.ft-icon-btn:active:not(:disabled),
+.ft-ico-btn:active:not(:disabled),
+.ft-badge-mini:active:not(:disabled),
+.fg-add-fab:active:not(:disabled),
+.sp-wl-pill:active:not(:disabled),
+.ep-pill:active:not(:disabled),
+.ep-mini-btn:active:not(:disabled),
+.ga-seg-btn:active:not(:disabled),
+.ga-layer-chip:active:not(:disabled),
+.ga-zbtn:active:not(:disabled),
+.bt-mt:active:not(:disabled),
+.bt-vtab:active:not(:disabled),
+.bt-tbtn:active:not(:disabled),
+.bt-seg-btn:active:not(:disabled),
+.bt-chip:active:not(:disabled),
+.bt-stat-pill:active:not(:disabled),
+.ant-btn:active:not(:disabled):not(.ant-btn-loading) {
+  transform: scale(var(--aui-scale-press));
+}
+
+/* B4: 可点击卡片/选项行统一轻按压反馈 (scale.choice = 0.985) */
+.hit,
+.src,
+.ask-opt,
+.oc-layout-card,
+.news-card,
+.anf-item,
+.dash-conn-card,
+.mk-kpi,
+.cd-tile,
+.div-alert-card,
+.bt-preset-card,
+.bt-pool-item,
+.inbox-item {
+  transition:
+    background-color var(--aui-color),
+    border-color var(--aui-color),
+    box-shadow var(--aui-color),
+    transform var(--aui-spring-press);
+}
+.hit:active,
+.src:active,
+.ask-chip:active,
+.ask-opt:active:not(:disabled),
+.oc-layout-card:active,
+.news-card:active,
+.anf-item:active,
+.dash-conn-card:active,
+.mk-kpi:active,
+.cd-tile:active,
+.div-alert-card:active,
+.wg-card:active,
+.bt-preset-card:active,
+.bt-pool-item:active,
+.hist-item:active,
+.inbox-item:active {
+  transform: scale(var(--aui-scale-choice));
+}
+
+/* A3: 仅在精细悬停指针设备启用卡片微抬升 */
+@media (hover: hover) and (pointer: fine) {
+  .bt-preset-card:hover,
+  .dash-conn-card:hover,
+  .mk-kpi:hover {
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  }
+  .ga-asset-chip:hover,
+  .ga-asset-chip.is-hl {
+    transform: translateY(-1px);
+  }
+}
+
+/* Animate UI 辅助组件样式：图标旋转切换、折叠箭头平滑旋转、数字滚动 */
+.aui-icon-swap {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 1em;
+  height: 1em;
+}
+.aui-icon-swap-item {
+  grid-area: 1 / 1;
+  display: inline-grid;
+  place-items: center;
+  line-height: 0;
+}
+.aui-icon-swap-item svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.aui-metric-num {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.bt-acc-chev,
+.srcs-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  transition: transform var(--aui-disclosure);
+}
+.bt-acc-chev.open,
+.srcs-chev.open {
+  transform: rotate(-90deg);
+}
+.srcs-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Animate UI 整页主题擦除 View Transition (catalog.md § Theme wipe) */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+:root:active-view-transition-type(animate-ui-theme) body,
+:root:active-view-transition-type(animate-ui-theme) body * {
+  view-transition-name: none !important;
+}
+
+/* Ant Design Vue 全局浮层/弹窗/抽屉/开关动效节奏对齐 Animate UI Tokens */
+.ant-modal-wrap .ant-zoom-enter,
+.ant-modal-wrap .ant-zoom-appear {
+  animation-duration: calc(400ms * var(--aui-tempo)) !important;
+  animation-timing-function: var(--aui-ease-soft) !important;
+}
+.ant-modal-wrap .ant-zoom-leave {
+  animation-duration: calc(200ms * var(--aui-tempo)) !important;
+  animation-timing-function: var(--aui-ease-away) !important;
+}
+.ant-modal-mask,
+.ant-drawer-mask {
+  backdrop-filter: blur(2px);
+  transition: background-color var(--aui-overlay), opacity var(--aui-overlay) !important;
+}
+.ant-drawer-content-wrapper {
+  transition: transform var(--aui-sheet) !important;
+}
+.ant-select-dropdown.ant-slide-up-enter,
+.ant-select-dropdown.ant-slide-up-appear,
+.ant-dropdown.ant-slide-up-enter,
+.ant-dropdown.ant-slide-up-appear,
+.ant-select-dropdown.ant-slide-up-leave,
+.ant-dropdown.ant-slide-up-leave {
+  animation-duration: calc(220ms * var(--aui-tempo)) !important;
+  animation-timing-function: var(--aui-ease-soft) !important;
+}
+.ant-tooltip.ant-zoom-big-fast-enter,
+.ant-tooltip.ant-zoom-big-fast-appear {
+  animation-duration: calc(200ms * var(--aui-tempo)) !important;
+  animation-timing-function: var(--aui-ease-out) !important;
+}
+.ant-switch .ant-switch-handle {
+  transition: inset-inline-start var(--aui-spring-thumb), width var(--aui-color) !important;
+}
+.ant-switch .ant-switch-handle::before {
+  transition: inset-inline-start var(--aui-spring-thumb), inset-inline-end var(--aui-spring-thumb) !important;
+}
+
+.ft-sync-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 22px; padding: 0 8px; border-radius: 99px;
+  background: rgba(59, 130, 246, 0.12); color: var(--primary);
+  font-size: 11px; font-weight: 500;
+}
+.ft-sync-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--primary);
+  animation: pulse-op 1.2s ease-in-out infinite;
+}
+@keyframes pulse-op {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+/* A1 & A4: 减弱动态保留淡入淡出与轻模糊、归零位移/缩放/装饰循环、加载器降速不冻死 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --aui-scale-press: 1;
+    --aui-scale-choice: 1;
+    --aui-slide-y: 0px;
+  }
+  html { scroll-behavior: auto !important; }
+  .slide-pill,
+  .tree-kb-knob,
+  .fg-item,
+  .fg-ghost,
+  .pbc-fill,
+  .ep-heat-fill,
+  .bt-acc-chev,
+  .srcs-chev {
+    transition-property: opacity, background-color, border-color, color !important;
+    transition-duration: 180ms !important;
+  }
+  .ask-bw-dock,
+  .ask-bw-window {
+    transition: opacity 180ms ease !important;
+  }
+  .ask-bw-window { transform: none !important; }
+  .fg-item.is-max {
+    animation: page-in 180ms ease both !important;
+  }
+  .wg-card:hover,
+  .wg-card:hover .wg-thumb img,
+  .ga-asset-chip:hover,
+  .ga-asset-chip.is-hl {
+    transform: none !important;
+  }
+  /* 装饰性无限循环停止 */
+  .ga-arc.is-conflict-flow,
+  .ga-pulse-ring,
+  .ga-tx-curve,
+  .model-pill-text::after,
+  .page-skel.is-shimmer::after,
+  .oc-kbd-recording {
+    animation: none !important;
+  }
+  /* 加载指示器改为慢速温和提示（绝不冻成静帧） */
+  .bw-spin,
+  .tree-spin.on,
+  .ft-ico-btn.is-spinning svg {
+    animation: pulse-op 1.8s ease-in-out infinite !important;
+  }
+  .ft-sync-dot,
+  .tool-dot.running {
+    animation-duration: 2.2s !important;
+  }
+  .ep-loading-bar::after {
+    width: 100%;
+    animation: pulse-op 1.6s ease-in-out infinite !important;
+  }
+}
+
+@media (max-width: 1120px) {
+  .ft-panel.span-4, .ft-panel.span-6, .ft-panel.span-8 { grid-column: span 12; }
+  .ft-wire-detail { width: 340px; }
+  .mk-movers { grid-template-columns: 1fr; }
+}
+
+/* Quant Lab styles moved to src/web/src/quant/styles.js */
+
+/* ============== Animate UI Native Components (Reka UI + Standalone Primitives) ============== */
+/* 1. Shared Gliding Tooltip (@animate-ui/vue/primitives/tooltip) */
+.aui-tooltip-content {
+  z-index: 2200;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: #f8fafc;
+  background: #0f172a;
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.28);
+  pointer-events: none;
+  max-width: 280px;
+  white-space: nowrap;
+}
+html[data-theme="dark"] .aui-tooltip-content {
+  background: #e2e8f0;
+  color: #0b0f17;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.aui-tooltip-arrow {
+  fill: #0f172a;
+}
+html[data-theme="dark"] .aui-tooltip-arrow {
+  fill: #e2e8f0;
+}
+
+/* 2. Animate UI Highlight gliding indicator surfaces */
+.aui-hl-surface {
+  border-radius: var(--radius);
+  background: #dbeafe;
+  pointer-events: none;
+}
+html[data-theme="dark"] .aui-hl-surface {
+  background: rgba(59, 130, 246, 0.22);
+}
+.aui-hl-pill-surface {
+  border-radius: 5px;
+  background: var(--primary);
+  pointer-events: none;
+}
+.aui-hl-card-surface {
+  border-radius: 4px;
+  background: var(--card);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  pointer-events: none;
+}
+.aui-hl-seg-surface {
+  border-radius: 4px;
+  background: #0f172a;
+  pointer-events: none;
+}
+html[data-theme="dark"] .aui-hl-seg-surface {
+  background: #2563eb;
+}
+.aui-hl-cap-surface {
+  border-radius: 6px;
+  background: #1d4ed8;
+  box-shadow: 0 2px 6px rgba(29, 78, 216, .22);
+  pointer-events: none;
+}
+.aui-hl-doc-surface {
+  border-radius: 4px;
+  background: var(--secondary);
+  pointer-events: none;
+}
+.nav-switch [data-slot="highlight-item"],
+.provider-list [data-slot="highlight-item"] {
+  width: 100%;
+}
+.news-lang-pills .news-pill-btn[data-slot="highlight-item"].on,
+.bt-mode-strip .bt-mt[data-slot="highlight-item"].on,
+.bt-view-tabs .bt-vtab[data-slot="highlight-item"].on,
+.bt-seg .bt-seg-btn[data-slot="highlight-item"].on,
+.ep-pills .ep-pill[data-slot="highlight-item"].on,
+.ga-seg .ga-seg-btn[data-slot="highlight-item"].on,
+.type-capsules .type-cap[data-slot="highlight-item"].on,
+.seg .seg-item[data-slot="highlight-item"].on {
+  background: transparent !important;
+  box-shadow: none !important;
+  position: relative;
+  z-index: 1;
+}
+.news-lang-pills .news-pill-btn,
+.bt-mode-strip .bt-mt,
+.bt-view-tabs .bt-vtab,
+.bt-seg .bt-seg-btn,
+.ep-pills .ep-pill,
+.ga-seg .ga-seg-btn,
+.type-capsules .type-cap,
+.seg .seg-item {
+  position: relative;
+  z-index: 1;
+}
+.bt-view-tabs .bt-vtab.on {
+  border-color: transparent !important;
+}
+
+/* 3. MotionGrid 3x3 Loader */
+.aui-motion-loader {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.5px;
+  flex: none;
+  pointer-events: none;
+}
+.aui-mg-cell {
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--primary) 20%, transparent);
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+.aui-mg-cell.on {
+  background: var(--primary);
+  transform: scale(1.1);
+}
+
+/* 4. Particle Star Button & Copy Button */
+.aui-star-particle {
+  color: #f59e0b;
+}
+.aui-copy-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background-color var(--aui-color), color var(--aui-color), border-color var(--aui-color), opacity var(--aui-fade);
+}
+.aui-copy-btn:hover {
+  color: var(--foreground);
+  border-color: var(--primary);
+  background: var(--muted);
+}
+.aui-copy-ico {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+}
+.aui-copy-ico svg { width: 14px; height: 14px; display: block; }
+.aui-copy-ico.copied { color: var(--ok); }
+.md-pre-wrap {
+  position: relative;
+  margin: .4em 0;
+}
+.md-pre-wrap > .md-pre {
+  margin: 0;
+  padding-right: 40px;
+}
+.md-pre-copy {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--aui-fade), color var(--aui-color), border-color var(--aui-color), background-color var(--aui-color), transform var(--aui-spring-press);
+}
+.md-pre-wrap:hover .md-pre-copy,
+.md-pre-copy:focus-visible,
+.md-pre-copy.is-copied {
+  opacity: 1;
+}
+.md-pre-copy.is-copied {
+  color: var(--ok);
+  border-color: rgba(16, 185, 129, 0.45);
+}
+.md-pre-copy svg { width: 13px; height: 13px; display: block; }
+
+/* 5. ScrollProgress reading bar & ScrollFade */
+.aui-scroll-progress-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.aui-scroll-progress-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 6;
+  background: linear-gradient(90deg, var(--primary), #60a5fa);
+  border-radius: 0 2px 2px 0;
+  pointer-events: none;
+}
+.chatlog.aui-scroll-fade {
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+
+/* 6. PinnedList sidebar groups */
+.aui-pinned-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+.aui-pinned-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  padding: 6px 12px 2px;
+  letter-spacing: .03em;
+}
+.aui-pinned-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.hist-pin-btn {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted-foreground);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0;
+  transition: opacity var(--aui-fade), color var(--aui-color), background-color var(--aui-color), transform var(--aui-spring-press);
+}
+.hist-pin-btn.on { opacity: 0.9; color: var(--primary); }
+.hist-item:hover .hist-pin-btn,
+.inbox-item:hover .hist-pin-btn,
+.hist-pin-btn:focus-visible { opacity: 1; }
+.hist-pin-btn:hover { background: var(--sidebar-accent); color: var(--primary); }
+.hist-pin-btn svg { width: 12px; height: 12px; display: block; }
+
+/* 7. Animate UI Reka Dialog (layered strictly above Drawer to prevent z-index collision) */
+.aui-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1040;
+  background: rgba(2, 6, 23, 0.46);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+/* Ensure Ant Design Vue / custom floating portals stay interactive when Reka Dialog/Drawer locks body pointer-events */
+.ant-select-dropdown,
+.ant-picker-dropdown,
+.ant-dropdown,
+.ant-cascader-dropdown,
+.ant-popover,
+.ant-tooltip,
+.ant-modal-root,
+.ant-modal-wrap,
+.sp-popover {
+  pointer-events: auto !important;
+}
+.ant-select-dropdown,
+.ant-picker-dropdown,
+.ant-dropdown,
+.ant-cascader-dropdown,
+.ant-popover,
+.sp-popover {
+  z-index: 1150 !important;
+}
+.aui-dialog-content {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  z-index: 1050;
+  height: fit-content;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(2, 6, 23, 0.24);
+  overflow: hidden;
+  outline: none;
+}
+html[data-theme="dark"] .aui-dialog-content {
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
+}
+.aui-dialog-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.aui-dialog-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--foreground);
+  line-height: 1.4;
+}
+.aui-dialog-close {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color var(--aui-color), color var(--aui-color), transform var(--aui-spring-press);
+}
+.aui-dialog-close:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.aui-dialog-close:active { transform: scale(var(--aui-scale-press)); }
+.aui-dialog-close svg { width: 15px; height: 15px; display: block; }
+.aui-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 20px;
+}
+.aui-dialog-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--muted);
+}
+.aui-btn-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.8px solid rgba(255, 255, 255, 0.4);
+  border-top-color: #fff;
+  display: inline-block;
+  margin-right: 6px;
+  animation: bw-rot 0.75s linear infinite;
+}
+
+/* 8. Animate UI Reka Drawer (swipe-to-dismiss + scrubbed backdrop) */
+.aui-drawer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 990;
+  background: rgba(2, 6, 23, 0.44);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+.aui-drawer-content {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: -12px 0 40px rgba(2, 6, 23, 0.22);
+  outline: none;
+}
+.aui-drawer-right {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  border-left: 1px solid var(--border);
+}
+.aui-drawer-left {
+  top: 0;
+  left: 0;
+  bottom: 0;
+  border-right: 1px solid var(--border);
+  box-shadow: 12px 0 40px rgba(2, 6, 23, 0.22);
+}
+.aui-drawer-handle {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 4px;
+  height: 36px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--muted-foreground) 32%, transparent);
+  cursor: grab;
+  z-index: 4;
+  transition: background-color var(--aui-color);
+}
+.aui-drawer-handle:hover {
+  background: color-mix(in srgb, var(--primary) 65%, transparent);
+}
+.aui-drawer-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 18px 13px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.aui-drawer-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.aui-drawer-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aui-drawer-extra {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.aui-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+}
+.aui-drawer-content.doc-drawer .pdf-viewport {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  max-height: none;
+}
+.aui-drawer-content.doc-drawer .doc-spin,
+.aui-drawer-content.doc-drawer .ant-spin-nested-loading,
+.aui-drawer-content.doc-drawer .ant-spin-container {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.aui-drawer-content.doc-drawer .docbody {
+  max-height: none;
+  height: 100%;
+  min-height: 0;
+}
+
+/* 9. Animate UI Reka Switch (spring thumb + press stretch) */
+.aui-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 40px;
+  height: 22px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: #cbd5e1;
+  cursor: pointer;
+  flex: none;
+  box-sizing: border-box;
+  transition: background-color var(--aui-color);
+}
+html[data-theme="dark"] .aui-switch {
+  background: #334155;
+}
+.aui-switch[data-state="checked"] {
+  background: var(--primary);
+}
+.aui-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.aui-switch-thumb {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+  pointer-events: none;
+}
+.aui-switch[data-state="checked"] .aui-switch-thumb {
+  margin-left: auto;
+}
+.aui-switch.is-sm {
+  width: 30px;
+  height: 17px;
+  padding: 2px;
+}
+.aui-switch.is-sm .aui-switch-thumb {
+  width: 13px;
+  height: 13px;
+}
+.aui-switch.is-xs {
+  width: 26px;
+  height: 15px;
+  padding: 2px;
+}
+.aui-switch.is-xs .aui-switch-thumb {
+  width: 11px;
+  height: 11px;
+}
+
+/* 10. Animate UI Reka Accordion */
+.aui-acc-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.aui-acc-trigger {
+  width: 100%;
+  border: 0;
+  background: var(--muted);
+  color: var(--foreground);
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: background-color var(--aui-color);
+}
+.aui-acc-trigger[data-state="open"] .bt-acc-chev {
+  transform: rotate(90deg);
+}
+.aui-acc-header {
+  margin: 0;
+}
+
+/* 11. Animate UI Reka DropdownMenu (gliding highlight + stagger rows) */
+.aui-dropdown-content {
+  z-index: 1500;
+  min-width: 148px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.16);
+  outline: none;
+}
+html[data-theme="dark"] .aui-dropdown-content {
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.48);
+}
+.aui-dd-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--foreground);
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+.aui-dd-item[data-highlighted] {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.aui-dd-item.is-active {
+  color: var(--primary);
+  font-weight: 600;
+}
+.aui-dd-item.is-danger {
+  color: var(--destructive);
+}
+.aui-dd-item.is-danger[data-highlighted] {
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--destructive);
+}
+.aui-dd-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 6px;
+}
+
+/* 12. Animate UI Top-Center Status Capsule (Dynamic Island / Linear / Vercel pill) */
+.aui-toast-viewport {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2500;
+  width: min(440px, calc(100vw - 32px));
+  height: 0;
+  overflow: visible;
+  outline: none;
+  pointer-events: none;
+}
+.aui-toast-root {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: max-content;
+  max-width: 100%;
+  pointer-events: auto;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.90);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.18), 0 1px 2px rgba(2, 6, 23, 0.10);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  overflow: hidden;
+  padding: 6px 13px 6px 10px;
+  user-select: none;
+}
+html[data-theme="dark"] .aui-toast-root {
+  background: rgba(30, 41, 59, 0.92);
+  border-color: rgba(148, 163, 184, 0.22);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+.aui-toast-content {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.aui-capsule-ico {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+}
+.aui-capsule-ico svg { width: 11px; height: 11px; display: block; }
+.aui-capsule-ico.is-success { background: rgba(16, 185, 129, 0.22); color: #34d399; }
+.aui-capsule-ico.is-error { background: rgba(239, 68, 68, 0.22); color: #f87171; }
+.aui-capsule-ico.is-warning { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
+.aui-capsule-ico.is-info { background: rgba(59, 130, 246, 0.22); color: #60a5fa; }
+.aui-capsule-ico.is-loading { background: rgba(59, 130, 246, 0.18); color: #60a5fa; }
+.aui-capsule-ico.is-loading svg { animation: spin 0.8s linear infinite; }
+.aui-toast-desc {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.aui-toast-close {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(248, 250, 252, 0.6);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  margin-left: 2px;
+  margin-right: -4px;
+}
+.nav-sync-pct {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.aui-toast-close:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.aui-toast-close svg { width: 11px; height: 11px; display: block; }
+
+/* 13. Bottom-Right Frosted-Glass Undoable Toast Stack */
+.aui-undo-viewport {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 2550;
+  width: 316px;
+  max-width: calc(100vw - 32px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+}
+.aui-undo-card {
+  pointer-events: auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 100px;
+  padding: 16px 16px 13px 18px;
+  border-radius: 16px;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(255, 255, 255, 0.44) 100%
+  );
+  backdrop-filter: blur(24px) saturate(190%);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 16px 40px rgba(15, 23, 42, 0.12),
+    0 3px 10px rgba(15, 23, 42, 0.06),
+    0 0 0 1px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.90);
+  color: #1f2937;
+  user-select: none;
+}
+html[data-theme="dark"] .aui-undo-card {
+  background: linear-gradient(
+    135deg,
+    rgba(30, 38, 54, 0.62) 0%,
+    rgba(18, 24, 36, 0.46) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.46),
+    0 3px 10px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: #f1f5f9;
+}
+.aui-undo-msg {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: inherit;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.aui-undo-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: auto;
+}
+.aui-undo-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 13px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background: rgba(15, 23, 42, 0.06);
+  color: #6b7280;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background var(--aui-color), border-color var(--aui-color), color var(--aui-color), transform 120ms ease-out;
+}
+@media (hover: hover) and (pointer: fine) {
+  .aui-undo-btn:hover {
+    background: rgba(15, 23, 42, 0.11);
+    border-color: rgba(15, 23, 42, 0.14);
+    color: #111827;
+  }
+}
+.aui-undo-btn:active {
+  transform: scale(0.96);
+}
+.aui-undo-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+html[data-theme="dark"] .aui-undo-btn {
+  background: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #9ca3af;
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-theme="dark"] .aui-undo-btn:hover {
+    background: rgba(255, 255, 255, 0.17);
+    border-color: rgba(255, 255, 255, 0.22);
+    color: #f8fafc;
+  }
+}
+
+/* Dark-mode completeness & contrast fixes */
+html[data-theme="dark"] .answer-text .md-code {
+  background: rgba(148, 163, 184, 0.16);
+  color: #e2e8f0;
+}
+html[data-theme="dark"] .inbox-item,
+html[data-theme="dark"] .inbox-item-title {
+  color: var(--foreground);
+}
+html[data-theme="dark"] .sider-search-input {
+  color: var(--foreground);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--border);
+}
+html[data-theme="dark"] .sider-search-input:focus {
+  background: rgba(255, 255, 255, 0.09);
+}
+html[data-theme="dark"] .hist-pick:hover,
+html[data-theme="dark"] .hist-pick.on {
+  background: rgba(255, 255, 255, 0.08);
+}
+html[data-theme="dark"] .shell.density-topbar > .sider.sider-hist {
+  background: var(--card);
+}
+html[data-theme="dark"] .provider-form,
+html[data-theme="dark"] .ingest-drop .ant-upload-drag,
+html[data-theme="dark"] .attach-chip,
+html[data-theme="dark"] .ask-bw-zoom {
+  background: var(--card);
+  color: var(--foreground);
+  border-color: var(--border);
+}
+html[data-theme="dark"] .ingest-chips span,
+html[data-theme="dark"] .chunk-md-table th {
+  background: var(--muted);
+  color: var(--foreground);
+}
+html[data-theme="dark"] .chunk-md-table table,
+html[data-theme="dark"] .chunk-md-table td {
+  background: var(--card);
+  color: var(--foreground);
+  border-color: var(--border);
+}
+
+/* High-count list row rendering optimization & medium-screen responsiveness */
+.ft-wire-row,
+.mk-row,
+.hist-item,
+.inbox-item,
+.hit {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+@media (max-width: 1080px) {
+  :root { --sidebar-w: 216px; }
+}

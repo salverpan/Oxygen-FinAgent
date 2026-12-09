@@ -22,6 +22,7 @@ Design guarantees:
    `market_stk_limit`) into Parquet partitions so previously synced data is preserved.
 """
 
+import contextlib
 import glob
 import os
 import sqlite3
@@ -242,13 +243,63 @@ def _write_parquet_atomic(df: pd.DataFrame, path: str) -> None:
     try:
         table = pa.Table.from_pandas(df, preserve_index=False)
         pq.write_table(table, tmp, compression="zstd")
-        os.replace(tmp, path)
+        # Retry briefly on Windows when concurrent DuckDB readers momentarily hold file handles
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
     finally:
         if os.path.isfile(tmp):
             try:
                 os.remove(tmp)
             except OSError:
                 pass
+
+
+@contextlib.contextmanager
+def _cross_process_lock(target_path: str):
+    """Advisory cross-process file lock so server & .venv_quant worker never corrupt Parquet partitions."""
+    lock_dir = os.path.dirname(target_path) or "."
+    os.makedirs(lock_dir, exist_ok=True)
+    lock_file = os.path.join(lock_dir, ".parquet.lock")
+    fh = open(lock_file, "a+b")
+    locked = False
+    try:
+        if os.name == "nt":
+            import msvcrt
+            for _ in range(200):
+                try:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    locked = True
+                    break
+                except OSError:
+                    time.sleep(0.05)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            locked = True
+        yield
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        try:
+            fh.close()
+        except OSError:
+            pass
 
 
 def _delta_glob_for_base(part_path: str) -> str:
@@ -333,32 +384,33 @@ def _upsert_partition_smart(
         except OSError:
             use_delta = False
 
-    if use_delta:
-        clean_chunk = chunk[cols].drop_duplicates(subset=dedup_keys, keep="last")
-        clean_chunk = clean_chunk.sort_values(sort_cols, ascending=ascending, kind="mergesort")
-        _DELTA_SEQ = (_DELTA_SEQ + 1) % 10000
-        stem = part_path[:-8] if part_path.endswith(".parquet") else part_path
-        delta_path = f"{stem}__delta_{int(time.time() * 1000)}_{_DELTA_SEQ:04d}.parquet"
-        _write_parquet_atomic(clean_chunk, delta_path)
-        _record_dq_stats(delta_writes=1)
-        # Auto-compact once enough deltas accumulate on this partition
-        if len(glob.glob(_delta_glob_for_base(part_path))) >= _DELTA_AUTO_COMPACT_COUNT:
-            _compact_partition(
-                part_path, cols, dedup_keys, sort_cols, ascending=ascending, normalizer=normalizer
-            )
-        return True
+    with _cross_process_lock(part_path):
+        if use_delta:
+            clean_chunk = chunk[cols].drop_duplicates(subset=dedup_keys, keep="last")
+            clean_chunk = clean_chunk.sort_values(sort_cols, ascending=ascending, kind="mergesort")
+            _DELTA_SEQ = (_DELTA_SEQ + 1) % 10000
+            stem = part_path[:-8] if part_path.endswith(".parquet") else part_path
+            delta_path = f"{stem}__delta_{int(time.time() * 1000)}_{os.getpid()}_{_DELTA_SEQ:04d}.parquet"
+            _write_parquet_atomic(clean_chunk, delta_path)
+            _record_dq_stats(delta_writes=1)
+            # Auto-compact once enough deltas accumulate on this partition
+            if len(glob.glob(_delta_glob_for_base(part_path))) >= _DELTA_AUTO_COMPACT_COUNT:
+                _compact_partition(
+                    part_path, cols, dedup_keys, sort_cols, ascending=ascending, normalizer=normalizer
+                )
+            return True
 
-    _compact_partition(
-        part_path,
-        cols,
-        dedup_keys,
-        sort_cols,
-        ascending=ascending,
-        normalizer=normalizer,
-        extra_chunk=chunk,
-    )
-    _record_dq_stats(full_writes=1)
-    return False
+        _compact_partition(
+            part_path,
+            cols,
+            dedup_keys,
+            sort_cols,
+            ascending=ascending,
+            normalizer=normalizer,
+            extra_chunk=chunk,
+        )
+        _record_dq_stats(full_writes=1)
+        return False
 
 
 def compact_warehouse(store_dir: str, *, min_deltas: int = 1) -> dict[str, Any]:
@@ -1309,15 +1361,25 @@ def _prune_year_files(
     return kept or files
 
 
-def _files_source_sql(files: list[str], dedup_keys: tuple[str, ...], *, union_by_name: bool = True) -> str:
+def _files_source_sql(
+    files: list[str],
+    dedup_keys: tuple[str, ...],
+    *,
+    union_by_name: bool = True,
+    pre_where: str = "",
+) -> str:
     ubn = ", union_by_name=true" if union_by_name else ""
     fl_sql = "[" + ", ".join(f"'{_sql_path(p)}'" for p in files) + "]"
+    where_clause = f" WHERE {pre_where}" if pre_where else ""
     if not any("__delta_" in p for p in files):
-        return f"read_parquet({fl_sql}{ubn})"
+        if not where_clause:
+            return f"read_parquet({fl_sql}{ubn})"
+        return f"(SELECT * FROM read_parquet({fl_sql}{ubn}){where_clause})"
     keys = ", ".join(dedup_keys)
     return (
         f"(SELECT * EXCLUDE (filename) "
-        f"FROM read_parquet({fl_sql}{ubn}, filename=true) "
+        f"FROM read_parquet({fl_sql}{ubn}, filename=true)"
+        f"{where_clause} "
         f"QUALIFY ROW_NUMBER() OVER (PARTITION BY {keys} ORDER BY filename DESC) = 1)"
     )
 
@@ -1562,8 +1624,18 @@ def query_multi_symbol_bars(
     if not parquet_available() or not symbol_specs:
         return {}
 
-    # Year-partition pruning across all markets: fast (~120-250ms) and captures legacy cross-market rows
-    all_files = sorted(glob.glob(_bars_glob(store_dir)))
+    # Honor explicit market filter when provided; fall back to all markets if none matched
+    if markets:
+        all_files: list[str] = []
+        for mk in markets:
+            mk_s = str(mk or "").strip()
+            if mk_s:
+                all_files.extend(glob.glob(_bars_glob(store_dir, mk_s)))
+        all_files = sorted(set(all_files))
+        if not all_files:
+            all_files = sorted(glob.glob(_bars_glob(store_dir)))
+    else:
+        all_files = sorted(glob.glob(_bars_glob(store_dir)))
     file_list = _prune_year_files(all_files, start_date=start_date, limit=limit, interval="1d")
     if not file_list:
         return {}
@@ -1579,7 +1651,13 @@ def query_multi_symbol_bars(
         return {}
 
     ph = ",".join("?" for _ in all_cands)
-    src_sql = _files_source_sql(file_list, ("symbol", "trade_date"), union_by_name=True)
+    # Push predicate INSIDE QUALIFY so DuckDB filters Parquet row groups before window dedup
+    src_sql = _files_source_sql(
+        file_list,
+        ("symbol", "trade_date"),
+        union_by_name=True,
+        pre_where=f"symbol IN ({ph}) OR secid IN ({ph})",
+    )
     con = _shared_duck_con()
     try:
         df = con.execute(
@@ -1588,7 +1666,6 @@ def query_multi_symbol_bars(
                            COALESCE(adj_factor, 1.0) AS adj_factor,
                            COALESCE(is_raw, false) AS is_raw
                     FROM {src_sql}
-                    WHERE symbol IN ({ph}) OR secid IN ({ph})
                 ),
                 latest AS (
                     SELECT symbol,
@@ -1852,10 +1929,10 @@ def load_panels_duckdb(
                     GROUP BY symbol
                 )
                 SELECT a.trade_date, a.symbol, a.secid, a.name, a.market, a.industry,
-                       CASE WHEN a.is_raw AND l.latest_af > 0 THEN a.open  * (a.adj_factor / l.latest_af) ELSE a.open  END AS open,
-                       CASE WHEN a.is_raw AND l.latest_af > 0 THEN a.high  * (a.adj_factor / l.latest_af) ELSE a.high  END AS high,
-                       CASE WHEN a.is_raw AND l.latest_af > 0 THEN a.low   * (a.adj_factor / l.latest_af) ELSE a.low   END AS low,
-                       CASE WHEN a.is_raw AND l.latest_af > 0 THEN a.close * (a.adj_factor / l.latest_af) ELSE a.close END AS close,
+                       {_adj_price_sql('open', adj)} AS open,
+                       {_adj_price_sql('high', adj)} AS high,
+                       {_adj_price_sql('low', adj)} AS low,
+                       {_adj_price_sql('close', adj)} AS close,
                        a.volume, a.amount, a.pct_chg
                 FROM scoped a
                 JOIN latest l ON a.symbol = l.symbol
@@ -1900,7 +1977,7 @@ def load_panels_duckdb(
                     bdf = con.execute(
                         f"""SELECT trade_date, symbol, pe_ttm, pb, ps_ttm, dv_ttm,
                                    total_mv, circ_mv, turnover_rate_f, volume_ratio
-                            FROM read_parquet('{_sql_path(basic_pat)}')
+                            FROM {_source_sql(basic_pat, ('symbol', 'trade_date'), union_by_name=True)}
                             WHERE symbol IN (SELECT sym FROM _loaded_syms)
                               AND trade_date >= ? AND trade_date <= ?""",
                         [d_min, d_max],
@@ -1920,7 +1997,7 @@ def load_panels_duckdb(
                 try:
                     ldf = con.execute(
                         f"""SELECT trade_date, symbol, up_limit, down_limit
-                            FROM read_parquet('{_sql_path(limit_pat)}')
+                            FROM {_source_sql(limit_pat, ('symbol', 'trade_date'), union_by_name=True)}
                             WHERE symbol IN (SELECT sym FROM _loaded_syms)
                               AND trade_date >= ? AND trade_date <= ?""",
                         [d_min, d_max],
@@ -1945,7 +2022,7 @@ def load_panels_duckdb(
                                    roe, roe_dt, roa, grossprofit_margin, netprofit_margin,
                                    debt_to_assets, current_ratio, or_yoy, netprofit_yoy,
                                    ocfps, eps, bps
-                            FROM read_parquet('{_sql_path(fund_pat)}')
+                            FROM {_source_sql(fund_pat, ('symbol', 'end_date', 'ann_date'), union_by_name=True)}
                             WHERE symbol IN (SELECT sym FROM _loaded_syms)
                               AND ann_date <= ?
                             ORDER BY ann_date, end_date""",
@@ -1971,7 +2048,7 @@ def load_panels_duckdb(
                 try:
                     mdf = con.execute(
                         f"""SELECT trade_date, symbol, main_net_inflow, main_net_pct
-                            FROM read_parquet('{_sql_path(mf_pat)}')
+                            FROM {_source_sql(mf_pat, ('symbol', 'trade_date'), union_by_name=True)}
                             WHERE symbol IN (SELECT sym FROM _loaded_syms)
                               AND trade_date >= ? AND trade_date <= ?""",
                         [d_min, d_max],
@@ -2000,7 +2077,7 @@ def query_fundamentals(store_dir: str, symbol: str, *, limit: int = 24) -> list[
     con = _duck_con()
     try:
         df = con.execute(
-            f"""SELECT * FROM read_parquet('{_sql_path(pat)}')
+            f"""SELECT * FROM {_source_sql(pat, ('symbol', 'end_date', 'ann_date'), union_by_name=True)}
                 WHERE symbol = ?
                 ORDER BY end_date DESC, ann_date DESC
                 LIMIT ?""",
@@ -2022,7 +2099,7 @@ def query_moneyflow(store_dir: str, symbol: str, *, limit: int = 60) -> list[dic
     con = _duck_con()
     try:
         df = con.execute(
-            f"""SELECT * FROM read_parquet('{_sql_path(pat)}')
+            f"""SELECT * FROM {_source_sql(pat, ('symbol', 'trade_date'), union_by_name=True)}
                 WHERE symbol = ?
                 ORDER BY trade_date DESC
                 LIMIT ?""",
@@ -2045,7 +2122,7 @@ def query_announcements(store_dir: str, symbol: str, *, limit: int = 20) -> list
     con = _duck_con()
     try:
         df = con.execute(
-            f"""SELECT * FROM read_parquet('{_sql_path(pat)}')
+            f"""SELECT * FROM {_source_sql(pat, ('symbol', 'ann_date', 'title'), union_by_name=True)}
                 WHERE symbol = ?
                 ORDER BY ann_date DESC
                 LIMIT ?""",

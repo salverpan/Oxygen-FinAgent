@@ -201,7 +201,7 @@ def run_sync(
         start_dt = end_dt - datetime.timedelta(days=365)
 
     start_5m_dt = (
-        datetime.date.fromisoformat(raw_start)
+        start_dt
         if raw_start
         else (end_dt - datetime.timedelta(days=int(round(years_5m * 365.25))))
     )

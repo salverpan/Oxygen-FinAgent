@@ -258,32 +258,39 @@ export function onQuantSyncEvent(fn) {
   return () => _syncListeners.delete(fn)
 }
 
+let _syncPollBusy = false
 function _ensureGlobalSyncPolling() {
   if (_syncTimer) return
   _syncTimer = setInterval(async () => {
+    if (_syncPollBusy || (typeof document !== 'undefined' && document.hidden)) return
     const cur = quantSyncStore.job
     if (!cur || (cur.status !== 'pending' && cur.status !== 'running')) {
       clearInterval(_syncTimer)
       _syncTimer = null
       return
     }
-    const res = await qGet('/api/quant/job/' + encodeURIComponent(cur.id))
-    if (!res || !res.ok || !res.job) return
-    const u = res.job
-    quantSyncStore.job = u
-    if (u.status === 'done' || u.status === 'failed') {
-      clearInterval(_syncTimer)
-      _syncTimer = null
-      if (u.status === 'done') {
-        const r = u.result || {}
-        if (r.paused) message.info(L('Sync paused', '同步已暂停'))
-        else if (r.failed_symbols) message.warning(L(`Sync complete, ${r.failed_symbols} pending resume`, `同步完成，${r.failed_symbols} 只待续传`))
-        else message.success(L('Data sync complete', '数据同步完成'))
-      } else if (u.error) {
-        message.error(String(u.error).slice(0, 120))
+    _syncPollBusy = true
+    try {
+      const res = await qGet('/api/quant/job/' + encodeURIComponent(cur.id))
+      if (!res || !res.ok || !res.job) return
+      const u = res.job
+      quantSyncStore.job = u
+      if (u.status === 'done' || u.status === 'failed') {
+        clearInterval(_syncTimer)
+        _syncTimer = null
+        if (u.status === 'done') {
+          const r = u.result || {}
+          if (r.paused) message.info(L('Sync paused', '同步已暂停'))
+          else if (r.failed_symbols) message.warning(L(`Sync complete, ${r.failed_symbols} pending resume`, `同步完成，${r.failed_symbols} 只待续传`))
+          else message.success(L('Data sync complete', '数据同步完成'))
+        } else if (u.error) {
+          message.error(String(u.error).slice(0, 120))
+        }
+        await hydrateActiveSync(false)
+        _notifySyncListeners({ type: 'finished', job: u })
       }
-      await hydrateActiveSync(false)
-      _notifySyncListeners({ type: 'finished', job: u })
+    } finally {
+      _syncPollBusy = false
     }
   }, 1100)
 }

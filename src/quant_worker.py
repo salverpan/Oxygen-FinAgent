@@ -892,8 +892,11 @@ def cmd_env_check(store_dir: str, db_path: str = "") -> dict:
 
 
 def _fetch_yf_daily(yf_sym: str, start_date: datetime.date, end_date: datetime.date, proxy_url: str) -> list[dict]:
-    p1 = int(datetime.datetime(start_date.year, start_date.month, start_date.day, tzinfo=datetime.timezone.utc).timestamp())
-    p2 = int(datetime.datetime(end_date.year, end_date.month, end_date.day, 23, 59, 59, tzinfo=datetime.timezone.utc).timestamp())
+    ltz = datetime.datetime.now().astimezone().tzinfo
+    p1 = int(datetime.datetime(start_date.year, start_date.month, start_date.day, tzinfo=ltz).timestamp())
+    p2 = int(datetime.datetime(end_date.year, end_date.month, end_date.day, 23, 59, 59, tzinfo=ltz).timestamp())
+    if end_date >= datetime.datetime.now(ltz).date():
+        p2 = max(p2, int(time.time()) + 300)
     qs = urllib.parse.urlencode({"period1": str(p1), "period2": str(p2), "interval": "1d"})
     hosts = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
     for attempt in range(3):
@@ -926,8 +929,14 @@ def _fetch_yf_daily(yf_sym: str, start_date: datetime.date, end_date: datetime.d
                 h = float(highs[i]) * ratio if i < len(highs) and highs[i] is not None else ac
                 l = float(lows[i]) * ratio if i < len(lows) and lows[i] is not None else ac
                 v = float(vols[i]) if i < len(vols) and vols[i] is not None else 0.0
-                dt = datetime.datetime.fromtimestamp(int(ts), tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+                dt = datetime.datetime.fromtimestamp(int(ts), tz=ltz).strftime("%Y-%m-%d")
                 if dt in seen:
+                    if out and out[-1]["trade_date"] == dt:
+                        out[-1]["high"] = round(max(out[-1]["high"], h), 4)
+                        out[-1]["low"] = round(min(out[-1]["low"], l), 4)
+                        out[-1]["close"] = round(ac, 4)
+                        out[-1]["volume"] = round(max(out[-1]["volume"], v), 2)
+                        out[-1]["amount"] = round(ac * out[-1]["volume"], 2)
                     continue
                 seen.add(dt)
                 out.append({

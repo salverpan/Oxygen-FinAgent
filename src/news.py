@@ -532,10 +532,11 @@ def parse_timestamp(raw: str) -> int:
     s = (raw or "").strip()
     if not s:
         return 0
+    local_tz = datetime.now().astimezone().tzinfo
     try:
         dt = email.utils.parsedate_to_datetime(s)
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=local_tz)
         return int(dt.timestamp())
     except Exception:
         pass
@@ -546,13 +547,13 @@ def parse_timestamp(raw: str) -> int:
     try:
         dt = datetime.fromisoformat(iso)
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=local_tz)
         return int(dt.timestamp())
     except Exception:
         pass
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d"):
         try:
-            return int(datetime.strptime(s[:19], fmt).replace(tzinfo=timezone.utc).timestamp())
+            return int(datetime.strptime(s[:19], fmt).replace(tzinfo=local_tz).timestamp())
         except ValueError:
             continue
     return 0
@@ -2449,7 +2450,7 @@ class NewsManager:
             if res["demoted_ids"]:
                 for did in res["demoted_ids"]:
                     self.vec_index.remove(did)
-                self.fts_index.delete_batch(res["demoted_ids"])
+                # Batch Tantivy delete once per fetch_all() instead of committing per worker thread
             self.store.record_feed_result(feed["id"], ok=True, etag=etag, last_modified=last_mod)
             return {"id": feed["id"], "ok": True, **res}
         except Exception as e:
@@ -2464,21 +2465,48 @@ class NewsManager:
         self.last_error = ""
         try:
             feeds = self.store.list_feeds()
-            targets = [f for f in feeds if f["id"] == feed_id] if feed_id else [f for f in feeds if f.get("enabled")]
+            if feed_id:
+                targets = [f for f in feeds if f["id"] == feed_id]
+            else:
+                now_ts = int(time.time())
+                targets = []
+                for f in feeds:
+                    if not f.get("enabled"):
+                        continue
+                    fc = int(f.get("fail_count") or 0)
+                    last_f = int(f.get("last_fetch_at") or 0)
+                    if fc >= 3 and last_f > 0:
+                        cooldown = min(6 * 3600, 900 * (2 ** min(fc - 3, 5)))
+                        if (now_ts - last_f) < cooldown:
+                            continue
+                    targets.append(f)
             if not targets:
                 return {"ok": True, "feeds": 0, "inserted": 0, "errors": 0, "l1_deduped": 0, "l2_deduped": 0}
             results: list[dict] = []
             workers = min(16, max(1, len(targets)))
             with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
                 futs = [pool.submit(self.fetch_one_feed, f) for f in targets]
-                for fut in concurrent.futures.as_completed(futs):
-                    results.append(fut.result())
+                try:
+                    for fut in concurrent.futures.as_completed(futs, timeout=45.0):
+                        try:
+                            results.append(fut.result(timeout=1.0))
+                        except Exception:
+                            pass
+                except concurrent.futures.TimeoutError:
+                    pass
             inserted = sum(int(r.get("inserted") or 0) for r in results)
             l1_deduped = sum(int(r.get("l1_deduped") or 0) for r in results)
             errors = sum(1 for r in results if not r.get("ok"))
             new_canon_ids: list[int] = []
+            all_demoted_ids: list[int] = []
             for r in results:
                 new_canon_ids.extend(r.get("canonical_ids") or [])
+                all_demoted_ids.extend(r.get("demoted_ids") or [])
+            if all_demoted_ids:
+                try:
+                    self.fts_index.delete_batch(all_demoted_ids)
+                except Exception:
+                    pass
 
             # L2: Pre-LLM cross-lingual semantic dedup + vector/Tantivy indexing on RTX 4070!
             l2_res = {"embedded": 0, "semantic_deduped": 0}

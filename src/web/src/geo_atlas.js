@@ -4,30 +4,36 @@ import { feature, mesh } from 'topojson-client'
 import worldAtlas from 'world-atlas/countries-110m.json'
 import { L, isEn, entityName } from './i18n.js'
 
-// Pre-decode TopoJSON once at module load (100% offline, ~105KB bundled)
-const _rawCountries = feature(worldAtlas, worldAtlas.objects.countries)
-const WORLD_COUNTRIES = {
-  type: 'FeatureCollection',
-  features: _rawCountries.features
-    .filter((f) => String(f.id) !== '010') // exclude Antarctica for clean editorial framing
-    .map((f) => ({
-      ...f,
-      iso: String(f.id || '').padStart(3, '0'),
-    })),
+// Lazy TopoJSON decoder (only runs on first EntityGeoAtlas render, zero startup cost)
+let _worldGeoCache = null
+function getWorldGeo() {
+  if (_worldGeoCache) return _worldGeoCache
+  const _rawCountries = feature(worldAtlas, worldAtlas.objects.countries)
+  const WORLD_COUNTRIES = {
+    type: 'FeatureCollection',
+    features: _rawCountries.features
+      .filter((f) => String(f.id) !== '010')
+      .map((f) => ({
+        ...f,
+        iso: String(f.id || '').padStart(3, '0'),
+      })),
+  }
+  const WORLD_BORDERS = mesh(worldAtlas, worldAtlas.objects.countries, (a, b) => {
+    if (a === b) return false
+    const ia = String(a.id || '').padStart(3, '0')
+    const ib = String(b.id || '').padStart(3, '0')
+    if (ia === '010' || ib === '010') return false
+    if ((ia === '156' && ib === '158') || (ia === '158' && ib === '156')) return false
+    return true
+  })
+  _worldGeoCache = {
+    WORLD_COUNTRIES,
+    WORLD_BORDERS,
+    GRATICULE: geoGraticule10(),
+    SPHERE: { type: 'Sphere' },
+  }
+  return _worldGeoCache
 }
-
-// Country borders mesh (excluding Antarctica & treating China 156 + 158 as unified)
-const WORLD_BORDERS = mesh(worldAtlas, worldAtlas.objects.countries, (a, b) => {
-  if (a === b) return false
-  const ia = String(a.id || '').padStart(3, '0')
-  const ib = String(b.id || '').padStart(3, '0')
-  if (ia === '010' || ib === '010') return false
-  if ((ia === '156' && ib === '158') || (ia === '158' && ib === '156')) return false
-  return true
-})
-
-const GRATICULE = geoGraticule10()
-const SPHERE = { type: 'Sphere' }
 
 // Calm, low-saturation editorial conflict ramp (FT / Economist muted palette)
 const CONFLICT_FILL_LIGHT = [
@@ -194,31 +200,34 @@ export const EntityGeoAtlas = {
       const padBot = hasDock.value ? (props.isMaximized ? 56 : 46) : 14
       return geoNaturalEarth1().fitExtent(
         [[padX, padTop], [w - padX, Math.max(padTop + 90, h - padBot)]],
-        WORLD_COUNTRIES,
+        getWorldGeo().WORLD_COUNTRIES,
       )
     })
 
     const pathGen = computed(() => geoPath(projection.value))
 
-    const spherePath = computed(() => pathGen.value(SPHERE) || '')
-    const graticulePath = computed(() => pathGen.value(GRATICULE) || '')
-    const bordersPath = computed(() => pathGen.value(WORLD_BORDERS) || '')
+    const spherePath = computed(() => pathGen.value(getWorldGeo().SPHERE) || '')
+    const graticulePath = computed(() => pathGen.value(getWorldGeo().GRATICULE) || '')
+    const bordersPath = computed(() => pathGen.value(getWorldGeo().WORLD_BORDERS) || '')
+
+    // Separate geometry projection (only changes on resize) from live stat overlay
+    const baseCountryPaths = computed(() => {
+      const pg = pathGen.value
+      return getWorldGeo().WORLD_COUNTRIES.features.map((f) => ({
+        key: f.iso + '-' + (f.properties && f.properties.name ? f.properties.name : ''),
+        iso: effectiveIso(f.iso),
+        rawIso: f.iso,
+        engName: (f.properties && f.properties.name) || '',
+        d: pg(f) || '',
+      }))
+    })
 
     const countryPaths = computed(() => {
-      const pg = pathGen.value
       const cmap = countryByIso.value
-      return WORLD_COUNTRIES.features.map((f) => {
-        const eff = effectiveIso(f.iso)
-        const stat = cmap.get(eff) || null
-        return {
-          key: f.iso + '-' + (f.properties && f.properties.name ? f.properties.name : ''),
-          iso: eff,
-          rawIso: f.iso,
-          engName: (f.properties && f.properties.name) || '',
-          d: pg(f) || '',
-          stat,
-        }
-      })
+      return baseCountryPaths.value.map((c) => ({
+        ...c,
+        stat: cmap.get(c.iso) || null,
+      }))
     })
 
     // Project lon/lat to SVG base coordinates (before pan/zoom group transform)

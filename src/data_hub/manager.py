@@ -209,9 +209,22 @@ class DataProviderManager:
             if p.min_interval_sec > 0:
                 self.breaker.configure_rate_limit(p.name, p.min_interval_sec)
 
-    def set_proxy(self, proxy_url: str) -> None:
+    def register_provider(self, provider: BaseDataProvider) -> None:
+        """Public plugin hook to register a custom BaseDataProvider at runtime."""
         with self._lock:
-            self.proxy_url = (proxy_url or "").strip()
+            provider.proxy_url = self.proxy_url
+            self._providers[provider.name] = provider
+            if provider.min_interval_sec > 0:
+                self.breaker.configure_rate_limit(provider.name, provider.min_interval_sec)
+
+    def set_proxy(self, proxy_url: str) -> None:
+        new_px = (proxy_url or "").strip()
+        if new_px == self.proxy_url:
+            return
+        with self._lock:
+            if new_px == self.proxy_url:
+                return
+            self.proxy_url = new_px
             for p in self._providers.values():
                 p.proxy_url = self.proxy_url
 
@@ -600,7 +613,7 @@ class DataHub:
         interval: str = "1d",
         adj: str = "qfq",
         limit: int = 240,
-        max_age_days: int = 7,
+        max_age_days: int = 3,
     ) -> dict[str, dict[str, Any]]:
         """
         Single-query batch DuckDB local Parquet loader for multi-asset widgets (Risk Radar,
@@ -677,6 +690,8 @@ class DataHub:
 
         # 1. Try local Parquet+DuckDB data foundation first when available
         qs = self._qstore()
+        stale_local: tuple[str, list[dict[str, Any]]] | None = None
+        is_intraday = iv in ("5m", "15m", "30m", "60m")
         if prefer_local and qs is not None:
             try:
                 raw_lim = limit if iv in ("1d", "5m") else (limit * {"1w": 6, "1M": 24, "15m": 3, "30m": 6, "60m": 12}.get(iv, 1))
@@ -692,14 +707,34 @@ class DataHub:
                     limit=limit if iv in ("1d", "5m") else raw_lim,
                 )
                 if lbars and len(lbars) >= min(5, max(1, limit // 4)):
-                    last_d = str(lbars[-1].get("time") or "")[:10]
-                    fresh = True
-                    if not end_date and last_d:
+                    last_raw = str(lbars[-1].get("time") or "").strip()
+                    last_d = last_raw[:10]
+                    now_loc = datetime.datetime.now().astimezone()
+                    today_loc = now_loc.date()
+                    fresh = False
+                    if end_date and end_date[:10] < today_loc.isoformat():
+                        fresh = bool(last_d and last_d >= end_date[:10])
+                    elif last_d:
                         try:
-                            age = (datetime.date.today() - datetime.date.fromisoformat(last_d)).days
-                            fresh = age <= (7 if iv in ("1d", "1w", "1M") else 3)
+                            if is_intraday and len(last_raw) >= 16:
+                                iso = last_raw[:19].replace(" ", "T")
+                                if len(iso) == 16:
+                                    iso += ":00"
+                                last_dt = datetime.datetime.fromisoformat(iso).replace(tzinfo=now_loc.tzinfo)
+                                fresh = (now_loc - last_dt).total_seconds() <= 900.0
+                            else:
+                                last_date = datetime.date.fromisoformat(last_d)
+                                wd = today_loc.weekday()
+                                if ac == "CRYPTO":
+                                    fresh = last_date >= today_loc
+                                elif wd == 5:  # Saturday
+                                    fresh = last_date >= (today_loc - datetime.timedelta(days=1))
+                                elif wd == 6 and ac not in ("COMMODITY", "FX"):  # Sunday (non-24h)
+                                    fresh = last_date >= (today_loc - datetime.timedelta(days=2))
+                                else:
+                                    fresh = last_date >= today_loc
                         except ValueError:
-                            fresh = True
+                            fresh = False
                     if fresh or not auto_fetch:
                         bars_out = lbars[-limit:] if limit and len(lbars) > limit else lbars
                         return {
@@ -713,6 +748,7 @@ class DataHub:
                             "source": "local_warehouse",
                             "bars": bars_out,
                         }
+                    stale_local = (lname or name, lbars)
             except Exception:
                 pass
 
@@ -720,18 +756,17 @@ class DataHub:
             return {"ok": False, "symbol": sym, "error": f"本地数据基座暂无 {sym} ({iv}) 数据"}
 
         # 2. Fetch live via multi-source circuit-breaker chain
-        today = datetime.date.today()
+        today = datetime.datetime.now().astimezone().date()
         ed = datetime.date.fromisoformat(end_date[:10]) if end_date else today
         if start_date:
             sd = datetime.date.fromisoformat(start_date[:10])
-        elif iv in ("5m", "15m", "30m", "60m"):
+        elif is_intraday:
             mult = {"5m": 1, "15m": 3, "30m": 6, "60m": 12}.get(iv, 1)
             sd = ed - datetime.timedelta(days=max(15, min(90, int(limit * mult / 30) + 10)))
         else:
             mult = {"1d": 1, "1w": 7, "1M": 31}.get(iv, 1)
             sd = ed - datetime.timedelta(days=max(60, int(limit * mult * 1.55) + 30))
 
-        is_intraday = iv in ("5m", "15m", "30m", "60m")
         if is_intraday:
             raw_lim = limit * {"5m": 1, "15m": 3, "30m": 6, "60m": 12}.get(iv, 1)
             ubars, src = self.manager.fetch_5m_bars(sym, sd, ed, limit=min(raw_lim + 20, 4000), mode=mode)
@@ -740,6 +775,20 @@ class DataHub:
             ubars, src = self.manager.fetch_daily_bars(sym, sd, ed, limit=min(raw_lim + 20, 4000), mode=mode)
 
         if not ubars:
+            if stale_local is not None:
+                lname_fb, lbars_fb = stale_local
+                bars_out = lbars_fb[-limit:] if limit and len(lbars_fb) > limit else lbars_fb
+                return {
+                    "ok": True,
+                    "symbol": sym,
+                    "secid": secid,
+                    "name": lname_fb or name,
+                    "market": mkt,
+                    "interval": iv,
+                    "adj": adj,
+                    "source": "local_warehouse",
+                    "bars": bars_out,
+                }
             return {"ok": False, "symbol": sym, "error": f"多源获取 {sym} ({iv}) K线失败"}
 
         if ubars[-1].name and ubars[-1].name != sym:

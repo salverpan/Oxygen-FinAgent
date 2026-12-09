@@ -60,7 +60,7 @@ _CJK_PROMPT_RE = re.compile(r"[\u4e00-\u9fff]")
 _LATIN_WORD_RE = re.compile(r"[A-Za-z]{2,}")
 
 
-def _resolve_prompt_lang(cfg: dict | None, text: str = "") -> str:
+def _resolve_prompt_lang(cfg: dict | object | None, text: str = "") -> str:
     """Choose 'en' or 'zh' prompt suite based on the user's query language and UI language."""
     q = (text or "").strip()
     if q:
@@ -70,7 +70,10 @@ def _resolve_prompt_lang(cfg: dict | None, text: str = "") -> str:
             return "zh"
         if _LATIN_WORD_RE.search(q_clean):
             return "en"
-    ui_lang = str((cfg or {}).get("ui_language") or "").strip().lower()
+    cfg_data = getattr(cfg, "data", cfg)
+    if not isinstance(cfg_data, dict):
+        cfg_data = {}
+    ui_lang = str(cfg_data.get("ui_language") or "").strip().lower()
     if ui_lang.startswith("en"):
         return "en"
     if ui_lang.startswith("zh"):
@@ -1111,7 +1114,7 @@ def _apply_anthropic_cache(
     return sys_out, msgs_out, tools_out
 
 
-def _srv_call_meta(call: dict) -> tuple[str, str, bool]:
+def _srv_call_meta(call: dict, lang: str = "zh") -> tuple[str, str, bool]:
     ctype = str(call.get("type") or "").lower()
     ckind = str(call.get("kind") or "").lower()
     action = call.get("action") if isinstance(call.get("action"), dict) else {}
@@ -1128,7 +1131,7 @@ def _srv_call_meta(call: dict) -> tuple[str, str, bool]:
             url = str(action["urls"][0] or "").strip()
         if not url and isinstance(call.get("page"), dict):
             url = str(call["page"].get("url") or "").strip()
-        label = web_search_mod.action_label("web_fetch", {"url": url}, lang=prompt_lang) if url else ("Read Page" if prompt_lang == "en" else "读取网页")
+        label = web_search_mod.action_label("web_fetch", {"url": url}, lang=lang) if url else ("Read Page" if lang == "en" else "读取网页")
     else:
         queries = action.get("queries")
         if isinstance(queries, list):
@@ -1139,9 +1142,9 @@ def _srv_call_meta(call: dict) -> tuple[str, str, bool]:
         if qs:
             label = " / ".join(qs)[:80]
         elif "image" in ckind or "image" in atype:
-            label = "图片搜索"
+            label = "Image Search" if lang == "en" else "图片搜索"
         else:
-            label = "联网搜索"
+            label = "Web Search" if lang == "en" else "联网搜索"
     return tname, label, is_fetch
 
 
@@ -1502,14 +1505,14 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     if ste_type == "step_reasoning_done":
                         thought = False
                     elif ste_type == "call_started":
-                        tname, label, is_fetch = _srv_call_meta(call)
+                        tname, label, is_fetch = _srv_call_meta(call, lang=prompt_lang)
                         srv_started[cid] = {"name": tname, "label": label, "is_fetch": is_fetch}
                         thought = False
                         emit({"type": "tool", "name": tname, "call_id": cid, "args": {"query": label, "engine": "deepseek"}})
                     elif ste_type == "call_completed":
                         info = srv_started.get(cid)
                         if not info:
-                            tname, label, is_fetch = _srv_call_meta(call)
+                            tname, label, is_fetch = _srv_call_meta(call, lang=prompt_lang)
                             info = {"name": tname, "label": label, "is_fetch": is_fetch}
                             srv_started[cid] = info
                             emit({"type": "tool", "name": tname, "call_id": cid, "args": {"query": label, "engine": "deepseek"}})
@@ -1548,7 +1551,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                         if srcs:
                             emit_web_sources(srcs)
                         if cid not in srv_done:
-                            tname, label, is_fetch = _srv_call_meta(c_obj)
+                            tname, label, is_fetch = _srv_call_meta(c_obj, lang=prompt_lang)
                             if cid not in srv_started:
                                 emit({"type": "tool", "name": tname, "call_id": cid, "args": {"query": label, "engine": "deepseek"}})
                             ok_srv = str(c_obj.get("status") or "completed").lower() != "failed"

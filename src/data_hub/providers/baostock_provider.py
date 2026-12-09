@@ -22,6 +22,7 @@ from ..base import BaseDataProvider
 from ..schema import (
     UnifiedBar,
     UnifiedFundamental,
+    convert_tz_datetime_str,
     normalize_date_str,
     normalize_datetime_str,
     safe_float,
@@ -404,7 +405,7 @@ class BaostockProvider(BaseDataProvider):
         prev_c: float | None = None
         for r in rows:
             t_raw = r.get("time") or r.get("date")
-            dt_str = normalize_datetime_str(t_raw)
+            dt_str = convert_tz_datetime_str(normalize_datetime_str(t_raw), 8.0)
             c = safe_float(r.get("close"), None)
             if not dt_str or c is None or c <= 0:
                 continue

@@ -134,6 +134,8 @@ class QuantManager:
         self.cfg = cfg
         self.market_mgr = market_mgr
         self._lock = threading.Lock()
+        self._env_lock = threading.Lock()
+        self._compute_sem = threading.Semaphore(2)
         self._env_cache: dict | None = None
         self._env_cache_at: float = 0.0
         self._catalog_cache: list[dict] | None = None
@@ -413,27 +415,35 @@ class QuantManager:
 
                     # Slot 1: CN + HK post-market incremental update (Mon-Fri >= cn_time)
                     if wd < 5 and hhmm >= acfg["cn_time"]:
-                        last_d, _ = self._get_auto_run_mark("cn_hk")
-                        if last_d != today_s:
-                            cn_scopes = [s for s in ("cn_all", "cn_fundamentals", "etf_pool", "hk_stocks") if s in scopes_all]
+                        last_d, last_ts = self._get_auto_run_mark("cn_hk")
+                        retry_failed = (
+                            last_d == f"{today_s}:retry1"
+                            and (time.time() - last_ts) >= 900.0
+                        )
+                        if last_d != today_s and (not last_d.startswith(today_s) or retry_failed):
+                            cn_scopes = [s for s in ("cn_all", "cn_fundamentals", "etf_pool", "hk_stocks", "cn_5m", "cn_moneyflow") if s in scopes_all]
                             if cn_scopes:
-                                self._set_auto_run_mark("cn_hk", today_s)
-                                self.trigger_incremental_sync({
+                                j = self.trigger_incremental_sync({
                                     "scopes": cn_scopes,
                                     "title": f"自动增量更新 · A股/港股 ({today_s})",
                                 })
+                                self._set_auto_run_mark("cn_hk", today_s if (j and j.get("ok")) else f"{today_s}:retry1")
 
                     # Slot 2: US + Global post-market incremental update (Tue-Sat >= us_time)
                     if (1 <= wd <= 5) and hhmm >= acfg["us_time"] and not self.get_active_sync():
-                        last_d, _ = self._get_auto_run_mark("us_global")
-                        if last_d != today_s:
-                            us_scopes = [s for s in ("us_stocks", "us_etf", "global") if s in scopes_all]
+                        last_d, last_ts = self._get_auto_run_mark("us_global")
+                        retry_failed = (
+                            last_d == f"{today_s}:retry1"
+                            and (time.time() - last_ts) >= 900.0
+                        )
+                        if last_d != today_s and (not last_d.startswith(today_s) or retry_failed):
+                            us_scopes = [s for s in ("us_stocks", "us_etf", "us_fundamentals", "global") if s in scopes_all]
                             if us_scopes:
-                                self._set_auto_run_mark("us_global", today_s)
-                                self.trigger_incremental_sync({
+                                j = self.trigger_incremental_sync({
                                     "scopes": us_scopes,
                                     "title": f"自动增量更新 · 美股/全球 ({today_s})",
                                 })
+                                self._set_auto_run_mark("us_global", today_s if (j and j.get("ok")) else f"{today_s}:retry1")
             except Exception:
                 pass
             if self._auto_stop.wait(60.0):
@@ -441,34 +451,35 @@ class QuantManager:
 
     def status(self, force: bool = False) -> dict:
         now = time.time()
-        if not force and self._env_cache and (now - self._env_cache_at) < 120.0:
-            cached = dict(self._env_cache)
-            cached["active_sync"] = self.get_active_sync()
-            cached["resumable_sync"] = self._get_resumable_sync()
-            cached["auto_sync"] = self.get_auto_sync_config()
-            return cached
-        res = self._run_worker_sync("env_check", {}, timeout=30.0)
-        res["quant_python"] = self.quant_python()
-        res["isolated_venv"] = ".venv_quant" in self.quant_python().replace("\\", "/")
-        res["templates"] = STRATEGY_TEMPLATES
-        res["active_sync"] = self.get_active_sync()
-        res["resumable_sync"] = self._get_resumable_sync()
-        res["auto_sync"] = self.get_auto_sync_config()
-        if self.market_mgr is not None:
-            try:
-                base, tok = self.market_mgr._tushare_creds()
-                res["tushare_ready"] = bool(base and tok)
-            except Exception:
-                res["tushare_ready"] = False
-            try:
-                if hasattr(self.market_mgr, "data_hub_health"):
-                    res["data_hub"] = self.market_mgr.data_hub_health()
-            except Exception:
-                pass
-        if res.get("ok"):
-            self._env_cache = res
-            self._env_cache_at = now
-        return res
+        with self._env_lock:
+            if not force and self._env_cache and (now - self._env_cache_at) < 120.0:
+                cached = dict(self._env_cache)
+                cached["active_sync"] = self.get_active_sync()
+                cached["resumable_sync"] = self._get_resumable_sync()
+                cached["auto_sync"] = self.get_auto_sync_config()
+                return cached
+            res = self._run_worker_sync("env_check", {}, timeout=30.0)
+            res["quant_python"] = self.quant_python()
+            res["isolated_venv"] = ".venv_quant" in self.quant_python().replace("\\", "/")
+            res["templates"] = STRATEGY_TEMPLATES
+            res["active_sync"] = self.get_active_sync()
+            res["resumable_sync"] = self._get_resumable_sync()
+            res["auto_sync"] = self.get_auto_sync_config()
+            if self.market_mgr is not None:
+                try:
+                    base, tok = self.market_mgr._tushare_creds()
+                    res["tushare_ready"] = bool(base and tok)
+                except Exception:
+                    res["tushare_ready"] = False
+                try:
+                    if hasattr(self.market_mgr, "data_hub_health"):
+                        res["data_hub"] = self.market_mgr.data_hub_health()
+                except Exception:
+                    pass
+            if res.get("ok"):
+                self._env_cache = res
+                self._env_cache_at = time.time()
+            return res
 
     def quality_check(self) -> dict:
         return self._run_worker_sync("quality_check", {}, timeout=30.0)
@@ -784,10 +795,17 @@ class QuantManager:
         }
 
     def _exec_job_thread(self, job_id: str, job_type: str, worker_params: dict) -> None:
+        acquired_sem = False
+        if job_type != "sync_data":
+            self._update_job(job_id, status="pending", progress=2, stage="排队等待量化计算槽位...")
+            self._compute_sem.acquire()
+            acquired_sem = True
         self._update_job(job_id, status="running", progress=5, stage="正在启动量化计算引擎...")
         py = self.quant_python()
         script = self.worker_script()
         if not py or not os.path.isfile(script):
+            if acquired_sem:
+                self._compute_sem.release()
             self._update_job(
                 job_id,
                 status="failed",
@@ -804,6 +822,8 @@ class QuantManager:
             with self._lock:
                 self._sync_cancel_files[job_id] = cancel_path
 
+        watchdog: threading.Timer | None = None
+        timed_out = False
         try:
             wp = dict(worker_params)
             if job_type == "sync_data":
@@ -816,9 +836,10 @@ class QuantManager:
             env_utf8 = dict(os.environ)
             env_utf8["PYTHONUTF8"] = "1"
             env_utf8["PYTHONIOENCODING"] = "utf-8"
+            # Worker communicates via --out JSON + stderr @@PROGRESS@@; discard stdout to prevent Windows 4KB pipe deadlock
             proc = subprocess.Popen(
                 [py, script, "--cmd", job_type, "--db", self.db_path, "--store", self.store_dir, "--in", in_path, "--out", out_path],
-                stdout=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
@@ -826,6 +847,20 @@ class QuantManager:
                 creationflags=creation,
                 env=env_utf8,
             )
+
+            max_sec = 3600.0 if job_type == "sync_data" else 600.0
+
+            def _on_timeout() -> None:
+                nonlocal timed_out
+                timed_out = True
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+            watchdog = threading.Timer(max_sec, _on_timeout)
+            watchdog.daemon = True
+            watchdog.start()
 
             stderr_tail: list[str] = []
             assert proc.stderr is not None
@@ -846,7 +881,9 @@ class QuantManager:
                     if len(stderr_tail) > 25:
                         stderr_tail.pop(0)
 
-            proc.wait(timeout=3600 if job_type == "sync_data" else 600)
+            proc.wait(timeout=30)
+            if timed_out:
+                raise TimeoutError(f"量化任务执行超时（>{int(max_sec)}s），已强制终止")
 
             res = None
             if os.path.isfile(out_path):
@@ -901,6 +938,10 @@ class QuantManager:
                 finished_at=int(time.time()),
             )
         finally:
+            if watchdog is not None:
+                watchdog.cancel()
+            if acquired_sem:
+                self._compute_sem.release()
             if job_type == "sync_data":
                 with self._lock:
                     self._sync_cancel_files.pop(job_id, None)

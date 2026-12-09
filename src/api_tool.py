@@ -1681,7 +1681,13 @@ def _curl_request(
     os.close(cfg_fd)
 
     def _esc(s: str) -> str:
-        return str(s).replace("\\", "\\\\").replace('"', '\\"')
+        val = str(s)
+        if "\r" in val or "\n" in val or "\x00" in val:
+            raise ValueError("HTTP 请求头或 URL 包含非法换行/控制字符")
+        return val.replace("\\", "\\\\").replace('"', '\\"')
+
+    if not re.match(r"^[A-Z]+$", str(method or "")):
+        raise ValueError(f"非法 HTTP 方法: {method}")
 
     lines = [
         f'request = "{method}"',

@@ -287,19 +287,86 @@ def safe_float(val: Any, default: float | None = 0.0) -> float | None:
         return default
 
 
+def local_tz():
+    """Return the host machine's current local timezone."""
+    import datetime
+    return datetime.datetime.now().astimezone().tzinfo
+
+
+def local_now():
+    """Return timezone-aware current datetime in the host machine's local timezone."""
+    import datetime
+    return datetime.datetime.now().astimezone()
+
+
+def local_today():
+    """Return today's date in the host machine's local timezone."""
+    return local_now().date()
+
+
+def epoch_to_local_date(ts: int | float) -> str:
+    """Convert Unix epoch seconds/ms to YYYY-MM-DD in the host machine's local timezone."""
+    import datetime
+    val = float(ts)
+    if abs(val) > 10_000_000_000:
+        val /= 1000.0
+    return datetime.datetime.fromtimestamp(val, tz=local_tz()).strftime("%Y-%m-%d")
+
+
+def epoch_to_local_datetime(ts: int | float) -> str:
+    """Convert Unix epoch seconds/ms to YYYY-MM-DD HH:MM:SS in the host machine's local timezone."""
+    import datetime
+    val = float(ts)
+    if abs(val) > 10_000_000_000:
+        val /= 1000.0
+    return datetime.datetime.fromtimestamp(val, tz=local_tz()).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def convert_tz_datetime_str(dt_str: str, src_offset_hours: float = 8.0) -> str:
+    """Convert a naive YYYY-MM-DD HH:MM:SS string from a fixed-offset source (default UTC+8)
+    into the host machine's local timezone. Fast no-op when host offset matches source."""
+    import datetime
+    s = (dt_str or "").strip()
+    if len(s) < 16 or s[4] != "-" or s[7] != "-":
+        return s
+    ltz = local_tz()
+    src_tz = datetime.timezone(datetime.timedelta(hours=src_offset_hours))
+    # Fast path when host machine already runs at src_offset_hours (e.g. UTC+8)
+    now_off = datetime.datetime.now(ltz).utcoffset()
+    if now_off is not None and abs(now_off.total_seconds() - src_offset_hours * 3600.0) < 1.0:
+        return s[:19] if len(s) >= 19 else (s[:16] + ":00")
+    try:
+        iso = s[:19].replace(" ", "T")
+        if len(iso) == 16:
+            iso += ":00"
+        dt = datetime.datetime.fromisoformat(iso).replace(tzinfo=src_tz)
+        return dt.astimezone(ltz).strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return s[:19]
+
+
 def normalize_date_str(raw: Any) -> str:
-    """Normalize YYYYMMDD / YYYY-MM-DD / ISO timestamp / Unix seconds to YYYY-MM-DD."""
+    """Normalize YYYYMMDD / YYYY-MM-DD / ISO timestamp / Unix seconds to local YYYY-MM-DD."""
+    import datetime
     if raw is None:
         return ""
     if isinstance(raw, (int, float)):
-        import datetime
         iv = int(raw)
         if iv > 10_000_000_000:  # milliseconds
             iv //= 1000
         if 100_000_000 < iv < 5_000_000_000:
-            return datetime.datetime.fromtimestamp(iv, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+            return epoch_to_local_date(iv)
         raw = str(iv)
     s = str(raw).strip()
+    # Explicit timezone ISO timestamp -> convert to host local date
+    if len(s) > 10 and ("T" in s or " " in s) and (s.endswith("Z") or "+" in s[10:] or "-" in s[10:]):
+        try:
+            iso = s[:-1] + "+00:00" if s.endswith("Z") else s.replace(" ", "T", 1)
+            dt = datetime.datetime.fromisoformat(iso)
+            if dt.tzinfo is not None:
+                return dt.astimezone(local_tz()).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
     if len(s) >= 10 and s[4] == "-" and s[7] == "-":
         return s[:10]
     digits = "".join(ch for ch in s if ch.isdigit())
@@ -309,7 +376,7 @@ def normalize_date_str(raw: Any) -> str:
 
 
 def normalize_datetime_str(raw: Any, tz_offset_hours: int | None = None) -> str:
-    """Normalize bar timestamp to YYYY-MM-DD HH:MM:SS (or YYYY-MM-DD if date-only)."""
+    """Normalize bar timestamp to local YYYY-MM-DD HH:MM:SS (or YYYY-MM-DD if date-only)."""
     import datetime
     if raw is None:
         return ""
@@ -321,13 +388,27 @@ def normalize_datetime_str(raw: Any, tz_offset_hours: int | None = None) -> str:
             tz = (
                 datetime.timezone(datetime.timedelta(hours=tz_offset_hours))
                 if tz_offset_hours is not None
-                else datetime.timezone.utc
+                else local_tz()
             )
             return datetime.datetime.fromtimestamp(iv, tz=tz).strftime("%Y-%m-%d %H:%M:%S")
         raw = str(iv)
     s = str(raw).strip()
     if not s:
         return ""
+    # Timezone-aware ISO string (e.g. 2026-12-08T20:14:46-05:00 or ...Z) -> host local time
+    if len(s) > 16 and ("T" in s or " " in s) and (s.endswith("Z") or "+" in s[10:] or "-" in s[10:]):
+        try:
+            iso = s[:-1] + "+00:00" if s.endswith("Z") else s.replace(" ", "T", 1)
+            dt = datetime.datetime.fromisoformat(iso)
+            if dt.tzinfo is not None:
+                tz = (
+                    datetime.timezone(datetime.timedelta(hours=tz_offset_hours))
+                    if tz_offset_hours is not None
+                    else local_tz()
+                )
+                return dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            pass
     # Baostock 17-char format: 20240102093500000
     digits = "".join(ch for ch in s if ch.isdigit())
     if len(s) >= 19 and s[4] == "-" and s[7] == "-" and s[10] in (" ", "T"):

@@ -72,10 +72,23 @@ def read_csv(data: bytes) -> str:
     return "\n".join(rows)
 
 
+_MAX_XML_ENTRY_BYTES = 50 * 1024 * 1024
+
+
+def _safe_zip_xml(z: zipfile.ZipFile, member: str) -> ET.Element:
+    info = z.getinfo(member)
+    if info.file_size > _MAX_XML_ENTRY_BYTES:
+        raise ValueError(f"XML 条目过大 ({info.file_size} bytes)")
+    raw = z.read(member)
+    if b"<!ENTITY" in raw or b"<!DOCTYPE" in raw:
+        raise ValueError("检测到不安全的 XML 实体声明")
+    return ET.fromstring(raw)
+
+
 def _xlsx_strings(z: zipfile.ZipFile) -> list[str]:
     if "xl/sharedStrings.xml" not in z.namelist():
         return []
-    root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+    root = _safe_zip_xml(z, "xl/sharedStrings.xml")
     out: list[str] = []
     for si in root:
         if _local(si.tag) != "si":
@@ -88,11 +101,11 @@ def _xlsx_strings(z: zipfile.ZipFile) -> list[str]:
 def _xlsx_sheets(z: zipfile.ZipFile) -> list[tuple[str, str]]:
     if "xl/workbook.xml" not in z.namelist():
         return []
-    wb = ET.fromstring(z.read("xl/workbook.xml"))
+    wb = _safe_zip_xml(z, "xl/workbook.xml")
     rels: dict[str, str] = {}
     rel_path = "xl/_rels/workbook.xml.rels"
     if rel_path in z.namelist():
-        rroot = ET.fromstring(z.read(rel_path))
+        rroot = _safe_zip_xml(z, rel_path)
         for rel in rroot:
             if _local(rel.tag) != "Relationship":
                 continue
@@ -153,7 +166,7 @@ def read_xlsx(path: str) -> str:
         for name, target in sheets[:MAX_XLSX_SHEETS]:
             if target not in z.namelist():
                 continue
-            root = ET.fromstring(z.read(target))
+            root = _safe_zip_xml(z, target)
             rows: list[str] = []
             for row in root.iter():
                 if _local(row.tag) != "row":
@@ -180,7 +193,11 @@ def _word_save_as(src: str, dst: str, fmt: int) -> None:
         word = win32com.client.DispatchEx("Word.Application")
         word.Visible = False
         word.DisplayAlerts = 0
-        doc = word.Documents.Open(os.path.abspath(src), ReadOnly=True)
+        try:
+            word.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
+        except Exception:
+            pass
+        doc = word.Documents.Open(os.path.abspath(src), ConfirmConversions=False, ReadOnly=True)
         doc.SaveAs2(os.path.abspath(dst), FileFormat=fmt)
     finally:
         if doc is not None:

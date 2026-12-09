@@ -23,6 +23,7 @@ from ..schema import (
     UnifiedFundamental,
     UnifiedMoneyFlow,
     UnifiedQuote,
+    convert_tz_datetime_str,
     normalize_date_str,
     normalize_datetime_str,
     safe_float,
@@ -91,7 +92,7 @@ class EastMoneyProvider(BaseDataProvider):
             parts = str(line).split(",")
             if len(parts) < 6:
                 continue
-            dt_str = normalize_datetime_str(parts[0]) if klt == 5 else normalize_date_str(parts[0])
+            dt_str = convert_tz_datetime_str(normalize_datetime_str(parts[0]), 8.0) if klt == 5 else normalize_date_str(parts[0])
             if not dt_str:
                 continue
             if start_date and dt_str[:10] < start_date.isoformat():

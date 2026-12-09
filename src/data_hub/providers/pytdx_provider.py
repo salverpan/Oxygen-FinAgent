@@ -16,7 +16,7 @@ import time
 from typing import Any
 
 from ..base import BaseDataProvider
-from ..schema import UnifiedBar, UnifiedQuote, normalize_date_str, normalize_datetime_str, safe_float
+from ..schema import UnifiedBar, UnifiedQuote, convert_tz_datetime_str, normalize_date_str, normalize_datetime_str, safe_float
 from ..symbols import canonicalize, to_eastmoney_secid, to_pytdx_code
 
 try:
@@ -177,7 +177,7 @@ class PytdxProvider(BaseDataProvider):
         prev_c: float | None = None
         for r in raw_rows:
             dt_raw = r.get("datetime") or ""
-            dt_str = normalize_datetime_str(dt_raw) if category == 0 else normalize_date_str(dt_raw)
+            dt_str = convert_tz_datetime_str(normalize_datetime_str(dt_raw), 8.0) if category == 0 else normalize_date_str(dt_raw)
             if not dt_str or dt_str in seen:
                 continue
             if dt_str[:10] < sd_iso or dt_str[:10] > ed_iso:

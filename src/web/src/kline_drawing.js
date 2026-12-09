@@ -6,6 +6,8 @@ import { L, isEn, newsTitle } from './i18n.js'
 
 const O2_CHART_FONT = '"Inter", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif'
 import { pushUndoToast } from './undo_toast.js'
+import { klineDrawingBus } from './kline_bus.js'
+export { klineDrawingBus }
 
 export const DRAWING_TOOLS = [
   {
@@ -166,56 +168,9 @@ function _sanitizeDrawingsForDisplay(list, interval = '1d') {
 }
 
 // ---------------------------------------------------------------------------
-// Cross-view drawing sync bus (Dashboard / Markets / Symbol Detail / Chat)
+// Cross-view drawing sync bus (re-exported from ./kline_bus.js)
 // ---------------------------------------------------------------------------
-const _subscribers = new Set()
-const _flushers = new Set()
-const _cache = new Map()
 let _instanceSeq = 1
-
-function _busKey(secid, interval) {
-  return `${String(secid || '').trim()}|${String(interval || '1d').trim() || '1d'}`
-}
-
-export const klineDrawingBus = {
-  getCached(secid, interval = '1d') {
-    const k = _busKey(secid, interval)
-    return _cache.has(k) ? _cache.get(k) : null
-  },
-  notifyDrawingsChanged(secid, interval = '1d', drawings = [], sourceId = '') {
-    const sid = String(secid || '').trim()
-    const iv = String(interval || '1d').trim() || '1d'
-    if (!sid) return
-    const list = Array.isArray(drawings) ? drawings : []
-    _cache.set(_busKey(sid, iv), list)
-    for (const cb of _subscribers) {
-      try {
-        cb({ secid: sid, interval: iv, drawings: list, sourceId })
-      } catch (_e) {}
-    }
-  },
-  subscribe(cb) {
-    _subscribers.add(cb)
-    return () => _subscribers.delete(cb)
-  },
-  registerFlusher(fn) {
-    if (typeof fn !== 'function') return () => {}
-    _flushers.add(fn)
-    return () => _flushers.delete(fn)
-  },
-  async flushAll() {
-    const tasks = []
-    for (const fn of Array.from(_flushers)) {
-      try {
-        const p = fn()
-        if (p && typeof p.then === 'function') tasks.push(p)
-      } catch (_e) {}
-    }
-    if (tasks.length) {
-      await Promise.allSettled(tasks)
-    }
-  },
-}
 
 async function _apiGetDrawings(secid, interval = '1d') {
   const url = `/api/market/drawings?secid=${encodeURIComponent(secid)}&interval=${encodeURIComponent(interval)}`
@@ -1081,9 +1036,13 @@ export const ProKlineV5 = {
     })
 
     watch(
-      () => [props.data, props.theme, props.secid, props.interval, props.overlays, props.redlines, marketColorStore.scheme],
+      () => [
+        props.data, props.theme, props.secid, props.interval,
+        props.overlays && JSON.stringify(props.overlays),
+        props.redlines && props.redlines.length,
+        marketColorStore.scheme,
+      ],
       () => nextTick(renderAll),
-      { deep: true },
     )
     watch(
       () => drawCtrl.state.extraRightBars,

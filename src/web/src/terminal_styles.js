@@ -71,9 +71,6 @@ html.dark[data-mkt-scheme="intl"] {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
 }
-html, body, button, input, select, textarea, svg text {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
-}
 
 /* ==================== Unified Clean Top Command Bar ==================== */
 .ft-cmdbar,
@@ -268,14 +265,15 @@ html, body, button, input, select, textarea, svg text {
   font-size: 11.5px;
   font-weight: 500;
   box-shadow: none;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .ft-btn:hover {
   color: var(--foreground);
   border-color: rgba(15, 23, 42, 0.15);
   background: var(--fin-card);
 }
-html.dark .ft-btn:hover {
+html.dark .ft-btn:hover,
+html[data-theme="dark"] .ft-btn:hover {
   border-color: rgba(255, 255, 255, 0.14);
 }
 .ft-btn.on {
@@ -315,7 +313,8 @@ html.dark .ft-btn:hover {
 .ft-icon-btn.warn-on:hover {
   background: rgba(245, 158, 11, 0.12) !important;
 }
-html.dark .ft-icon-btn.warn-on {
+html.dark .ft-icon-btn.warn-on,
+html[data-theme="dark"] .ft-icon-btn.warn-on {
   color: #fbbf24 !important;
 }
 
@@ -349,7 +348,8 @@ html.dark .ft-icon-btn.warn-on {
   border-color: transparent !important;
   font-weight: 600;
 }
-html.dark .ft-badge-mini.warn {
+html.dark .ft-badge-mini.warn,
+html[data-theme="dark"] .ft-badge-mini.warn {
   color: #fbbf24 !important;
 }
 
@@ -362,7 +362,7 @@ html.dark .ft-badge-mini.warn {
   color: var(--muted-foreground);
   font-size: 11px;
   font-weight: 500;
-  transition: all 0.14s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 .ft-chip:hover {
   color: var(--foreground);
@@ -404,11 +404,7 @@ html.dark .ft-badge-mini.warn {
   border: 1px solid var(--fin-border);
   background: var(--fin-card);
   box-shadow: var(--fin-card-shadow);
-  transition: left 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-              top 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-              width 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-              height 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-              box-shadow 0.18s ease,
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
               border-color 0.18s ease;
 }
 .fg-item:hover {
@@ -793,7 +789,7 @@ html.dark .ft-badge-mini.warn {
 }
 
 .ft-wire-detail {
-  width: 468px;
+  width: clamp(320px, 36vw, 468px);
   background: var(--fin-card);
   border-left: 1px solid var(--fin-border);
   padding: 0;
@@ -1321,11 +1317,11 @@ html[data-theme="dark"] .qf-dock {
   z-index: 2600;
   visibility: hidden;
   pointer-events: none;
-  will-change: transform;
   transition: visibility 0s linear 160ms;
 }
 .aui-g-tip.is-open {
   visibility: visible;
+  will-change: transform;
   transition: visibility 0s linear 0s;
 }
 .aui-g-tip.is-open.is-gliding {
@@ -1338,7 +1334,6 @@ html[data-theme="dark"] .qf-dock {
   opacity: 0;
   transform: scale(0.72);
   filter: blur(2px);
-  will-change: transform, opacity, filter;
   transition:
     transform 150ms cubic-bezier(0.33, 1, 0.68, 1),
     opacity 140ms cubic-bezier(0.33, 1, 0.68, 1),
@@ -1400,7 +1395,7 @@ html[data-theme="dark"] .aui-g-tip-arrow {
   left: 0;
   z-index: 0;
   pointer-events: none;
-  will-change: transform, width, height;
+  will-change: transform;
   transition:
     transform var(--aui-spring-selection),
     width var(--aui-spring-selection),
@@ -1847,8 +1842,20 @@ html.dark .fin-stat-txt.warn { color: #fbbf24; }
   cursor: pointer;
   transition: border-color 0.16s ease, transform 0.14s ease;
 }
-html.dark .composer-continue-btn {
+html.dark .composer-continue-btn,
+html[data-theme="dark"] .composer-continue-btn {
   border-color: rgba(148, 163, 184, 0.38);
+  color: #60a5fa;
+}
+@media (prefers-reduced-motion: reduce) {
+  .aui-g-tip-inner,
+  .aui-hl-indicator,
+  .aui-shimmer-text,
+  .aui-ico-spin {
+    animation: none !important;
+    transition: none !important;
+    filter: none !important;
+  }
 }
 .composer-continue-btn:hover {
   border-color: rgb(42, 77, 208);

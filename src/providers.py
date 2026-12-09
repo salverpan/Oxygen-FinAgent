@@ -94,7 +94,10 @@ def _hide_console_kwargs() -> dict:
 
 
 def _curl_escape(s: str) -> str:
-    return str(s).replace("\\", "\\\\").replace('"', '\\"')
+    val = str(s)
+    if "\r" in val or "\n" in val or "\x00" in val:
+        raise ValueError("Invalid control character in HTTP header or URL")
+    return val.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def _parse_dump_status(raw: bytes | str) -> int:
@@ -266,6 +269,18 @@ def _curl_open(req, timeout: float, stream: bool):
                     break
                 time.sleep(0.05)
             status = _parse_dump_status(header_raw)
+            if status == 0 and proc.poll() is None:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                except Exception:
+                    pass
+                for path in temps:
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+                raise urllib.error.URLError("流式响应等待响应头超时")
             if proc.poll() is not None and status < 200:
                 err = (proc.stderr.read() if proc.stderr else b"").decode("utf-8", "replace")
                 for path in temps:
@@ -276,12 +291,17 @@ def _curl_open(req, timeout: float, stream: bool):
                 raise urllib.error.URLError(err.strip() or "curl 连接失败")
             if status >= 400:
                 body = proc.stdout.read(2000) if proc.stdout else b""
-                proc.wait(timeout=5)
-                for path in temps:
-                    try:
-                        os.remove(path)
-                    except OSError:
-                        pass
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2)
+                finally:
+                    for path in temps:
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
                 _raise_http(url, status, body)
             return _CurlStream(proc, status or 200, temps)
 

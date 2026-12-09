@@ -157,15 +157,62 @@ def _zscore_last(series: np.ndarray, min_len: int = 25) -> tuple[float, float, f
     return latest, round(z, 2), round(pct, 1)
 
 
-def _rolling_log_ret(prices: np.ndarray, window: int) -> np.ndarray:
+def _rolling_log_ret(prices: np.ndarray, window: int, dates: list[str] | None = None) -> np.ndarray:
     if prices.size <= window:
         return np.array([], dtype=np.float64)
     p1 = prices[window:]
     p0 = prices[:-window]
     valid = (p1 > 0) & (p0 > 0)
+    # Guard against multi-week data holes masquerading as a normal N-trading-day window
+    if dates is not None and len(dates) == prices.size:
+        max_cal_days = max(24, int(window * 2.4) + 12)
+        try:
+            d_objs = [datetime.date.fromisoformat(d[:10]) for d in dates]
+            span_ok = np.array(
+                [(d_objs[i + window] - d_objs[i]).days <= max_cal_days for i in range(prices.size - window)],
+                dtype=bool,
+            )
+            valid = valid & span_ok
+        except ValueError:
+            pass
     out = np.full(p1.shape, np.nan, dtype=np.float64)
     out[valid] = np.log(p1[valid] / p0[valid])
     return out
+
+
+def _max_series_gap_days(dmap: dict[str, float], tail_days: int = 260) -> int:
+    """Return the largest calendar-day gap between consecutive bars in the trailing window."""
+    if len(dmap) < 2:
+        return 9999
+    ks = sorted(dmap.keys())[-tail_days:]
+    max_g = 0
+    prev_d: datetime.date | None = None
+    for s in ks:
+        try:
+            cur = datetime.date.fromisoformat(s[:10])
+        except ValueError:
+            continue
+        if prev_d is not None:
+            g = (cur - prev_d).days
+            if g > max_g:
+                max_g = g
+        prev_d = cur
+    return max_g
+
+
+def _consecutive_return_mask(dates: list[str], max_step_days: int = 16) -> np.ndarray:
+    """Boolean mask over np.diff(prices, axis=0) excluding multi-week calendar gaps (>16 days)."""
+    if len(dates) < 2:
+        return np.zeros(0, dtype=bool)
+    mask = np.ones(len(dates) - 1, dtype=bool)
+    try:
+        d_objs = [datetime.date.fromisoformat(d[:10]) for d in dates]
+        for i in range(len(d_objs) - 1):
+            if (d_objs[i + 1] - d_objs[i]).days > max_step_days:
+                mask[i] = False
+    except ValueError:
+        pass
+    return mask
 
 
 def _align_series(
@@ -227,7 +274,14 @@ def _compute_turbulence(
     if prices.shape[0] < 70 or prices.shape[1] < 4:
         return {"ok": False}
 
-    rets = np.diff(np.log(prices), axis=0)  # (T, N)
+    rets_raw = np.diff(np.log(prices), axis=0)  # (T, N)
+    step_ok = _consecutive_return_mask(dates, max_step_days=16)
+    if step_ok.size == rets_raw.shape[0] and not bool(np.all(step_ok)):
+        rets = rets_raw[step_ok]
+    else:
+        rets = rets_raw
+    if rets.shape[0] < 60:
+        return {"ok": False}
     t_len, n_assets = rets.shape
     mu = np.mean(rets, axis=0)
     cov = np.cov(rets, rowvar=False)
@@ -295,7 +349,14 @@ def _compute_absorption_ratio(
     if prices.shape[0] < window + 25 or prices.shape[1] < 4:
         return {"ok": False}
 
-    rets = np.diff(np.log(prices), axis=0)
+    rets_raw = np.diff(np.log(prices), axis=0)
+    step_ok = _consecutive_return_mask(dates, max_step_days=16)
+    if step_ok.size == rets_raw.shape[0] and not bool(np.all(step_ok)):
+        rets = rets_raw[step_ok]
+    else:
+        rets = rets_raw
+    if rets.shape[0] < window + 20:
+        return {"ok": False}
     t_len, n_assets = rets.shape
     k = max(2, int(round(0.25 * n_assets)))
     ar_vals: list[float] = []
@@ -439,10 +500,13 @@ def compute_cross_market_risk(
     def _compute_struct_matrix() -> dict[str, Any]:
         raw_series: dict[str, dict[str, float]] = {}
 
-        # Fast-path: single DuckDB batch scan over local Parquet warehouse (~30-80ms for all cached assets)
+        # Fast-path: single DuckDB batch scan over local Parquet warehouse (~30-80ms for cached assets)
+        # Validate both freshness (max_age_days=2) and continuity (no >16-day calendar holes like missing quarters).
+        today_loc = datetime.datetime.now().astimezone().date()
+        max_local_age = 3 if today_loc.weekday() >= 5 else (3 if today_loc.weekday() == 0 else 1)
         try:
             batch_local = mgr.data_hub.get_multi_bars(
-                [it[0] for it in ALL_RISK_ASSETS], interval="1d", limit=240, max_age_days=7
+                [it[0] for it in ALL_RISK_ASSETS], interval="1d", limit=240, max_age_days=max_local_age
             )
             for secid, payload in (batch_local or {}).items():
                 dmap: dict[str, float] = {}
@@ -451,7 +515,7 @@ def compute_cross_market_risk(
                     c = _safe_float(b.get("close"), 0.0)
                     if len(t) == 10 and c > 0:
                         dmap[t] = c
-                if len(dmap) >= 35:
+                if len(dmap) >= 35 and _max_series_gap_days(dmap, tail_days=240) <= 16:
                     raw_series[secid] = dmap
         except Exception:
             pass
@@ -461,7 +525,8 @@ def compute_cross_market_risk(
         def _fetch_one(item: tuple[str, str, str]) -> tuple[str, dict[str, float]]:
             secid, _code, name = item
             try:
-                kl = mgr.kline(secid, "1d", 240, name, False, include_news=False)
+                # Bypass stale/gapped local warehouse rows by forcing a clean live fetch
+                kl = mgr.kline(secid, "1d", 240, name, True, include_news=False)
                 bars = kl.get("bars") or []
                 dmap: dict[str, float] = {}
                 for b in bars:
@@ -479,8 +544,14 @@ def compute_cross_market_risk(
                     if len(dmap) >= 35:
                         raw_series[secid] = dmap
 
-        # Core 10-asset matrix for Turbulence & Absorption Ratio
-        core_present = [it for it in CORE_BASKET if it[0] in raw_series]
+        # Core 10-asset matrix for Turbulence & Absorption Ratio (exclude any single asset with a >16-day gap
+        # so one broken symbol can never delete 4 months of valid history from the other 9 assets)
+        core_present = [
+            it for it in CORE_BASKET
+            if it[0] in raw_series and _max_series_gap_days(raw_series[it[0]], tail_days=240) <= 16
+        ]
+        if len(core_present) < 4:
+            core_present = [it for it in CORE_BASKET if it[0] in raw_series]
         core_keys = [it[0] for it in core_present]
         c_dates, c_prices = _align_series(raw_series, core_keys, max_ffill=3)
         turbulence = _compute_turbulence(c_dates, c_prices, core_present)
@@ -495,8 +566,8 @@ def compute_cross_market_risk(
             dts, mat = _align_series(raw_series, [sec_a, sec_b], max_ffill=3)
             if mat.shape[0] < window + 30:
                 return None
-            ra = _rolling_log_ret(mat[:, 0], window)
-            rb = _rolling_log_ret(mat[:, 1], window)
+            ra = _rolling_log_ret(mat[:, 0], window, dts)
+            rb = _rolling_log_ret(mat[:, 1], window, dts)
             ratio_r = ra - rb
             va, za, pa = _zscore_last(ra)
             vb, zb, pb = _zscore_last(rb)
@@ -515,8 +586,8 @@ def compute_cross_market_risk(
             dts, mat = _align_series(raw_series, ["105.HYG", "105.IEF", "100.SPX"], max_ffill=2)
             if mat.shape[0] >= 45:
                 cred_ratio = mat[:, 0] / mat[:, 1]
-                r_cred = _rolling_log_ret(cred_ratio, 10)
-                r_spx = _rolling_log_ret(mat[:, 2], 10)
+                r_cred = _rolling_log_ret(cred_ratio, 10, dts)
+                r_spx = _rolling_log_ret(mat[:, 2], 10, dts)
                 vc, zc, pc = _zscore_last(r_cred)
                 vs, zs, ps = _zscore_last(r_spx)
                 div_series = r_spx - r_cred
@@ -533,17 +604,17 @@ def compute_cross_market_risk(
         if all(k in raw_series for k in ("105.XLU", "105.XLP", "105.XLY", "105.IWM", "100.SPX")):
             dts, mat = _align_series(raw_series, ["105.XLU", "105.XLP", "105.XLY", "105.IWM", "100.SPX"], max_ffill=2)
             if mat.shape[0] >= 45:
-                r_def = 0.5 * (_rolling_log_ret(mat[:, 0], 10) + _rolling_log_ret(mat[:, 1], 10))
-                r_cyc = 0.5 * (_rolling_log_ret(mat[:, 2], 10) + _rolling_log_ret(mat[:, 3], 10))
-                r_spx = _rolling_log_ret(mat[:, 4], 10)
+                r_def = 0.5 * (_rolling_log_ret(mat[:, 0], 10, dts) + _rolling_log_ret(mat[:, 1], 10, dts))
+                r_cyc = 0.5 * (_rolling_log_ret(mat[:, 2], 10, dts) + _rolling_log_ret(mat[:, 3], 10, dts))
+                r_spx = _rolling_log_ret(mat[:, 4], 10, dts)
                 spread = r_def - r_cyc
                 vd, zd, pd = _zscore_last(spread)
                 vs, zs, _ = _zscore_last(r_spx)
                 chains.append({
                     "key": "defensive_cyclical",
                     "as_of": dts[-1],
-                    "def_10d": round((math.exp(float(r_def[-1])) - 1.0) * 100.0, 2),
-                    "cyc_10d": round((math.exp(float(r_cyc[-1])) - 1.0) * 100.0, 2),
+                    "def_10d": round((math.exp(float(r_def[-1])) - 1.0) * 100.0, 2) if math.isfinite(float(r_def[-1])) else 0.0,
+                    "cyc_10d": round((math.exp(float(r_cyc[-1])) - 1.0) * 100.0, 2) if math.isfinite(float(r_cyc[-1])) else 0.0,
                     "spx_10d": round((math.exp(vs) - 1.0) * 100.0, 2),
                     "spread_10d": round((math.exp(vd) - 1.0) * 100.0, 2),
                     "z_def": zd, "pct_def": pd, "z_spx": zs,
@@ -554,9 +625,9 @@ def compute_cross_market_risk(
             dts, mat = _align_series(raw_series, ["101.HG00Y", "101.GC00Y", "102.CL00Y", "105.TLT"], max_ffill=3)
             if mat.shape[0] >= 55:
                 cg_ratio = mat[:, 0] / mat[:, 1]
-                r_cg = _rolling_log_ret(cg_ratio, 20)
-                r_cl = _rolling_log_ret(mat[:, 2], 20)
-                r_tlt = _rolling_log_ret(mat[:, 3], 20)
+                r_cg = _rolling_log_ret(cg_ratio, 20, dts)
+                r_cl = _rolling_log_ret(mat[:, 2], 20, dts)
+                r_tlt = _rolling_log_ret(mat[:, 3], 20, dts)
                 vcg, zcg, pcg = _zscore_last(r_cg)
                 vcl, zcl, pcl = _zscore_last(r_cl)
                 vtlt, ztlt, ptlt = _zscore_last(r_tlt)
@@ -984,13 +1055,8 @@ def compute_cross_market_risk(
                     has_flow = True
                     sector_stale = True
 
-    # Align display trading date: prefer actual structural last open trading day
+    # Display the true structural matrix as_of date (do not mask stale structure with sector date)
     eff_trade_date = str(struct.get("as_of") or sec_trade_date or _last_weekday_iso())[:10]
-    try:
-        if sec_trade_date and sec_trade_date > eff_trade_date and datetime.date.fromisoformat(sec_trade_date).weekday() < 5:
-            eff_trade_date = sec_trade_date
-    except Exception:
-        pass
     is_non_trading = not in_trading
 
     down_ratio = 0.0

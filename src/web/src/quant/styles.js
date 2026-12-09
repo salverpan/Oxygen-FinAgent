@@ -557,7 +557,7 @@ html[data-theme="dark"] .bt-shell.scheme-intl {
   height: 29px;
   padding: 0 10px;
   border-radius: 7px;
-  border: 1px solid var(--bt-border);
+  border: 1px solid var(--bt-hairline);
   background: var(--bt-elevated);
   color: var(--bt-text);
   font-size: 12px;
@@ -587,7 +587,7 @@ html[data-theme="dark"] .bt-shell.scheme-intl {
 .bt-th-btn.is-warn:hover {
   background: rgba(245, 158, 11, 0.14);
 }
-.bt-root.bt-dark .bt-th-btn.is-warn {
+html[data-theme="dark"] .bt-shell .bt-th-btn.is-warn {
   color: #fbbf24;
   border-color: rgba(251, 191, 36, 0.3);
   background: rgba(251, 191, 36, 0.1);
@@ -1387,7 +1387,7 @@ html[data-theme="dark"] .bt-shell.scheme-intl {
 .bt-autosync-mkt {
   font-size: 12px;
   font-weight: 600;
-  color: var(--bt-fg);
+  color: var(--bt-text);
 }
 .bt-autosync-time {
   width: 88px;
@@ -1404,12 +1404,12 @@ html[data-theme="dark"] .bt-shell.scheme-intl {
 }
 .bt-autosync-k {
   font-size: 11px;
-  color: var(--bt-muted);
+  color: var(--bt-text-secondary);
 }
 .bt-autosync-v {
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--bt-fg);
+  color: var(--bt-text);
 }
 .bt-cov-bar {
   width: 52px;
@@ -1453,6 +1453,36 @@ html[data-theme="dark"] .bt-shell.scheme-intl {
   padding: 2px 0;
   border-bottom: 1px solid var(--bt-hairline);
   word-break: break-all;
+}
+.bt-shell button:focus-visible,
+.bt-shell input:focus-visible,
+.bt-shell select:focus-visible,
+.bt-shell textarea:focus-visible {
+  outline: 2px solid var(--bt-accent);
+  outline-offset: 1px;
+}
+@media (max-width: 1120px) {
+  .bt-ware-body {
+    flex-direction: column;
+  }
+  .bt-ware-left {
+    width: 100%;
+    max-width: none;
+    border-right: none;
+    border-bottom: 1px solid var(--bt-hairline);
+  }
+  .bt-fac-kpi-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .bt-fac-left {
+    min-width: 260px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bt-shell * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
 `
 

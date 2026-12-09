@@ -22,6 +22,10 @@ datas = [
     (os.path.join(WEB, "favicon.ico"), "web"),
     (os.path.join(WEB, "vendor"), os.path.join("web", "vendor")),
 ]
+if os.path.isdir(os.path.join(WEB, "chunks")):
+    datas.append((os.path.join(WEB, "chunks"), os.path.join("web", "chunks")))
+if os.path.isdir(os.path.join(WEB, "styles")):
+    datas.append((os.path.join(WEB, "styles"), os.path.join("web", "styles")))
 
 db_file = os.path.join(BASE, "data", "o2.sqlite")
 if os.environ.get("O2_INCLUDE_DB", "0") == "1" and os.path.isfile(db_file):

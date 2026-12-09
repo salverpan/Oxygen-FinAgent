@@ -494,19 +494,70 @@ FACTOR_CATALOG: list[dict] = [
 FACTOR_META_MAP = {f["id"]: f for f in FACTOR_CATALOG}
 
 
+_CUSTOM_FACTOR_REGISTRY: dict[str, Any] = {}
+
+
+def register_factor(
+    factor_id: str,
+    *,
+    name: str,
+    family: str = "Custom",
+    category: str = "自定义",
+    direction: int = 1,
+    formula: str = "",
+    desc: str = "",
+):
+    """Decorator to register an extensible custom factor into FACTOR_CATALOG and compute_factor()."""
+    fid = str(factor_id).strip()
+
+    def _dec(fn):
+        _CUSTOM_FACTOR_REGISTRY[fid] = fn
+        if not any(x.get("id") == fid for x in FACTOR_CATALOG):
+            FACTOR_CATALOG.append({
+                "id": fid,
+                "name": name,
+                "family": family,
+                "category": category,
+                "direction": int(direction),
+                "formula": formula,
+                "desc": desc,
+            })
+        return fn
+
+    return _dec
+
+
 def compute_factor(factor_id: str, panels: dict[str, pd.DataFrame], custom_expr: str = "") -> pd.DataFrame:
     """Compute a factor DataFrame (index=date, columns=symbol) from OHLCV + fundamental panels."""
     o = panels["open"]
     h = panels["high"]
     l = panels["low"]
     c = panels["close"]
-    v = panels["volume"].fillna(0.0)
-    amt = panels.get("amount")
-    if amt is None or amt.empty:
-        amt = c * v
-    vwap = _safe_div(amt, v.replace(0, np.nan)).fillna((h + l + c) / 3.0)
-    ret = c.pct_change()
-    log_v = np.log(v.clip(lower=0) + 1.0)
+    v = panels.get("_cache_v")
+    if v is None:
+        v = panels["volume"].fillna(0.0)
+        panels["_cache_v"] = v
+    amt = panels.get("_cache_amt")
+    if amt is None:
+        raw_amt = panels.get("amount")
+        amt = (c * v) if (raw_amt is None or raw_amt.empty) else raw_amt
+        panels["_cache_amt"] = amt
+    vwap = panels.get("_cache_vwap")
+    if vwap is None:
+        vwap = _safe_div(amt, v.replace(0, np.nan)).fillna((h + l + c) / 3.0)
+        panels["_cache_vwap"] = vwap
+    ret = panels.get("_cache_ret")
+    if ret is None:
+        ret = c.pct_change()
+        panels["_cache_ret"] = ret
+    log_v = panels.get("_cache_log_v")
+    if log_v is None:
+        log_v = np.log(v.clip(lower=0) + 1.0)
+        panels["_cache_log_v"] = log_v
+
+    fid = factor_id.strip()
+    if fid in _CUSTOM_FACTOR_REGISTRY and not custom_expr.strip():
+        return _CUSTOM_FACTOR_REGISTRY[fid](panels, {"open": o, "high": h, "low": l, "close": c, "volume": v, "amount": amt, "vwap": vwap, "ret": ret, "log_v": log_v})
 
     if factor_id == "custom" or custom_expr.strip():
         _nan_df = pd.DataFrame(np.nan, index=c.index, columns=c.columns)
@@ -803,7 +854,26 @@ def eval_custom_formula(expr: str, env_vars: dict[str, pd.DataFrame]) -> pd.Data
         "clip": lambda x, lo, hi: x.clip(lower=lo, upper=hi),
         **env_vars,
     }
-    res = eval(cleaned, safe_ns, {})
+    # AST allowlist validation (prevents attribute traversal, imports, and code injection)
+    import ast
+    try:
+        tree = ast.parse(cleaned, mode="eval")
+    except SyntaxError as e:
+        raise ValueError(f"自定义因子语法错误: {e.msg}") from None
+    _allowed_nodes = (
+        ast.Expression, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.IfExp,
+        ast.Call, ast.Name, ast.Constant, ast.Load, ast.Tuple, ast.List, ast.keyword,
+        ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow,
+        ast.USub, ast.UAdd, ast.Not, ast.And, ast.Or,
+        ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE,
+    )
+    for node in ast.walk(tree):
+        if not isinstance(node, _allowed_nodes):
+            raise ValueError(f"表达式包含不允许的语法结构: {type(node).__name__}")
+        if isinstance(node, ast.Call) and not isinstance(node.func, ast.Name):
+            raise ValueError("表达式仅允许调用白名单因子函数")
+
+    res = eval(compile(tree, "<o2-factor>", "eval"), safe_ns, {})
     if not isinstance(res, pd.DataFrame):
         raise ValueError("表达式必须返回横截面矩阵 DataFrame")
     return res.replace([np.inf, -np.inf], np.nan)

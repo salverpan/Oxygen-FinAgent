@@ -5,6 +5,7 @@ import os
 import shutil
 import sqlite3
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -115,6 +116,7 @@ CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);
 """
 
 
+_SCHEMA_CHECKED_LOCK = threading.Lock()
 _SCHEMA_CHECKED: set[str] = set()
 
 
@@ -137,6 +139,13 @@ def ensure_schema(con: sqlite3.Connection) -> None:
         db_file = ""
     if db_file and db_file in _SCHEMA_CHECKED:
         return
+    with _SCHEMA_CHECKED_LOCK:
+        if db_file and db_file in _SCHEMA_CHECKED:
+            return
+        _ensure_schema_unlocked(con, cur, db_file)
+
+
+def _ensure_schema_unlocked(con: sqlite3.Connection, cur: sqlite3.Cursor, db_file: str) -> None:
     cur.execute(
         """CREATE TABLE IF NOT EXISTS folders(
             id         INTEGER PRIMARY KEY,
@@ -253,6 +262,13 @@ def ensure_schema(con: sqlite3.Connection) -> None:
                 (proj, fpath, now_str),
             )
     con.commit()
+    try:
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_docs_status_dept ON docs(status, dept)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc_seq ON chunks(doc_id, seq)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_chunk_emb_pm ON chunk_emb(provider_id, model)")
+        con.commit()
+    except sqlite3.Error:
+        pass
     if db_file:
         _SCHEMA_CHECKED.add(db_file)
 

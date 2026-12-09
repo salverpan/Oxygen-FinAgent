@@ -1,5 +1,7 @@
 import {
   ref,
+  shallowRef,
+  markRaw,
   reactive,
   computed,
   watch,
@@ -95,18 +97,18 @@ export const BacktestLab = {
       store: { exists: false, total_rows: 0, symbols: 0, min_date: '', max_date: '', basic_rows: 0, limit_rows: 0, bars_5m_rows: 0, bars_5m_symbols: 0, qlib_bin_ready: false, disk_mb: 0, universes: {}, last_sync_at: 0 },
       templates: [],
     })
-    const storeSymbols = ref([])
+    const storeSymbols = shallowRef([])
 
     // Jobs, Compare, Pins & Custom Titles
-    const jobs = ref([])
+    const jobs = shallowRef([])
     const compareIds = ref([])
     const compareCache = reactive({})
     const pinnedJobIds = ref(Array.isArray(saved.pinnedJobIds) ? saved.pinnedJobIds : [])
     const customJobTitles = reactive(saved.customJobTitles && typeof saved.customJobTitles === 'object' ? { ...saved.customJobTitles } : {})
-    const activeBtJob = ref(null)
-    const activeSweepJob = ref(null)
-    const activeEvalJob = ref(null)
-    const activeBatchJob = ref(null)
+    const activeBtJob = shallowRef(null)
+    const activeSweepJob = shallowRef(null)
+    const activeEvalJob = shallowRef(null)
+    const activeBatchJob = shallowRef(null)
     const activeSyncJob = computed(() => quantSyncStore.job)
     const resumableSync = computed(() => quantSyncStore.resumable || envStatus.value.resumable_sync || null)
 
@@ -353,9 +355,11 @@ export const BacktestLab = {
       }
     }
 
+    let pollBusy = false
     function ensurePolling() {
       if (pollTimer || !isViewActive) return
       pollTimer = setInterval(async () => {
+        if (pollBusy || (typeof document !== 'undefined' && document.hidden)) return
         const running = [activeBtJob.value, activeSweepJob.value, activeEvalJob.value, activeBatchJob.value].filter(
           (j) => j && (j.status === 'pending' || j.status === 'running')
         )
@@ -363,41 +367,49 @@ export const BacktestLab = {
           stopPolling()
           return
         }
-        let anyDone = false
-        for (const t of running) {
-          const res = await qGet('/api/quant/job/' + encodeURIComponent(t.id))
-          if (!res || !res.ok || !res.job) continue
-          const u = res.job
-          if (u.job_type === 'backtest') activeBtJob.value = u
-          else if (u.job_type === 'param_sweep') activeSweepJob.value = u
-          else if (u.job_type === 'factor_eval') activeEvalJob.value = u
-          else if (u.job_type === 'factor_batch') activeBatchJob.value = u
+        pollBusy = true
+        try {
+          let anyDone = false
+          for (const t of running) {
+            const res = await qGet('/api/quant/job/' + encodeURIComponent(t.id))
+            if (!res || !res.ok || !res.job) continue
+            const u = markRaw(res.job)
+            if (u.job_type === 'backtest') activeBtJob.value = u
+            else if (u.job_type === 'param_sweep') activeSweepJob.value = u
+            else if (u.job_type === 'factor_eval') activeEvalJob.value = u
+            else if (u.job_type === 'factor_batch') activeBatchJob.value = u
 
-          if (u.status === 'done' || u.status === 'failed') {
-            anyDone = true
-            if (u.status === 'done') {
-              if (u.job_type === 'backtest') {
-                compareCache[u.id] = u
-                message.success(L('Backtest complete', '回测完成'))
-              } else if (u.job_type === 'param_sweep') {
-                message.success(L('Parameter sweep complete', '参数扫描完成'))
-              } else if (u.job_type === 'factor_batch') {
-                loadLeaderboard()
-                message.success(L('Batch evaluation complete', '批量检验完成'))
-              } else if (u.job_type === 'factor_eval') {
-                if (u.params) {
-                  const ck = evalCacheKey(u.params.factor_id, u.params.custom_expr)
-                  evalCache.set(ck, u)
+            if (u.status === 'done' || u.status === 'failed') {
+              anyDone = true
+              if (u.status === 'done') {
+                if (u.job_type === 'backtest') {
+                  compareCache[u.id] = u
+                  const cKeys = Object.keys(compareCache)
+                  if (cKeys.length > 16) delete compareCache[cKeys[0]]
+                  message.success(L('Backtest complete', '回测完成'))
+                } else if (u.job_type === 'param_sweep') {
+                  message.success(L('Parameter sweep complete', '参数扫描完成'))
+                } else if (u.job_type === 'factor_batch') {
+                  loadLeaderboard()
+                  message.success(L('Batch evaluation complete', '批量检验完成'))
+                } else if (u.job_type === 'factor_eval') {
+                  if (u.params) {
+                    const ck = evalCacheKey(u.params.factor_id, u.params.custom_expr)
+                    if (evalCache.size >= 24) evalCache.delete(evalCache.keys().next().value)
+                    evalCache.set(ck, u)
+                  }
+                  loadLeaderboard()
+                  message.success(L('Factor evaluation complete', '因子检验完成'))
                 }
-                loadLeaderboard()
-                message.success(L('Factor evaluation complete', '因子检验完成'))
+              } else if (u.error) {
+                message.error(String(u.error).slice(0, 120))
               }
-            } else if (u.error) {
-              message.error(String(u.error).slice(0, 120))
             }
           }
+          if (anyDone) loadJobs()
+        } finally {
+          pollBusy = false
         }
-        if (anyDone) loadJobs()
       }, 1050)
     }
 

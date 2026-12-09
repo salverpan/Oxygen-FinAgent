@@ -1718,14 +1718,22 @@ const PATTERN_RULES = [
 ]
 
 const CJK_RE = /[\u4e00-\u9fff]/
+const _TRANSLATE_CACHE = new Map()
+const _TRANSLATE_CACHE_MAX = 4096
 
 export function translateTextToEn(raw) {
   if (!raw || typeof raw !== 'string') return raw
   if (!CJK_RE.test(raw)) return raw
   const trimmed = raw.trim()
   if (!trimmed) return raw
+  const cached = _TRANSLATE_CACHE.get(trimmed)
+  if (cached !== undefined) {
+    return cached === null ? raw : raw.replace(trimmed, cached)
+  }
   const hit = EXACT_MAP[trimmed]
   if (hit) {
+    if (_TRANSLATE_CACHE.size >= _TRANSLATE_CACHE_MAX) _TRANSLATE_CACHE.clear()
+    _TRANSLATE_CACHE.set(trimmed, hit)
     return raw.replace(trimmed, hit)
   }
   for (let i = 0; i < PATTERN_RULES.length; i++) {
@@ -1733,9 +1741,13 @@ export function translateTextToEn(raw) {
     const m = trimmed.match(re)
     if (m) {
       const rep = fn(...m)
+      if (_TRANSLATE_CACHE.size >= _TRANSLATE_CACHE_MAX) _TRANSLATE_CACHE.clear()
+      _TRANSLATE_CACHE.set(trimmed, rep)
       return raw.replace(trimmed, rep)
     }
   }
+  if (_TRANSLATE_CACHE.size >= _TRANSLATE_CACHE_MAX) _TRANSLATE_CACHE.clear()
+  _TRANSLATE_CACHE.set(trimmed, null)
   return raw
 }
 
@@ -1808,28 +1820,40 @@ function applyNodeLang(root, lang) {
     for (let i = 0; i < attrEls.length; i++) handleAttrEl(attrEls[i])
   }
 
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  // Reject entire skipped subtrees during walk instead of calling closest() on every text node
+  if (root.nodeType === 1 && shouldSkipElement(root)) return
+  const walker = document.createTreeWalker(
+    root,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(n) {
+        if (n.nodeType === 1) {
+          return (n.matches && n.matches(SKIP_SELECTOR))
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_SKIP
+        }
+        return NodeFilter.FILTER_ACCEPT
+      },
+    },
+  )
   let node = walker.nextNode()
   while (node) {
-    const parent = node.parentElement
-    if (parent && !shouldSkipElement(parent)) {
-      const cur = node.nodeValue || ''
-      if (wantEn) {
-        if (CJK_RE.test(cur)) {
-          const en = translateTextToEn(cur)
-          if (en !== cur) {
-            origTextMap.set(node, cur)
-            node.nodeValue = en
-          }
+    const cur = node.nodeValue || ''
+    if (wantEn) {
+      if (CJK_RE.test(cur)) {
+        const en = translateTextToEn(cur)
+        if (en !== cur) {
+          origTextMap.set(node, cur)
+          node.nodeValue = en
         }
-      } else {
-        const orig = origTextMap.get(node)
-        if (orig != null) {
-          if (cur !== orig && !CJK_RE.test(cur)) {
-            node.nodeValue = orig
-          }
-          origTextMap.delete(node)
+      }
+    } else {
+      const orig = origTextMap.get(node)
+      if (orig != null) {
+        if (cur !== orig && !CJK_RE.test(cur)) {
+          node.nodeValue = orig
         }
+        origTextMap.delete(node)
       }
     }
     node = walker.nextNode()
@@ -1837,8 +1861,29 @@ function applyNodeLang(root, lang) {
 }
 
 let _mo = null
+let _moObserving = false
 let _pendingRaf = 0
 const _dirtyRoots = new Set()
+
+function _syncObserverState() {
+  if (!_mo || typeof document === 'undefined' || !document.body) return
+  if (i18nStore.lang === 'zh') {
+    if (_moObserving) {
+      _mo.disconnect()
+      _moObserving = false
+    }
+    _dirtyRoots.clear()
+  } else if (!_moObserving) {
+    _mo.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: TRANS_ATTRS,
+    })
+    _moObserving = true
+  }
+}
 
 function _flushDomSweep() {
   _pendingRaf = 0
@@ -1870,6 +1915,7 @@ export function setUiLanguage(lang, persistLocal = true) {
   if (typeof document !== 'undefined') {
     document.documentElement.lang = norm === 'zh' ? 'zh-CN' : 'en'
   }
+  _syncObserverState()
   if (changed && typeof requestAnimationFrame !== 'undefined') {
     requestAnimationFrame(() => sweepDomLanguage())
     setTimeout(() => sweepDomLanguage(), 60)
@@ -1880,7 +1926,10 @@ export function setUiLanguage(lang, persistLocal = true) {
 export function installDomI18n() {
   if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
   document.documentElement.lang = i18nStore.lang === 'zh' ? 'zh-CN' : 'en'
-  if (_mo) return
+  if (_mo) {
+    _syncObserverState()
+    return
+  }
   _mo = new MutationObserver((mutations) => {
     if (i18nStore.lang === 'zh') return
     for (let i = 0; i < mutations.length; i++) {
@@ -1901,12 +1950,6 @@ export function installDomI18n() {
       _pendingRaf = requestAnimationFrame(_flushDomSweep)
     }
   })
-  _mo.observe(document.body, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-    attributes: true,
-    attributeFilter: TRANS_ATTRS,
-  })
-  sweepDomLanguage()
+  _syncObserverState()
+  if (i18nStore.lang !== 'zh') sweepDomLanguage()
 }

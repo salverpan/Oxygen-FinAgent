@@ -441,6 +441,7 @@ const MATRIX_FRAMES = [
   [[0, 2], [1, 1], [2, 0]],
   [[0, 1], [1, 0]],
 ]
+const MATRIX_FRAME_SETS = MATRIX_FRAMES.map((pts) => new Set(pts.map(([r, c]) => r * 3 + c)))
 
 export const AuiMotionLoader = defineComponent({
   name: 'AuiMotionLoader',
@@ -452,13 +453,19 @@ export const AuiMotionLoader = defineComponent({
     const frameIdx = ref(0)
     let timer = 0
     onMounted(() => {
+      const reduced = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (reduced) {
+        frameIdx.value = 2
+        return
+      }
       timer = setInterval(() => {
-        frameIdx.value = (frameIdx.value + 1) % MATRIX_FRAMES.length
+        if (typeof document !== 'undefined' && document.hidden) return
+        frameIdx.value = (frameIdx.value + 1) % MATRIX_FRAME_SETS.length
       }, Math.max(60, props.duration || 135))
     })
     onBeforeUnmount(() => { if (timer) clearInterval(timer) })
     return () => {
-      const active = new Set(MATRIX_FRAMES[frameIdx.value].map(([r, c]) => r * 3 + c))
+      const active = MATRIX_FRAME_SETS[frameIdx.value]
       const cells = []
       for (let i = 0; i < 9; i++) {
         cells.push(h('span', { key: i, class: active.has(i) ? 'aui-mg-cell on' : 'aui-mg-cell' }))
@@ -927,17 +934,22 @@ export const AuiDropdown = defineComponent({
       }
     }
 
-    onMounted(() => {
-      document.addEventListener('pointerdown', onDocDown, true)
-      document.addEventListener('keydown', onKey)
-      window.addEventListener('scroll', close, true)
-      window.addEventListener('resize', close)
-    })
+    function bindDropdownListeners(on) {
+      if (on) {
+        document.addEventListener('pointerdown', onDocDown, true)
+        document.addEventListener('keydown', onKey)
+        window.addEventListener('scroll', close, true)
+        window.addEventListener('resize', close)
+      } else {
+        document.removeEventListener('pointerdown', onDocDown, true)
+        document.removeEventListener('keydown', onKey)
+        window.removeEventListener('scroll', close, true)
+        window.removeEventListener('resize', close)
+      }
+    }
+    watch(open, (val) => bindDropdownListeners(!!val))
     onBeforeUnmount(() => {
-      document.removeEventListener('pointerdown', onDocDown, true)
-      document.removeEventListener('keydown', onKey)
-      window.removeEventListener('scroll', close, true)
-      window.removeEventListener('resize', close)
+      bindDropdownListeners(false)
     })
 
     return () => {
