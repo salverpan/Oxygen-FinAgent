@@ -83,6 +83,8 @@ hiddenimports = [
     "search",
     "shell_tool",
     "unified_db",
+    "updater",
+    "version",
     "web_search_tool",
     "widget_runtime",
     "widget_tool",

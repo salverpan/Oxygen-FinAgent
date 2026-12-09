@@ -75,6 +75,10 @@ export function useAppBoot(ctx) {
 
   hydrateActiveSync(true)
 
+  setTimeout(() => {
+    if (typeof ctx.loadUpdateStatus === 'function') ctx.loadUpdateStatus()
+  }, 11000)
+
   if (ctx.tab.value === 'news' || ctx.tab.value === 'dashboard' || ctx.tab.value === 'markets') {
     activateTabData(ctx.tab.value)
   }

@@ -10,7 +10,18 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DIST = os.path.join(ROOT, "dist")
-APP_VERSION = os.environ.get("O2_VERSION", "0.1.0").strip() or "0.1.0"
+
+
+def _default_app_version() -> str:
+    sys.path.insert(0, os.path.join(ROOT, "src"))
+    try:
+        from version import APP_VERSION
+        return str(APP_VERSION).strip() or "0.1.0"
+    except Exception:
+        return "0.1.0"
+
+
+APP_VERSION = os.environ.get("O2_VERSION", "").strip() or _default_app_version()
 ISCC_CANDIDATES = [
     os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Inno Setup 6", "ISCC.exe"),
     os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Inno Setup 6", "ISCC.exe"),
@@ -163,11 +174,11 @@ def main() -> None:
     if os.path.isdir(app_dir):
         shutil.rmtree(app_dir)
 
-    py = os.path.join(ROOT, ".venv", "Scripts", "pyinstaller.exe")
+    py = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
     spec = os.path.join(ROOT, "build.spec")
     env = dict(os.environ)
     env["O2_INCLUDE_DB"] = "0"
-    subprocess.check_call([py, "--noconfirm", "--clean", spec], cwd=ROOT, env=env)
+    subprocess.check_call([py, "-m", "PyInstaller", "--noconfirm", "--clean", spec], cwd=ROOT, env=env)
 
     if not skip_electron:
         bundle_electron_runtime(app_dir)

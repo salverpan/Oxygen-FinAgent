@@ -44,6 +44,7 @@ DEFAULT_CONFIG = {
     "batch_fast_meta": False,
     "browser_download_mode": "sandbox",
     "auto_clean_temp": True,
+    "auto_check_updates": True,
     "ui_density": "default",
     "ui_theme": "light",
     "ui_language": "",

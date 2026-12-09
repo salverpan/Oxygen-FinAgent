@@ -1396,7 +1396,7 @@ export const SettingsView = {
                             <div class="oc-row-desc">{{ L('Local AI research terminal, markets, news & library', '本地多模态文档库、行情看板、快讯与协同浏览器') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
-                            <span class="oc-stat-badge ok">v2.5</span>
+                            <span class="oc-stat-badge ok">v{{ updateState.current_version || cfg.app_version || '0.1.0' }}</span>
                           </div>
                         </div>
 
@@ -1429,17 +1429,137 @@ export const SettingsView = {
                   <!-- 10. 关于 (about) -->
                   <template v-if="showSettingsSec('about')">
                     <div class="oc-group">
-                      <h4 class="oc-group-title">{{ L('Application Info', '应用信息') }}</h4>
+                      <h4 class="oc-group-title">{{ L('Software Update', '版本与在线更新') }}</h4>
                       <div class="oc-card">
                         <div class="oc-row">
                           <div class="oc-row-info">
-                            <div class="oc-row-title">{{ L('Version', '当前版本') }}</div>
-                            <div class="oc-row-desc">{{ L('O2 Financial Research & Workspace Terminal', 'O2 金融研报与智能工作台') }}</div>
+                            <div class="oc-row-title">
+                              <span>{{ L('O2 Current Version', 'O2 当前版本') }}</span>
+                              <span class="oc-stat-badge ok">v{{ updateState.current_version || cfg.app_version || '0.1.0' }}</span>
+                              <span v-if="updateModeLabel" class="oc-stat-badge">{{ updateModeLabel }}</span>
+                              <span v-if="updateState.stage === 'up_to_date'" class="oc-stat-badge ok">{{ L('Up to date', '已是最新') }}</span>
+                              <span v-else-if="updateState.has_update && updateState.stage === 'available'" class="oc-stat-badge warn">{{ L('Update available', '有可用更新') }}</span>
+                            </div>
+                            <div class="oc-row-desc">
+                              <span>{{ L('O2 Financial Research & Workspace Terminal', 'O2 金融研报与智能工作台') }}</span>
+                              <span v-if="updateCheckedTimeText"> · {{ L('Last checked', '上次检查') }}: {{ updateCheckedTimeText }}</span>
+                            </div>
                           </div>
                           <div class="oc-row-ctrl">
-                            <span class="oc-stat-badge ok">v1.0.0</span>
+                            <a-button v-if="updateState.has_update && updateState.can_direct_update && updateState.stage === 'available'"
+                                      type="primary" size="small" :disabled="updateBusy" @click="applyAppUpdate">
+                              {{ L('Update & Restart', '立即更新') }}
+                            </a-button>
+                            <a-button size="small" :loading="updateChecking" :disabled="updateBusy && !updateChecking"
+                                      @click="checkForUpdates(false)">
+                              {{ L('Check for Updates', '检查更新') }}
+                            </a-button>
                           </div>
                         </div>
+
+                        <!-- Update Progress / Available / Error Panel -->
+                        <div v-if="updateState.has_update || ['downloading','verifying','installing','restarting','error'].includes(updateState.stage)"
+                             class="oc-row oc-row-stack">
+                          <!-- Active downloading / installing / restarting progress -->
+                          <div v-if="['downloading','verifying','installing','restarting'].includes(updateState.stage)" class="oc-update-panel is-active">
+                            <div class="oc-update-head">
+                              <div class="oc-update-title">{{ updateState.stage_message || L('Updating…', '正在更新…') }}</div>
+                              <div class="oc-update-meta">
+                                <span v-if="updateState.stage === 'downloading' && updateState.total_bytes > 0">
+                                  {{ formatBytes(updateState.downloaded_bytes) }} / {{ formatBytes(updateState.total_bytes) }}
+                                  ({{ Math.round(updateState.percent || 0) }}%)
+                                  <template v-if="updateState.speed_bps > 0"> · {{ formatBytes(updateState.speed_bps) }}/s</template>
+                                </span>
+                                <a-button v-if="updateState.can_cancel" size="small" @click="cancelAppUpdate">
+                                  {{ L('Cancel', '取消') }}
+                                </a-button>
+                              </div>
+                            </div>
+                            <div class="oc-update-track">
+                              <div :class="['oc-update-bar', (updateState.stage !== 'downloading' || !updateState.total_bytes) ? 'is-indeterminate' : '']"
+                                   :style="updateState.stage === 'downloading' && updateState.total_bytes > 0 ? { width: Math.max(2, Math.min(100, updateState.percent || 0)) + '%' } : {}"></div>
+                            </div>
+                            <div v-if="updateState.stage === 'restarting'" class="oc-row-desc" style="margin-top:6px">
+                              {{ L('O2 will close and relaunch automatically once the update finishes.', '更新完成后 O2 将自动关闭并重新启动，请稍候…') }}
+                            </div>
+                          </div>
+
+                          <!-- Update available summary -->
+                          <div v-else-if="updateState.has_update" class="oc-update-panel">
+                            <div class="oc-update-head">
+                              <div class="oc-update-title">
+                                <template v-if="updateState.commits_behind > 0">
+                                  {{ L('New commits available', '发现新版本提交') }}
+                                  <span class="oc-stat-badge warn">+{{ updateState.commits_behind }}</span>
+                                  <span v-if="updateState.git_remote_commit" class="oc-stat-badge ft-mono">{{ updateState.git_remote_commit }}</span>
+                                </template>
+                                <template v-else>
+                                  {{ updateState.release_name || ('v' + updateState.latest_version) }}
+                                  <span v-if="updateState.asset_size > 0" class="oc-stat-badge">{{ formatBytes(updateState.asset_size) }}</span>
+                                </template>
+                              </div>
+                              <div class="oc-update-meta">
+                                <a-button v-if="updateState.can_direct_update" type="primary" size="small" @click="applyAppUpdate">
+                                  {{ L('Update & Restart Now', '立即更新并重启') }}
+                                </a-button>
+                                <a-button size="small" @click="openExternalUrl(updateState.release_url || updateState.repo_url)">
+                                  {{ L('View on GitHub', '查看发布页') }}
+                                </a-button>
+                              </div>
+                            </div>
+
+                            <div v-if="updateState.incoming_commits && updateState.incoming_commits.length" class="oc-update-commits">
+                              <div v-for="c in updateState.incoming_commits" :key="c.hash" class="oc-update-commit">
+                                <code class="oc-update-hash">{{ c.hash }}</code>
+                                <span class="oc-update-subj">{{ c.subject }}</span>
+                                <span v-if="c.date" class="oc-update-date">{{ c.date.slice(0, 10) }}</span>
+                              </div>
+                            </div>
+                            <pre v-else-if="updateState.release_notes" class="oc-update-notes">{{ updateState.release_notes }}</pre>
+
+                            <div v-if="updateState.dirty_files && updateState.dirty_files.length" class="oc-update-warn">
+                              {{ L('Local tracked changes detected; they will be auto-stashed and restored during update:', '检测到本地已修改文件，更新时将自动 git stash 暂存并恢复：') }}
+                              <span class="ft-mono">{{ updateState.dirty_files.slice(0, 5).join(', ') }}<template v-if="updateState.dirty_files.length > 5"> …</template></span>
+                            </div>
+                          </div>
+
+                          <!-- Error box -->
+                          <div v-else-if="updateState.stage === 'error'" class="oc-update-panel is-error">
+                            <div class="oc-update-head">
+                              <div class="oc-update-title">{{ L('Update check failed', '更新检查失败') }}</div>
+                              <div class="oc-update-meta">
+                                <a-button size="small" @click="checkForUpdates(false)">{{ L('Retry', '重试') }}</a-button>
+                              </div>
+                            </div>
+                            <div class="oc-row-desc" style="word-break:break-word">{{ updateState.error }}</div>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Auto-Check on Launch', '启动时自动检查更新') }}</div>
+                            <div class="oc-row-desc">{{ L('Silently check for new releases in the background after startup', '应用启动后在后台静默检查是否有新版本') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <aui-switch v-model:checked="cfg.auto_check_updates" />
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('GitHub Repository', '开源仓库') }}</div>
+                            <div class="oc-row-desc ft-mono">{{ updateState.repo_url }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-button size="small" @click="openExternalUrl(updateState.repo_url)">{{ L('Open', '打开') }}</a-button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="oc-group">
+                      <h4 class="oc-group-title">{{ L('Local Paths', '本地运行路径') }}</h4>
+                      <div class="oc-card">
                         <div class="oc-row" v-if="cacheReport.database && cacheReport.database.path">
                           <div class="oc-row-info">
                             <div class="oc-row-title">{{ L('Local Database', '本地数据库') }}</div>
@@ -1447,6 +1567,7 @@ export const SettingsView = {
                           </div>
                           <div class="oc-row-ctrl">
                             <span class="oc-stat-badge">{{ formatBytes(cacheReport.database.bytes) }}</span>
+                            <a-button size="small" @click="openCacheDir('data')">{{ L('Open Folder', '打开目录') }}</a-button>
                           </div>
                         </div>
                         <div class="oc-row" v-if="cacheReport.browser_cache && cacheReport.browser_cache.path">

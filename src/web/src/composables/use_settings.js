@@ -35,6 +35,8 @@ export function useSettings(ctx) {
     batch_fast_meta: false,
     browser_download_mode: 'sandbox',
     auto_clean_temp: true,
+    auto_check_updates: true,
+    app_version: '0.1.0',
     ui_density: 'default',
     ui_theme: 'light',
     ui_language: '',
@@ -256,7 +258,12 @@ export function useSettings(ctx) {
       { key: 'storage', label: L('Browser & Storage', '浏览器与存储'), icon: ICO.storage },
     ],
     [
-      { key: 'about', label: L('About', '关于'), icon: ICO.info },
+      {
+        key: 'about',
+        label: L('About', '关于'),
+        icon: ICO.info,
+        badge: () => (updateState.has_update ? L('Update', '有更新') : ''),
+      },
     ],
   ])
 
@@ -313,8 +320,8 @@ export function useSettings(ctx) {
     },
     about: {
       title: L('About', '关于'),
-      desc: L('Application version and local paths', '应用版本与运行路径'),
-      keywords: 'about 关于 版本 version 数据库 sqlite 路径 profile',
+      desc: L('Application version, direct updates, and local paths', '应用版本、在线更新与运行路径'),
+      keywords: 'about 关于 版本 version 更新 update 检查更新 升级 upgrade github release 数据库 sqlite 路径 profile',
     },
   }))
 
@@ -343,6 +350,7 @@ export function useSettings(ctx) {
     settingsSearch.value = ''
     settingsSection.value = norm
     if (norm === 'storage' || norm === 'about') loadCacheStatus()
+    if (norm === 'about') loadUpdateStatus()
     if (norm === 'news') { ctx.loadNewsFeeds(); ctx.loadNewsStatus() }
   }
 
@@ -369,6 +377,211 @@ export function useSettings(ctx) {
   })
 
   const cacheClearing = ref('')
+
+  const updateState = reactive({
+    current_version: '0.1.0',
+    install_mode: '',
+    repo_url: 'https://github.com/salverpan/Oxygen-FinAgent',
+    stage: 'idle',
+    stage_message: '',
+    has_update: false,
+    can_direct_update: true,
+    update_channel: '',
+    latest_version: '',
+    release_name: '',
+    release_notes: '',
+    release_url: 'https://github.com/salverpan/Oxygen-FinAgent/releases',
+    published_at: '',
+    asset_name: '',
+    asset_size: 0,
+    git_branch: '',
+    git_commit: '',
+    git_remote_commit: '',
+    commits_behind: 0,
+    commits_ahead: 0,
+    incoming_commits: [],
+    dirty_files: [],
+    downloaded_bytes: 0,
+    total_bytes: 0,
+    percent: 0,
+    speed_bps: 0,
+    can_cancel: false,
+    last_checked_at: 0,
+    error: '',
+  })
+
+  const updateChecking = ref(false)
+  let updatePollTimer = 0
+  let updateReconnectTimer = 0
+
+  const updateBusy = computed(() => (
+    updateChecking.value ||
+    ['checking', 'downloading', 'verifying', 'installing', 'restarting'].includes(updateState.stage)
+  ))
+
+  const updateModeLabel = computed(() => {
+    const m = updateState.install_mode
+    if (m === 'installer') return L('Windows Installer', '桌面安装版')
+    if (m === 'portable') return L('Portable Edition', '绿色便携版')
+    if (m === 'git') {
+      const br = updateState.git_branch || 'master'
+      const cm = updateState.git_commit ? `@${updateState.git_commit}` : ''
+      return `${L('Git Source', '源码模式')} · ${br}${cm}`
+    }
+    if (m === 'source') return L('Source Mode', '源码模式')
+    return ''
+  })
+
+  const updateCheckedTimeText = computed(() => {
+    const ts = Number(updateState.last_checked_at || 0)
+    if (!ts) return ''
+    try {
+      return new Date(ts * 1000).toLocaleString()
+    } catch (_e) {
+      return ''
+    }
+  })
+
+  function _applyUpdatePayload(res) {
+    if (!res || typeof res !== 'object') return
+    const keys = Object.keys(updateState)
+    for (const k of keys) {
+      if (res[k] !== undefined) updateState[k] = res[k]
+    }
+  }
+
+  function _stopUpdatePoll() {
+    if (updatePollTimer) {
+      clearInterval(updatePollTimer)
+      updatePollTimer = 0
+    }
+  }
+
+  function _watchServerReconnect() {
+    if (updateReconnectTimer) return
+    let attempts = 0
+    updateReconnectTimer = setInterval(async () => {
+      attempts += 1
+      if (attempts > 90) {
+        clearInterval(updateReconnectTimer)
+        updateReconnectTimer = 0
+        return
+      }
+      try {
+        const r = await fetch('/api/update/status', { cache: 'no-store' })
+        if (r.ok) {
+          const j = await r.json()
+          if (j && j.stage !== 'restarting') {
+            clearInterval(updateReconnectTimer)
+            updateReconnectTimer = 0
+            window.location.reload()
+          }
+        }
+      } catch (_e) { /* server is restarting */ }
+    }, 1500)
+  }
+
+  function _startUpdatePoll() {
+    if (updatePollTimer) return
+    updatePollTimer = setInterval(async () => {
+      try {
+        const res = await api.get('/api/update/status')
+        if (res && res.ok) {
+          _applyUpdatePayload(res)
+          if (res.stage === 'restarting') {
+            _stopUpdatePoll()
+            _watchServerReconnect()
+          } else if (!['checking', 'downloading', 'verifying', 'installing'].includes(res.stage)) {
+            _stopUpdatePoll()
+            if (res.stage === 'error' && res.error) {
+              message.error(res.error)
+            }
+          }
+        }
+      } catch (_e) {
+        if (updateState.stage === 'installing' || updateState.stage === 'restarting') {
+          updateState.stage = 'restarting'
+          updateState.stage_message = L('Restarting O2…', '正在重启 O2…')
+          _stopUpdatePoll()
+          _watchServerReconnect()
+        }
+      }
+    }, 450)
+  }
+
+  async function loadUpdateStatus() {
+    try {
+      const res = await api.get('/api/update/status')
+      if (res && res.ok) {
+        _applyUpdatePayload(res)
+        if (['downloading', 'verifying', 'installing'].includes(res.stage)) {
+          _startUpdatePoll()
+        }
+      }
+    } catch (_e) { /* ignore */ }
+  }
+
+  async function checkForUpdates(silent) {
+    if (updateChecking.value) return
+    updateChecking.value = true
+    updateState.error = ''
+    try {
+      const res = await api.post('/api/update/check', {})
+      if (res && res.ok) {
+        _applyUpdatePayload(res)
+        if (!silent) {
+          if (res.stage === 'error') {
+            message.error(res.error || L('Failed to check for updates', '检查更新失败'))
+          } else if (res.has_update) {
+            message.success(res.stage_message || L('New update available', '发现新版本'))
+          } else {
+            message.success(res.stage_message || L('You are up to date', '当前已是最新版本'))
+          }
+        }
+      } else if (!silent) {
+        message.error((res && res.error) || L('Failed to check for updates', '检查更新失败'))
+      }
+    } catch (e) {
+      updateState.stage = 'error'
+      updateState.error = String(e)
+      if (!silent) message.error(String(e))
+    } finally {
+      updateChecking.value = false
+    }
+  }
+
+  async function applyAppUpdate() {
+    try {
+      const res = await api.post('/api/update/apply', {})
+      if (!res || !res.ok) {
+        const err = (res && res.error) || L('Failed to start update', '启动更新失败')
+        updateState.error = err
+        message.error(err)
+        return
+      }
+      _applyUpdatePayload(res)
+      _startUpdatePoll()
+    } catch (e) {
+      updateState.stage = 'error'
+      updateState.error = String(e)
+      message.error(String(e))
+    }
+  }
+
+  async function cancelAppUpdate() {
+    try {
+      const res = await api.post('/api/update/cancel', {})
+      if (res && res.ok) _applyUpdatePayload(res)
+      _stopUpdatePoll()
+    } catch (_e) { /* ignore */ }
+  }
+
+  function openExternalUrl(url) {
+    if (!url) return
+    try {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    } catch (_e) { /* ignore */ }
+  }
 
   function formatBytes(bytes) {
     const n = Number(bytes) || 0
@@ -441,7 +654,10 @@ export function useSettings(ctx) {
 
   watch(ctx.tab, (next, prev) => {
     if (prev && prev !== 'settings') lastAppTab.value = prev
-    if (next === 'settings') loadCacheStatus()
+    if (next === 'settings') {
+      loadCacheStatus()
+      loadUpdateStatus()
+    }
   })
 
   watch(() => cfg.browser_download_mode, () => {
@@ -455,6 +671,7 @@ export function useSettings(ctx) {
     }
     ctx.pulseSettings()
     if (sec === 'storage' || sec === 'about') loadCacheStatus()
+    if (sec === 'about') loadUpdateStatus()
   })
 
   const settingsNavMap = {}
@@ -576,6 +793,11 @@ export function useSettings(ctx) {
   onBeforeUnmount(() => {
     if (settingsPillResizeRaf) cancelAnimationFrame(settingsPillResizeRaf)
     window.removeEventListener('resize', onWinResizeSettingsPill)
+    _stopUpdatePoll()
+    if (updateReconnectTimer) {
+      clearInterval(updateReconnectTimer)
+      updateReconnectTimer = 0
+    }
   })
 
   const addProvider = reactive({ open: false, kind: 'custom', name: '', protocol: 'openai', base_url: '', api_key: '' })
@@ -805,6 +1027,9 @@ export function useSettings(ctx) {
     cfg.batch_fast_meta = !!c.batch_fast_meta
     cfg.browser_download_mode = c.browser_download_mode || 'sandbox'
     cfg.auto_clean_temp = c.auto_clean_temp !== false
+    cfg.auto_check_updates = c.auto_check_updates !== false
+    cfg.app_version = c.app_version || '0.1.0'
+    if (c.app_version) updateState.current_version = c.app_version
     cfg.ui_density = c.ui_density || 'default'
     cfg.ui_theme = c.ui_theme === 'dark' ? 'dark' : 'light'
     document.documentElement.dataset.theme = cfg.ui_theme
@@ -879,6 +1104,7 @@ export function useSettings(ctx) {
       batch_fast_meta: !!cfg.batch_fast_meta,
       browser_download_mode: cfg.browser_download_mode || 'sandbox',
       auto_clean_temp: !!cfg.auto_clean_temp,
+      auto_check_updates: !!cfg.auto_check_updates,
       ui_density: cfg.ui_density || 'default',
       ui_theme: cfg.ui_theme === 'dark' ? 'dark' : 'light',
       ui_language: cfg.ui_language === 'zh' ? 'zh' : (cfg.ui_language === 'en' ? 'en' : (readSavedLocalLang() || '')),
@@ -1014,7 +1240,7 @@ export function useSettings(ctx) {
     cfg.temperature, cfg.top_k, cfg.shell, cfg.browser, cfg.api_call,
     cfg.web_search, cfg.web_search_mode, cfg.web_search_read_url, cfg.web_search_count, cfg.web_search_base_url,
     cfg.pdf_ocr_mode, cfg.batch_concurrency, cfg.batch_fast_meta,
-    cfg.browser_download_mode, cfg.auto_clean_temp,
+    cfg.browser_download_mode, cfg.auto_clean_temp, cfg.auto_check_updates,
     cfg.ui_density, cfg.ui_theme, cfg.ui_language, cfg.default_tab, cfg.followup_mode,
     cfg.news_enabled, cfg.news_auto_translate, cfg.news_refresh_minutes,
     cfg.news_llm_provider_id, cfg.news_llm_model, cfg.news_rsshub_base,
@@ -1944,6 +2170,16 @@ export function useSettings(ctx) {
     loadCacheStatus,
     clearCacheTarget,
     openCacheDir,
+    updateState,
+    updateChecking,
+    updateBusy,
+    updateModeLabel,
+    updateCheckedTimeText,
+    loadUpdateStatus,
+    checkForUpdates,
+    applyAppUpdate,
+    cancelAppUpdate,
+    openExternalUrl,
     llmPillStyle,
     embedPillStyle,
     apiPillStyle,

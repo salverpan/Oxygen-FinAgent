@@ -34,12 +34,30 @@ import quant_engine as quant_mod
 import search as search_mod
 import embed as embed_mod
 import unified_db as udb_mod
+import updater as updater_mod
+import version as version_mod
 import web_search_tool as web_search_mod
 import widget_tool as widget_mod
 import widget_runtime as widget_rt_mod
 
 APP_TITLE = "O2"
 HERE = os.path.dirname(os.path.abspath(__file__))
+_ELECTRON_PROC = None
+
+
+def _request_app_shutdown() -> None:
+    global _ELECTRON_PROC
+    proc = _ELECTRON_PROC
+    if proc is not None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    try:
+        STATE.shutdown()
+    except Exception:
+        pass
+    os._exit(0)
 
 
 def app_dir() -> str:
@@ -220,6 +238,20 @@ class State:
             on_refreshed=lambda rec: widget_mod.sync_widget_to_dashboard(self.config, rec),
         )
         self.widget_scheduler.start()
+        self.updater = updater_mod.UpdaterManager(
+            self.base,
+            user_data_dir(),
+            proxy_fn=lambda: self.market.resolve_proxy(),
+            on_restart=_request_app_shutdown,
+        )
+        if self.config.data.get("auto_check_updates", True):
+            def _bg_update_check() -> None:
+                time.sleep(8.0)
+                try:
+                    self.updater.check()
+                except Exception:
+                    pass
+            threading.Thread(target=_bg_update_check, daemon=True, name="o2-update-boot-check").start()
         catalog_mod.init(os.path.join(self.base, "build"))
         threading.Thread(target=catalog_mod.refresh, daemon=True).start()
         try:
@@ -590,6 +622,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._browser_state()
         if path == "/api/cache/status":
             return self._cache_status()
+        if path == "/api/update/status":
+            return self._update_status()
         if path == "/api/chats":
             return self._chats_get()
         if path == "/api/news/status":
@@ -744,6 +778,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._cache_clear()
         if u.path == "/api/cache/open":
             return self._cache_open_dir()
+        if u.path == "/api/update/check":
+            return self._update_check()
+        if u.path == "/api/update/apply":
+            return self._update_apply()
+        if u.path == "/api/update/cancel":
+            return self._update_cancel()
         if u.path == "/api/chats":
             return self._chats_save()
         if u.path == "/api/news/feeds/save":
@@ -1165,6 +1205,8 @@ class Handler(BaseHTTPRequestHandler):
         d["src_root"] = STATE.src_root
         d["detected_system_proxy"] = STATE.market.system_proxy()
         d["db_path"] = STATE.db_path
+        d["app_version"] = version_mod.APP_VERSION
+        d["auto_check_updates"] = bool(STATE.config.data.get("auto_check_updates", True))
         return self._json(d)
 
     def _models(self) -> None:
@@ -1350,7 +1392,7 @@ class Handler(BaseHTTPRequestHandler):
         prev_news_enabled = bool(STATE.config.data.get("news_enabled"))
         for bool_k in (
             "shell", "browser", "api_call", "web_search", "web_search_read_url",
-            "batch_fast_meta", "auto_clean_temp",
+            "batch_fast_meta", "auto_clean_temp", "auto_check_updates",
             "news_enabled", "news_auto_translate",
         ):
             if bool_k in body and body[bool_k] is not None:
@@ -1950,6 +1992,32 @@ class Handler(BaseHTTPRequestHandler):
 
     def _cache_status(self) -> None:
         return self._json(self._build_cache_report())
+
+    def _update_status(self) -> None:
+        return self._json({"ok": True, **STATE.updater.status()})
+
+    def _update_check(self) -> None:
+        try:
+            st = STATE.updater.check()
+            return self._json({"ok": True, **st})
+        except Exception as e:
+            return self._err(str(e))
+
+    def _update_apply(self) -> None:
+        try:
+            ok, msg, st = STATE.updater.start_apply()
+            if not ok:
+                return self._json({"ok": False, "error": msg, **st})
+            return self._json({"ok": True, "message": msg, **st})
+        except Exception as e:
+            return self._err(str(e))
+
+    def _update_cancel(self) -> None:
+        try:
+            st = STATE.updater.cancel()
+            return self._json({"ok": True, **st})
+        except Exception as e:
+            return self._err(str(e))
 
     def _cache_clear(self) -> None:
         body = self._body()
@@ -2971,6 +3039,7 @@ def _find_electron() -> tuple[str, str]:
 
 
 def _run_window(url: str) -> bool:
+    global _ELECTRON_PROC
     electron_exe, desk_dir = _find_electron()
     if electron_exe and desk_dir:
         import subprocess
@@ -2983,7 +3052,9 @@ def _run_window(url: str) -> bool:
                 cwd=desk_dir,
                 env=env,
             )
+            _ELECTRON_PROC = proc
             proc.wait()
+            _ELECTRON_PROC = None
             return True
         except OSError as e:
             print(f"Electron 启动失败：{e}")

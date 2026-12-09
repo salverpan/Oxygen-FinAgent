@@ -1,4 +1,4 @@
-import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chunk-VC46IEJQ.js";var a={name:"SettingsView",setup(){return e()},template:`
+import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chunk-VC46IEJQ.js";var o={name:"SettingsView",setup(){return e()},template:`
         <div class="settings">
           <div class="oc-settings-wrap">
             <div class="oc-settings-inner">
@@ -1389,7 +1389,7 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                             <div class="oc-row-desc">{{ L('Local AI research terminal, markets, news & library', '\u672C\u5730\u591A\u6A21\u6001\u6587\u6863\u5E93\u3001\u884C\u60C5\u770B\u677F\u3001\u5FEB\u8BAF\u4E0E\u534F\u540C\u6D4F\u89C8\u5668') }}</div>
                           </div>
                           <div class="oc-row-ctrl">
-                            <span class="oc-stat-badge ok">v2.5</span>
+                            <span class="oc-stat-badge ok">v{{ updateState.current_version || cfg.app_version || '0.1.0' }}</span>
                           </div>
                         </div>
 
@@ -1422,17 +1422,137 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                   <!-- 10. \u5173\u4E8E (about) -->
                   <template v-if="showSettingsSec('about')">
                     <div class="oc-group">
-                      <h4 class="oc-group-title">{{ L('Application Info', '\u5E94\u7528\u4FE1\u606F') }}</h4>
+                      <h4 class="oc-group-title">{{ L('Software Update', '\u7248\u672C\u4E0E\u5728\u7EBF\u66F4\u65B0') }}</h4>
                       <div class="oc-card">
                         <div class="oc-row">
                           <div class="oc-row-info">
-                            <div class="oc-row-title">{{ L('Version', '\u5F53\u524D\u7248\u672C') }}</div>
-                            <div class="oc-row-desc">{{ L('O2 Financial Research & Workspace Terminal', 'O2 \u91D1\u878D\u7814\u62A5\u4E0E\u667A\u80FD\u5DE5\u4F5C\u53F0') }}</div>
+                            <div class="oc-row-title">
+                              <span>{{ L('O2 Current Version', 'O2 \u5F53\u524D\u7248\u672C') }}</span>
+                              <span class="oc-stat-badge ok">v{{ updateState.current_version || cfg.app_version || '0.1.0' }}</span>
+                              <span v-if="updateModeLabel" class="oc-stat-badge">{{ updateModeLabel }}</span>
+                              <span v-if="updateState.stage === 'up_to_date'" class="oc-stat-badge ok">{{ L('Up to date', '\u5DF2\u662F\u6700\u65B0') }}</span>
+                              <span v-else-if="updateState.has_update && updateState.stage === 'available'" class="oc-stat-badge warn">{{ L('Update available', '\u6709\u53EF\u7528\u66F4\u65B0') }}</span>
+                            </div>
+                            <div class="oc-row-desc">
+                              <span>{{ L('O2 Financial Research & Workspace Terminal', 'O2 \u91D1\u878D\u7814\u62A5\u4E0E\u667A\u80FD\u5DE5\u4F5C\u53F0') }}</span>
+                              <span v-if="updateCheckedTimeText"> \xB7 {{ L('Last checked', '\u4E0A\u6B21\u68C0\u67E5') }}: {{ updateCheckedTimeText }}</span>
+                            </div>
                           </div>
                           <div class="oc-row-ctrl">
-                            <span class="oc-stat-badge ok">v1.0.0</span>
+                            <a-button v-if="updateState.has_update && updateState.can_direct_update && updateState.stage === 'available'"
+                                      type="primary" size="small" :disabled="updateBusy" @click="applyAppUpdate">
+                              {{ L('Update & Restart', '\u7ACB\u5373\u66F4\u65B0') }}
+                            </a-button>
+                            <a-button size="small" :loading="updateChecking" :disabled="updateBusy && !updateChecking"
+                                      @click="checkForUpdates(false)">
+                              {{ L('Check for Updates', '\u68C0\u67E5\u66F4\u65B0') }}
+                            </a-button>
                           </div>
                         </div>
+
+                        <!-- Update Progress / Available / Error Panel -->
+                        <div v-if="updateState.has_update || ['downloading','verifying','installing','restarting','error'].includes(updateState.stage)"
+                             class="oc-row oc-row-stack">
+                          <!-- Active downloading / installing / restarting progress -->
+                          <div v-if="['downloading','verifying','installing','restarting'].includes(updateState.stage)" class="oc-update-panel is-active">
+                            <div class="oc-update-head">
+                              <div class="oc-update-title">{{ updateState.stage_message || L('Updating\u2026', '\u6B63\u5728\u66F4\u65B0\u2026') }}</div>
+                              <div class="oc-update-meta">
+                                <span v-if="updateState.stage === 'downloading' && updateState.total_bytes > 0">
+                                  {{ formatBytes(updateState.downloaded_bytes) }} / {{ formatBytes(updateState.total_bytes) }}
+                                  ({{ Math.round(updateState.percent || 0) }}%)
+                                  <template v-if="updateState.speed_bps > 0"> \xB7 {{ formatBytes(updateState.speed_bps) }}/s</template>
+                                </span>
+                                <a-button v-if="updateState.can_cancel" size="small" @click="cancelAppUpdate">
+                                  {{ L('Cancel', '\u53D6\u6D88') }}
+                                </a-button>
+                              </div>
+                            </div>
+                            <div class="oc-update-track">
+                              <div :class="['oc-update-bar', (updateState.stage !== 'downloading' || !updateState.total_bytes) ? 'is-indeterminate' : '']"
+                                   :style="updateState.stage === 'downloading' && updateState.total_bytes > 0 ? { width: Math.max(2, Math.min(100, updateState.percent || 0)) + '%' } : {}"></div>
+                            </div>
+                            <div v-if="updateState.stage === 'restarting'" class="oc-row-desc" style="margin-top:6px">
+                              {{ L('O2 will close and relaunch automatically once the update finishes.', '\u66F4\u65B0\u5B8C\u6210\u540E O2 \u5C06\u81EA\u52A8\u5173\u95ED\u5E76\u91CD\u65B0\u542F\u52A8\uFF0C\u8BF7\u7A0D\u5019\u2026') }}
+                            </div>
+                          </div>
+
+                          <!-- Update available summary -->
+                          <div v-else-if="updateState.has_update" class="oc-update-panel">
+                            <div class="oc-update-head">
+                              <div class="oc-update-title">
+                                <template v-if="updateState.commits_behind > 0">
+                                  {{ L('New commits available', '\u53D1\u73B0\u65B0\u7248\u672C\u63D0\u4EA4') }}
+                                  <span class="oc-stat-badge warn">+{{ updateState.commits_behind }}</span>
+                                  <span v-if="updateState.git_remote_commit" class="oc-stat-badge ft-mono">{{ updateState.git_remote_commit }}</span>
+                                </template>
+                                <template v-else>
+                                  {{ updateState.release_name || ('v' + updateState.latest_version) }}
+                                  <span v-if="updateState.asset_size > 0" class="oc-stat-badge">{{ formatBytes(updateState.asset_size) }}</span>
+                                </template>
+                              </div>
+                              <div class="oc-update-meta">
+                                <a-button v-if="updateState.can_direct_update" type="primary" size="small" @click="applyAppUpdate">
+                                  {{ L('Update & Restart Now', '\u7ACB\u5373\u66F4\u65B0\u5E76\u91CD\u542F') }}
+                                </a-button>
+                                <a-button size="small" @click="openExternalUrl(updateState.release_url || updateState.repo_url)">
+                                  {{ L('View on GitHub', '\u67E5\u770B\u53D1\u5E03\u9875') }}
+                                </a-button>
+                              </div>
+                            </div>
+
+                            <div v-if="updateState.incoming_commits && updateState.incoming_commits.length" class="oc-update-commits">
+                              <div v-for="c in updateState.incoming_commits" :key="c.hash" class="oc-update-commit">
+                                <code class="oc-update-hash">{{ c.hash }}</code>
+                                <span class="oc-update-subj">{{ c.subject }}</span>
+                                <span v-if="c.date" class="oc-update-date">{{ c.date.slice(0, 10) }}</span>
+                              </div>
+                            </div>
+                            <pre v-else-if="updateState.release_notes" class="oc-update-notes">{{ updateState.release_notes }}</pre>
+
+                            <div v-if="updateState.dirty_files && updateState.dirty_files.length" class="oc-update-warn">
+                              {{ L('Local tracked changes detected; they will be auto-stashed and restored during update:', '\u68C0\u6D4B\u5230\u672C\u5730\u5DF2\u4FEE\u6539\u6587\u4EF6\uFF0C\u66F4\u65B0\u65F6\u5C06\u81EA\u52A8 git stash \u6682\u5B58\u5E76\u6062\u590D\uFF1A') }}
+                              <span class="ft-mono">{{ updateState.dirty_files.slice(0, 5).join(', ') }}<template v-if="updateState.dirty_files.length > 5"> \u2026</template></span>
+                            </div>
+                          </div>
+
+                          <!-- Error box -->
+                          <div v-else-if="updateState.stage === 'error'" class="oc-update-panel is-error">
+                            <div class="oc-update-head">
+                              <div class="oc-update-title">{{ L('Update check failed', '\u66F4\u65B0\u68C0\u67E5\u5931\u8D25') }}</div>
+                              <div class="oc-update-meta">
+                                <a-button size="small" @click="checkForUpdates(false)">{{ L('Retry', '\u91CD\u8BD5') }}</a-button>
+                              </div>
+                            </div>
+                            <div class="oc-row-desc" style="word-break:break-word">{{ updateState.error }}</div>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Auto-Check on Launch', '\u542F\u52A8\u65F6\u81EA\u52A8\u68C0\u67E5\u66F4\u65B0') }}</div>
+                            <div class="oc-row-desc">{{ L('Silently check for new releases in the background after startup', '\u5E94\u7528\u542F\u52A8\u540E\u5728\u540E\u53F0\u9759\u9ED8\u68C0\u67E5\u662F\u5426\u6709\u65B0\u7248\u672C') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <aui-switch v-model:checked="cfg.auto_check_updates" />
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('GitHub Repository', '\u5F00\u6E90\u4ED3\u5E93') }}</div>
+                            <div class="oc-row-desc ft-mono">{{ updateState.repo_url }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-button size="small" @click="openExternalUrl(updateState.repo_url)">{{ L('Open', '\u6253\u5F00') }}</a-button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="oc-group">
+                      <h4 class="oc-group-title">{{ L('Local Paths', '\u672C\u5730\u8FD0\u884C\u8DEF\u5F84') }}</h4>
+                      <div class="oc-card">
                         <div class="oc-row" v-if="cacheReport.database && cacheReport.database.path">
                           <div class="oc-row-info">
                             <div class="oc-row-title">{{ L('Local Database', '\u672C\u5730\u6570\u636E\u5E93') }}</div>
@@ -1440,6 +1560,7 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                           </div>
                           <div class="oc-row-ctrl">
                             <span class="oc-stat-badge">{{ formatBytes(cacheReport.database.bytes) }}</span>
+                            <a-button size="small" @click="openCacheDir('data')">{{ L('Open Folder', '\u6253\u5F00\u76EE\u5F55') }}</a-button>
                           </div>
                         </div>
                         <div class="oc-row" v-if="cacheReport.browser_cache && cacheReport.browser_cache.path">
@@ -1616,4 +1737,4 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
       </a-form-item>
     </a-form>
   </aui-dialog>
-`};export{a as SettingsView};
+`};export{o as SettingsView};
