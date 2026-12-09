@@ -405,8 +405,8 @@ O2/
 
 前往 **[GitHub Releases](https://github.com/salverpan/Oxygen-FinAgent/releases)** 下载，已完整内置 Python 核心引擎与 **Electron 35 原生浏览器外壳**，无需配置任何开发环境：
 
-- **`O2-v0.1.0-win-x64-setup.exe`** — Windows 一键安装版（无需管理员权限）。
-- **`O2-v0.1.0-win-x64-portable.zip`** — 免安装绿色便携版，解压后双击 `O2.exe` 即可运行。
+- **`O2-v0.1.1-win-x64-setup.exe`** — Windows 一键安装版（无需管理员权限）。
+- **`O2-v0.1.1-win-x64-portable.zip`** — 免安装绿色便携版，解压后双击 `O2.exe` 即可运行。
 - *（可选）* 双击程序目录内的 `install_quant.bat` 即可按需安装独立量化实验舱环境（`.venv_quant`，需本机有 Python 3.10+）。
 
 ### 方式二：源码运行（开发者 / macOS / Linux / Windows）

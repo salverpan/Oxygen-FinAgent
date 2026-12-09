@@ -405,8 +405,8 @@ O2/
 
 Download from **[GitHub Releases](https://github.com/salverpan/Oxygen-FinAgent/releases)** — includes the full Python core & embedded **Electron 35** browser shell with zero Python/Node setup required:
 
-- **`O2-v0.1.0-win-x64-setup.exe`** — One-click Windows installer (no admin privileges required).
-- **`O2-v0.1.0-win-x64-portable.zip`** — Unzip and run `O2.exe` directly.
+- **`O2-v0.1.1-win-x64-setup.exe`** — One-click Windows installer (no admin privileges required).
+- **`O2-v0.1.1-win-x64-portable.zip`** — Unzip and run `O2.exe` directly.
 - *(Optional)* Double-click `install_quant.bat` in the O2 folder to install the isolated `.venv_quant` Quant Lab add-on (requires Python 3.10+).
 
 ### Option B: Run From Source (Developers / macOS / Linux / Windows)

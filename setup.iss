@@ -1,8 +1,8 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.1.1"
 #endif
 #ifndef OutputBaseFilename
-  #define OutputBaseFilename "O2-v0.1.0-win-x64-setup"
+  #define OutputBaseFilename "O2-v0.1.1-win-x64-setup"
 #endif
 #define MyAppName "O2"
 #define MyAppExeName "O2.exe"
