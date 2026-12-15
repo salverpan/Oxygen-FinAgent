@@ -3231,11 +3231,32 @@ html.dark .mc-spread-state.ok { color: #34d399; }
   animation: dn-pulse 1.2s ease-in-out infinite;
 }
 .dn-skel-line {
-  height: 10px;
-  border-radius: 5px;
-  background: linear-gradient(90deg, var(--fin-seg-bg) 25%, var(--fin-row-hover) 50%, var(--fin-seg-bg) 75%);
-  background-size: 200% 100%;
-  animation: dn-shimmer 1.5s linear infinite;
+  height: 9px;
+  border-radius: 999px;
+  background: linear-gradient(
+    105deg,
+    rgba(15, 23, 42, 0.045) 0%,
+    rgba(15, 23, 42, 0.045) 36%,
+    rgba(255, 255, 255, 0.78) 50%,
+    rgba(15, 23, 42, 0.045) 64%,
+    rgba(15, 23, 42, 0.045) 100%
+  );
+  background-color: rgba(15, 23, 42, 0.035);
+  background-size: 240% 100%;
+  animation: dn-shimmer 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+:root[data-theme="dark"] .dn-skel-line,
+html.dark .dn-skel-line {
+  background: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0.035) 0%,
+    rgba(255, 255, 255, 0.035) 36%,
+    rgba(255, 255, 255, 0.11) 50%,
+    rgba(255, 255, 255, 0.035) 64%,
+    rgba(255, 255, 255, 0.035) 100%
+  );
+  background-color: rgba(255, 255, 255, 0.025);
+  background-size: 240% 100%;
 }
 .dn-skel-line.w-100 { width: 100%; }
 .dn-skel-line.w-92 { width: 92%; }
@@ -4976,23 +4997,40 @@ html.dark .anf-float-v2 {
 
 /* ==================== Unified Minimalist Graphite Shimmer Skeletons ==================== */
 @keyframes o2Shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+  0% { background-position: 220% 0; }
+  100% { background-position: -120% 0; }
 }
 .o2-skel {
   display: block;
-  border-radius: 4px;
-  background: linear-gradient(90deg, rgba(15, 23, 42, 0.05) 25%, rgba(15, 23, 42, 0.105) 50%, rgba(15, 23, 42, 0.05) 75%);
-  background-size: 200% 100%;
-  animation: o2Shimmer 1.35s ease-in-out infinite;
+  border-radius: 999px;
+  background-color: rgba(15, 23, 42, 0.04);
+  background-image: linear-gradient(
+    105deg,
+    transparent 0%,
+    transparent 34%,
+    rgba(255, 255, 255, 0.82) 50%,
+    transparent 66%,
+    transparent 100%
+  );
+  background-size: 240% 100%;
+  animation: o2Shimmer 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 :root[data-theme="dark"] .o2-skel,
 html.dark .o2-skel {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.045) 25%, rgba(255, 255, 255, 0.095) 50%, rgba(255, 255, 255, 0.045) 75%);
-  background-size: 200% 100%;
+  background-color: rgba(255, 255, 255, 0.042);
+  background-image: linear-gradient(
+    105deg,
+    transparent 0%,
+    transparent 34%,
+    rgba(255, 255, 255, 0.105) 50%,
+    transparent 66%,
+    transparent 100%
+  );
+  background-size: 240% 100%;
 }
 @media (prefers-reduced-motion: reduce) {
-  .o2-skel { animation: none; }
+  .o2-skel,
+  .dn-skel-line { animation: none; }
 }
 .o2-skel-list {
   display: flex;
@@ -5018,7 +5056,7 @@ html.dark .o2-skel {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 14px 16px 16px;
+  padding: 16px 18px 16px;
   gap: 10px;
 }
 .o2-skel-chart-inline {
@@ -5028,20 +5066,24 @@ html.dark .o2-skel {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 14px 16px 16px;
+  padding: 16px 18px 16px;
   gap: 10px;
 }
 .o2-skel-bars {
   flex: 1;
   display: flex;
   align-items: flex-end;
-  gap: 6px;
+  gap: 7px;
   padding-top: 8px;
 }
 .o2-skel-bars > span {
   flex: 1;
-  border-radius: 3px 3px 0 0;
+  border-radius: 5px 5px 2px 2px;
+  opacity: 0.85;
 }
+.o2-skel-bars > span:nth-child(2n) { animation-delay: 0.08s; }
+.o2-skel-bars > span:nth-child(3n) { animation-delay: 0.16s; }
+.o2-skel-bars > span:nth-child(4n) { animation-delay: 0.24s; }
 .o2-skel-heat {
   flex: 1;
   display: grid;
@@ -5057,6 +5099,11 @@ html.dark .o2-skel {
   height: 100%;
   border-radius: 6px;
 }
+.o2-skel-heat > span:nth-child(2) { animation-delay: 0.08s; }
+.o2-skel-heat > span:nth-child(3) { animation-delay: 0.16s; }
+.o2-skel-heat > span:nth-child(4) { animation-delay: 0.12s; }
+.o2-skel-heat > span:nth-child(5) { animation-delay: 0.20s; }
+.o2-skel-heat > span:nth-child(6) { animation-delay: 0.28s; }
 .o2-skel-kv-wrap {
   display: flex;
   flex-direction: column;
