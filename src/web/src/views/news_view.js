@@ -50,12 +50,6 @@ export const NewsView = {
 
             <div class="news-cmd-right">
               <span class="o2-vsep news-right-sep"></span>
-              <div class="o2-text-tabs">
-                <button v-for="vm in [{id:'zh',l:'译文'},{id:'bilingual',l:'双语'},{id:'orig',l:'原文'}]" :key="vm.id"
-                        type="button" :class="['o2-text-tab', newsViewMode === vm.id ? 'on' : '']"
-                        @click="newsViewMode = vm.id">{{ vm.l }}</button>
-              </div>
-              <span class="o2-vsep"></span>
               <button type="button" class="ft-icon-btn news-ico-sm" title="全部标为已读" aria-label="全部标为已读" @click="markAllNewsRead()" v-html="ICO.checkAll"></button>
               <button type="button" :class="['ft-icon-btn news-ico-sm', newsFilters.starred ? 'on' : '']" :aria-pressed="!!newsFilters.starred" title="仅看收藏" aria-label="收藏"
                       @click="newsFilters.starred = !newsFilters.starred; runNewsSearch(true)"
@@ -65,29 +59,6 @@ export const NewsView = {
                       @click="fetchNewsNow()" v-html="ICO.reload"></button>
               <button type="button" class="ft-icon-btn news-ico-sm" title="订阅源设置" aria-label="设置" @click="openNewsSettings" v-html="ICO.settings"></button>
             </div>
-          </div>
-
-          <div class="ft-telemetry ft-mono">
-            <span>订阅源 <b>{{ newsStatus.feeds_enabled || 0 }}/{{ newsStatus.feeds_total || 0 }}</b></span>
-            <span>快讯 <b>{{ newsStatus.items_total || 0 }}</b></span>
-            <span v-if="newsStatus.dedup_saved > 0">去重 <b>-{{ newsStatus.dedup_saved }}</b></span>
-            <span>事件簇 <b>{{ newsStatus.clusters_total || 0 }}</b></span>
-            <span>实体 <b>{{ newsStatus.entities_total || 0 }}</b></span>
-            <span style="display:inline-flex;align-items:center;gap:6px">
-              <span>情绪</span>
-              <span class="ft-tone-bar">
-                <span :style="{ width: toneRatio.bullish + '%', background: 'var(--up)' }"></span>
-                <span :style="{ width: toneRatio.neutral + '%', background: '#94a3b8' }"></span>
-                <span :style="{ width: toneRatio.bearish + '%', background: 'var(--down)' }"></span>
-              </span>
-              <b>{{ newsStatus.net_tone >= 0 ? '+' : '' }}{{ newsStatus.net_tone || 0 }}</b>
-            </span>
-            <button v-if="newsFilters.entity" type="button" class="ft-chip on"
-                    @click="newsFilters.entity = ''; runNewsSearch(true)">
-              {{ newsFilters.entity }} ×
-            </button>
-            <span class="spacer"></span>
-            <span v-if="newsLastSearchMode === 'hybrid+rerank' || newsLastSearchMode === 'hybrid'" class="hint">混合语义精排</span>
           </div>
 
           <div v-if="showBreakingBanner && currentBreaking"
@@ -256,6 +227,30 @@ export const NewsView = {
                 </section>
               </div>
             </aside>
+          </div>
+
+          <!-- 遥测状态条下沉为底部状态栏，顶部不再连叠三层 -->
+          <div class="ft-telemetry ft-telemetry-foot ft-mono">
+            <span>订阅源 <b>{{ newsStatus.feeds_enabled || 0 }}/{{ newsStatus.feeds_total || 0 }}</b></span>
+            <span>快讯 <b>{{ newsStatus.items_total || 0 }}</b></span>
+            <span v-if="newsStatus.dedup_saved > 0">去重 <b>-{{ newsStatus.dedup_saved }}</b></span>
+            <span>事件簇 <b>{{ newsStatus.clusters_total || 0 }}</b></span>
+            <span>实体 <b>{{ newsStatus.entities_total || 0 }}</b></span>
+            <span style="display:inline-flex;align-items:center;gap:6px">
+              <span>情绪</span>
+              <span class="ft-tone-bar">
+                <span :style="{ width: toneRatio.bullish + '%', background: 'var(--up)' }"></span>
+                <span :style="{ width: toneRatio.neutral + '%', background: '#8f8f96' }"></span>
+                <span :style="{ width: toneRatio.bearish + '%', background: 'var(--down)' }"></span>
+              </span>
+              <b>{{ newsStatus.net_tone >= 0 ? '+' : '' }}{{ newsStatus.net_tone || 0 }}</b>
+            </span>
+            <button v-if="newsFilters.entity" type="button" class="ft-chip on"
+                    @click="newsFilters.entity = ''; runNewsSearch(true)">
+              {{ newsFilters.entity }} ×
+            </button>
+            <span class="spacer"></span>
+            <span v-if="newsLastSearchMode === 'hybrid+rerank' || newsLastSearchMode === 'hybrid'" class="hint">混合语义精排</span>
           </div>
       </div>
 `,

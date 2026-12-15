@@ -6,7 +6,175 @@ export const ChatView = {
     return useO2Context()
   },
   template: `
-      <div class="chatwrap" :class="{ 'bw-inline-open': askBrowserOpen }" ref="chatwrapEl">
+      <div class="chat-layout">
+        <!-- 问答专属可折叠会话侧栏（离开问答页即自动释放空间，消除全站双侧栏） -->
+        <aside v-if="cfg.ui_density !== 'topbar'"
+               class="chat-sider"
+               :class="{
+                 'is-collapsed': !chatSiderOpen,
+                 'sider-inbox': cfg.ui_density === 'compact'
+               }"
+               aria-label="会话列表">
+          <div class="chat-sider-inner">
+            <section class="hist chat-hist">
+              <div v-if="cfg.ui_density === 'compact'" class="sider-quick-actions">
+                <div class="sider-search-row">
+                  <span class="sider-search-ico" v-html="ICO.search"></span>
+                  <input v-model="histSearchQuery" type="text" class="sider-search-input" aria-label="搜索会话" placeholder="搜索会话…" />
+                  <button v-if="histSearchQuery" type="button" class="sider-search-clear" aria-label="清空搜索" @click="histSearchQuery = ''">×</button>
+                </div>
+              </div>
+              <div class="hist-head">
+                <span class="hist-head-label">{{ cfg.ui_density === 'compact' ? '最近' : '会话' }}</span>
+                <span class="hist-head-actions">
+                  <aui-tooltip title="新建会话">
+                    <button type="button" class="hist-tool" aria-label="新建会话" @click="newChat">
+                      <span class="nav-ico" v-html="ICO.plus"></span>
+                    </button>
+                  </aui-tooltip>
+                </span>
+              </div>
+
+              <!-- 收件箱模式 (PinnedList 跨组飞移) -->
+              <div v-if="cfg.ui_density === 'compact'" class="hist-scroll inbox-scroll">
+                <div v-if="!filteredSessionChats.length" class="hist-empty">暂无匹配会话</div>
+                <aui-pinned-list v-else class="aui-pinned-list" @pinned-change="togglePinSessionById">
+                  <aui-pinned-group v-if="pinnedFilteredChats.length">
+                    <aui-pinned-label class="aui-pinned-label">已置顶</aui-pinned-label>
+                    <aui-pinned-items class="aui-pinned-items">
+                      <aui-pinned-item v-for="c in pinnedFilteredChats" :key="c.id" :id="c.id" custom-trigger>
+                        <div role="button" tabindex="0" :class="['inbox-item', c.id === chatId ? 'on' : '']"
+                             :title="c.title" @click="openHistChat(c)" @keydown.enter.prevent="openHistChat(c)">
+                          <div class="inbox-item-top">
+                            <span class="inbox-item-title">{{ c.title || '新对话' }}</span>
+                            <matrix-loader v-if="runningIds[c.id]" />
+                            <span v-else class="hist-item-acts">
+                              <aui-pinned-trigger as-child>
+                                <button type="button" class="hist-pin-btn on" title="取消置顶" aria-label="取消置顶" @click.stop v-html="ICO.pin"></button>
+                              </aui-pinned-trigger>
+                              <button type="button" class="hist-del-btn" title="删除对话" aria-label="删除对话" @click.stop="deleteSessionById(c.id)" v-html="ICO.trash"></button>
+                            </span>
+                          </div>
+                          <div class="inbox-item-sub">
+                            <span class="inbox-item-proj">{{ convTurnCount(c) }} 轮对话</span>
+                            <span class="inbox-item-time">{{ convRelTime(c.activeAt || c.createdAt) }}</span>
+                          </div>
+                        </div>
+                      </aui-pinned-item>
+                    </aui-pinned-items>
+                  </aui-pinned-group>
+                  <aui-unpinned-group v-if="unpinnedFilteredChats.length">
+                    <aui-pinned-label v-if="pinnedFilteredChats.length" class="aui-pinned-label">最近</aui-pinned-label>
+                    <aui-pinned-items class="aui-pinned-items">
+                      <aui-pinned-item v-for="c in unpinnedFilteredChats" :key="c.id" :id="c.id" custom-trigger>
+                        <div role="button" tabindex="0" :class="['inbox-item', c.id === chatId ? 'on' : '']"
+                             :title="c.title" @click="openHistChat(c)" @keydown.enter.prevent="openHistChat(c)">
+                          <div class="inbox-item-top">
+                            <span class="inbox-item-title">{{ c.title || '新对话' }}</span>
+                            <matrix-loader v-if="runningIds[c.id]" />
+                            <span v-else class="hist-item-acts">
+                              <aui-pinned-trigger as-child>
+                                <button type="button" class="hist-pin-btn" title="置顶会话" aria-label="置顶会话" @click.stop v-html="ICO.pin"></button>
+                              </aui-pinned-trigger>
+                              <button type="button" class="hist-del-btn" title="删除对话" aria-label="删除对话" @click.stop="deleteSessionById(c.id)" v-html="ICO.trash"></button>
+                            </span>
+                          </div>
+                          <div class="inbox-item-sub">
+                            <span class="inbox-item-proj">{{ convTurnCount(c) }} 轮对话</span>
+                            <span class="inbox-item-time">{{ convRelTime(c.activeAt || c.createdAt) }}</span>
+                          </div>
+                        </div>
+                      </aui-pinned-item>
+                    </aui-pinned-items>
+                  </aui-unpinned-group>
+                </aui-pinned-list>
+              </div>
+
+              <!-- 标准侧边会话列表模式 (PinnedList 跨组飞移) -->
+              <div v-else class="hist-scroll">
+                <div v-if="!allSessionChats.length" class="hist-empty">暂无历史对话</div>
+                <aui-pinned-list v-else class="aui-pinned-list" @pinned-change="togglePinSessionById">
+                  <aui-pinned-group v-if="pinnedSessionChats.length">
+                    <aui-pinned-label class="aui-pinned-label">已置顶</aui-pinned-label>
+                    <aui-pinned-items class="aui-pinned-items">
+                      <aui-pinned-item v-for="c in pinnedSessionChats" :key="c.id" :id="c.id" custom-trigger>
+                        <div role="button" tabindex="0" :class="['hist-item', c.id === chatId ? 'on' : '']"
+                             :title="c.title" @click="openHistChat(c)" @keydown.enter.prevent="openHistChat(c)">
+                          <span class="hist-title">{{ c.title || '新对话' }}</span>
+                          <matrix-loader v-if="runningIds[c.id]" />
+                          <span v-else class="hist-item-acts">
+                            <aui-pinned-trigger as-child>
+                              <button type="button" class="hist-pin-btn on" title="取消置顶" aria-label="取消置顶" @click.stop v-html="ICO.pin"></button>
+                            </aui-pinned-trigger>
+                            <button type="button" class="hist-del-btn" title="删除对话" aria-label="删除对话" @click.stop="deleteSessionById(c.id)" v-html="ICO.trash"></button>
+                          </span>
+                        </div>
+                      </aui-pinned-item>
+                    </aui-pinned-items>
+                  </aui-pinned-group>
+                  <aui-unpinned-group v-if="unpinnedSessionChats.length">
+                    <aui-pinned-label v-if="pinnedSessionChats.length" class="aui-pinned-label">全部会话</aui-pinned-label>
+                    <aui-pinned-items class="aui-pinned-items">
+                      <aui-pinned-item v-for="c in unpinnedSessionChats" :key="c.id" :id="c.id" custom-trigger>
+                        <div role="button" tabindex="0" :class="['hist-item', c.id === chatId ? 'on' : '']"
+                             :title="c.title" @click="openHistChat(c)" @keydown.enter.prevent="openHistChat(c)">
+                          <span class="hist-title">{{ c.title || '新对话' }}</span>
+                          <matrix-loader v-if="runningIds[c.id]" />
+                          <span v-else class="hist-item-acts">
+                            <aui-pinned-trigger as-child>
+                              <button type="button" class="hist-pin-btn" title="置顶会话" aria-label="置顶会话" @click.stop v-html="ICO.pin"></button>
+                            </aui-pinned-trigger>
+                            <button type="button" class="hist-del-btn" title="删除对话" aria-label="删除对话" @click.stop="deleteSessionById(c.id)" v-html="ICO.trash"></button>
+                          </span>
+                        </div>
+                      </aui-pinned-item>
+                    </aui-pinned-items>
+                  </aui-unpinned-group>
+                </aui-pinned-list>
+              </div>
+            </section>
+          </div>
+        </aside>
+
+        <div class="chatwrap" :class="{ 'bw-inline-open': askBrowserOpen }" ref="chatwrapEl">
+          <!-- 轻量会话上下文顶栏 -->
+          <header class="chat-topbar">
+            <div class="chat-topbar-left">
+              <aui-tooltip v-if="cfg.ui_density !== 'topbar'" :title="chatSiderOpen ? L('Hide Sessions', '收起会话栏') : L('Show Sessions', '展开会话栏')">
+                <button type="button"
+                        :class="['chat-tb-btn', chatSiderOpen ? 'on' : '']"
+                        :aria-label="chatSiderOpen ? '收起会话栏' : '展开会话栏'"
+                        :aria-pressed="chatSiderOpen"
+                        @click="toggleChatSider">
+                  <span class="icon-svg" v-html="ICO.panelLeft"></span>
+                </button>
+              </aui-tooltip>
+              <aui-tooltip v-if="cfg.ui_density !== 'topbar' && !chatSiderOpen" title="新建会话">
+                <button type="button" class="chat-tb-btn" aria-label="新建会话" @click="newChat">
+                  <span class="icon-svg" v-html="ICO.plus"></span>
+                </button>
+              </aui-tooltip>
+              <span class="chat-tb-title" :title="activeChatTitle">{{ activeChatTitle }}</span>
+            </div>
+            <div class="chat-topbar-right">
+              <aui-tooltip :title="askBrowserBtnTooltip">
+                <button type="button"
+                        aria-label="协同浏览器"
+                        :aria-pressed="askBrowserOpen"
+                        :class="[
+                          'chat-tb-btn',
+                          'bw-toggle-btn',
+                          askBrowserOpen ? 'on' : '',
+                          browserState.coPanel.waitingHuman ? 'waiting-human' : (browserState.coPanel.aiActive ? 'ai-busy' : '')
+                        ]"
+                        @click="toggleAskBrowserByUser">
+                  <span class="icon-svg" v-html="ICO.globe"></span>
+                </button>
+              </aui-tooltip>
+            </div>
+          </header>
+
+          <!-- 协同浏览器：保持原有顶部展开位置与完整功能不变 -->
           <div :class="['ask-bw-dock', askBrowserOpen ? 'open' : '', askBwDragging ? 'is-dragging' : '']"
                @wheel.ctrl.prevent="onAskBrowserWheel">
             <div class="ask-bw-dock-inner">
@@ -87,71 +255,6 @@ export const ChatView = {
               </div>
             </div>
           </div>
-
-          <aui-sheet :open="!!(cfg.news_enabled && askNewsOpen)"
-                     side="right"
-                     :floating="true"
-                     sheet-class="ask-news-float anf-float-v2"
-                     :sheet-style="askNewsFloatStyle">
-            <div class="anf-head anf-head-v2" @pointerdown="onAskNewsDragStart">
-              <div class="anf-title-v2">
-                <span class="anf-drag-grip" aria-hidden="true">⋮⋮</span>
-                <span>快讯引用</span>
-                <span v-if="newsItems.length" class="anf-cnt ft-mono">{{ newsItems.length }}</span>
-              </div>
-              <div style="display:flex;align-items:center;gap:2px" @pointerdown.stop>
-                <button type="button" class="ft-icon-btn" style="width:24px;height:24px" title="刷新快讯" aria-label="刷新快讯" @click="fetchNewsNow()" v-html="ICO.reload"></button>
-                <button type="button" class="ft-icon-btn" style="width:24px;height:24px" title="关闭" aria-label="关闭快讯窗口" @click="askNewsOpen = false" v-html="ICO.close"></button>
-              </div>
-            </div>
-            <div class="anf-tools-v2">
-              <div class="anf-search-wrap">
-                <span class="news-search-ico" v-html="ICO.search"></span>
-                <input v-model="newsFilters.q" type="text" class="news-search-inp" placeholder="搜索快讯…"
-                       @keydown.enter.prevent="runNewsSearch(true)" />
-                <button v-if="newsFilters.q" type="button" class="news-search-clr" aria-label="清空"
-                        @click="newsFilters.q = ''; runNewsSearch(true)">×</button>
-                <button type="button" :class="['news-sem-btn', newsSearchMode === 'semantic' ? 'on' : '']"
-                        :aria-pressed="newsSearchMode === 'semantic'"
-                        title="切换语义向量检索"
-                        @click="newsSearchMode = newsSearchMode === 'semantic' ? 'keyword' : 'semantic'; if ((newsFilters.q || '').trim()) runNewsSearch(true)">
-                  语义
-                </button>
-              </div>
-              <div class="o2-text-tabs">
-                <button v-for="lg in [{id:'all',l:L('All','全部')},{id:'zh',l:L('ZH','中')},{id:'en',l:L('EN','英')},{id:'ru',l:L('RU','俄')},{id:'ja',l:L('JA','日')}]" :key="lg.id"
-                        type="button" :class="['o2-text-tab', newsFilters.lang === lg.id ? 'on' : '']"
-                        @click="newsFilters.lang = lg.id; runNewsSearch(true)">{{ lg.l }}</button>
-              </div>
-            </div>
-            <div class="anf-list anf-list-v2">
-              <o2-empty v-if="!newsItems.length" description="暂无快讯" />
-              <div v-for="it in newsItems" :key="it.id"
-                   :class="['anf-row-v2', askNewsPicked[it.id] ? 'picked' : '']"
-                   @click="toggleAskNewsPick(it)">
-                <span class="anf-pick-bar" aria-hidden="true"></span>
-                <div class="anf-row-body">
-                  <div class="anf-row-meta">
-                    <span class="anf-row-src">{{ it.feed_name }}</span>
-                    <span class="anf-row-time ft-mono">{{ formatNewsTime(it.published_at) }}</span>
-                  </div>
-                  <div class="anf-row-title" data-i18n-skip>{{ newsTitle(it) }}</div>
-                  <div v-if="it.entities && it.entities.length" class="anf-row-ents" @click.stop>
-                    <span v-for="e in it.entities.slice(0, 3)" :key="e.name" class="fin-ent-link"
-                          @click="openEntityDossier(e.name)">{{ entityName(e) }}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div class="anf-foot-v2">
-              <span class="hint ft-mono" style="font-size:11px">已选 {{ askNewsPickedCount }} 条</span>
-              <div class="anf-foot-acts">
-                <button type="button" class="anf-act-btn" :disabled="!askNewsPickedCount" @click="askNewsPicked = {}">清空</button>
-                <button type="button" class="anf-act-btn" :disabled="!askNewsPickedCount" @click="citeSelectedNewsToAsk(false)">引用</button>
-                <button type="button" class="anf-act-btn primary" :disabled="!askNewsPickedCount" @click="citeSelectedNewsToAsk(true)">立即分析</button>
-              </div>
-            </div>
-          </aui-sheet>
 
           <div class="chat-stage">
             <transition name="ascii-fade">
@@ -395,24 +498,6 @@ export const ChatView = {
                     <span class="icon-svg" v-html="ICO.search"></span>
                   </button>
                 </aui-tooltip>
-                <aui-tooltip :title="askBrowserBtnTooltip">
-                  <button type="button"
-                          aria-label="协同浏览器"
-                          :class="[
-                            'attach-btn',
-                            'bw-toggle-btn',
-                            askBrowserOpen ? 'on' : '',
-                            browserState.coPanel.waitingHuman ? 'waiting-human' : (browserState.coPanel.aiActive ? 'ai-busy' : '')
-                          ]"
-                          @click="toggleAskBrowserByUser">
-                    <span class="icon-svg" v-html="ICO.globe"></span>
-                  </button>
-                </aui-tooltip>
-                <aui-tooltip v-if="cfg.news_enabled" title="快讯引用">
-                  <button type="button" aria-label="快讯引用" :class="['attach-btn', askNewsOpen ? 'on' : '']" @click="toggleAskNews">
-                    <span class="icon-svg" v-html="ICO.rss"></span>
-                  </button>
-                </aui-tooltip>
                 <input ref="attachInput" class="attach-input" type="file" multiple
                        accept=".xlsx,.csv,.pdf,.doc,.docx,.md,.markdown,.json,.txt,.jpg,.jpeg,.png,.tif,.tiff,.svg,.webp,.heif,.heic" @change="onAttachPicked" />
                 <span class="spacer"></span>
@@ -498,6 +583,7 @@ export const ChatView = {
               </div>
             </div>
           </div>
+        </div>
       </div>
 `,
 }

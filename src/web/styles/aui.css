@@ -434,8 +434,7 @@ html[data-theme="dark"] .aui-hl-seg-surface {
 }
 .aui-hl-cap-surface {
   border-radius: 6px;
-  background: #1d4ed8;
-  box-shadow: 0 2px 6px rgba(29, 78, 216, .22);
+  background: var(--primary);
   pointer-events: none;
 }
 .aui-hl-doc-surface {
@@ -572,9 +571,9 @@ html[data-theme="dark"] .aui-hl-seg-surface {
   top: 0;
   left: 0;
   right: 0;
-  height: 2.5px;
+  height: 2px;
   z-index: 6;
-  background: linear-gradient(90deg, var(--primary), #60a5fa);
+  background: var(--primary);
   border-radius: 0 2px 2px 0;
   pointer-events: none;
 }

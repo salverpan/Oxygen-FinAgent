@@ -116,11 +116,20 @@ export const WarehouseView = {
           {{ (envStatus.store && envStatus.store.min_date) ? (envStatus.store.min_date + ' – ' + envStatus.store.max_date) : '-' }}
         </span>
       </div>
+      <div class="bt-kpi-item">
+        <span class="bt-kpi-lbl">{{ L('Engine Health', '引擎状态') }}</span>
+        <div class="bt-env-badges">
+          <span :class="['bt-env-dot', envStatus.ok ? 'ok' : 'off']">Python</span>
+          <span :class="['bt-env-dot', (envStatus.store && envStatus.store.qlib_bin_ready) ? 'ok' : 'off']">Qlib</span>
+          <span :class="['bt-env-dot', envStatus.tushare_ready ? 'ok' : 'off']">Tushare</span>
+        </div>
+      </div>
     </div>
 
     <div class="bt-ware-body">
-      <!-- Left Inspector: Market Selection, Sync & Auto-Sync -->
+      <!-- Left Inspector: Scrollable Market Config + Sticky Sync CTA Footer -->
       <div class="bt-ware-left">
+        <div class="bt-ware-left-scroll">
         <!-- Independent Market Cards (each market isolated in its own card) -->
         <div class="bt-inspector-sec">
           <div class="bt-sec-label">
@@ -281,31 +290,6 @@ export const WarehouseView = {
               <a-textarea v-model:value="syncForm.custom_symbols_text" :rows="2" size="small"
                           placeholder="TSLA, NVDA, 600519.SH, 0700.HK" />
             </div>
-
-            <div class="bt-form-row" style="gap:6px">
-              <button type="button" class="bt-primary-btn" style="flex:1" :disabled="isSyncRunning" @click="$emit('run-sync')">
-                {{ isSyncRunning ? L('Syncing...', '同步中...') : L('Full / Gap Sync', '全量/补缺同步') }}
-              </button>
-              <button v-if="!isSyncRunning" type="button" class="bt-ghost-btn" @click="$emit('run-incremental')">{{ L('Incremental', '增量更新') }}</button>
-              <button v-else type="button" class="bt-ghost-btn" @click="$emit('stop-sync')">{{ L('Pause', '暂停') }}</button>
-            </div>
-
-            <div v-if="!isSyncRunning && resumableSync" class="bt-form-row">
-              <span class="ft-mono bt-muted" style="font-size:11.5px">
-                {{ L('Checkpoint', '断点进度') }} {{ resumableSync.done_symbols }} / {{ resumableSync.total_symbols }}
-              </span>
-              <button type="button" class="bt-text-btn" @click="$emit('run-sync', resumableSync)">{{ L('Resume Sync', '继续同步') }}</button>
-            </div>
-
-            <div v-if="activeSyncJob && isSyncRunning" class="bt-form-row col" style="gap:4px">
-              <div style="display:flex;justify-content:space-between;font-size:11.5px" class="bt-muted">
-                <span>{{ activeSyncJob.stage }}</span>
-                <span class="ft-mono">{{ activeSyncJob.progress }}%</span>
-              </div>
-              <div class="bt-prog-track" style="width:100%">
-                <div class="bt-prog-fill" :style="{ width: (activeSyncJob.progress || 3) + '%' }"></div>
-              </div>
-            </div>
           </div>
         </div>
 
@@ -357,6 +341,33 @@ export const WarehouseView = {
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+        </div>
+
+        <!-- Sticky Sync Action Footer -->
+        <div class="bt-ware-foot">
+          <div v-if="!isSyncRunning && resumableSync" class="bt-ware-foot-sub">
+            <span class="ft-mono bt-muted" style="font-size:11px">
+              {{ L('Checkpoint', '断点进度') }} {{ resumableSync.done_symbols }} / {{ resumableSync.total_symbols }}
+            </span>
+            <button type="button" class="bt-text-btn" @click="$emit('run-sync', resumableSync)">{{ L('Resume Sync', '继续同步') }}</button>
+          </div>
+          <div v-if="activeSyncJob && isSyncRunning" class="bt-ware-foot-prog">
+            <div style="display:flex;justify-content:space-between;font-size:11px" class="bt-muted">
+              <span>{{ activeSyncJob.stage }}</span>
+              <span class="ft-mono">{{ activeSyncJob.progress }}%</span>
+            </div>
+            <div class="bt-prog-track" style="width:100%">
+              <div class="bt-prog-fill" :style="{ width: (activeSyncJob.progress || 3) + '%' }"></div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <button type="button" class="bt-primary-btn" style="flex:1" :disabled="isSyncRunning" @click="$emit('run-sync')">
+              {{ isSyncRunning ? L('Syncing...', '同步中...') : L('Full / Gap Sync', '全量/补缺同步') }}
+            </button>
+            <button v-if="!isSyncRunning" type="button" class="bt-ghost-btn" @click="$emit('run-incremental')">{{ L('Incremental', '增量更新') }}</button>
+            <button v-else type="button" class="bt-ghost-btn" @click="$emit('stop-sync')">{{ L('Pause', '暂停') }}</button>
           </div>
         </div>
       </div>

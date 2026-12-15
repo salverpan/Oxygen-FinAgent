@@ -69,6 +69,7 @@ export const FactorLabView = {
     const icPanelTab = ref('series')
     const crossPanelTab = ref('stocks')
     const formulaRef = ref(null)
+    const formulaStudioOpen = ref(!!props.useCustomExpr)
 
     const sortedRows = computed(() => {
       const q = factorSearch.value.trim().toLowerCase()
@@ -213,6 +214,7 @@ export const FactorLabView = {
       newCustomName,
       icPanelTab,
       crossPanelTab,
+      formulaStudioOpen,
       sortedRows,
       activeFactorMeta,
       primarySummary,
@@ -304,8 +306,13 @@ export const FactorLabView = {
         </table>
       </div>
 
-      <!-- Docked Formula Studio -->
-      <div class="bt-formula-studio">
+      <!-- Collapsible Formula Studio (collapsed by default so factor leaderboard gets full height) -->
+      <div class="bt-formula-studio" :class="{ collapsed: !formulaStudioOpen && !useCustomExpr }">
+        <div class="bt-formula-toggle-bar" @click="formulaStudioOpen = !(formulaStudioOpen || useCustomExpr); if (!formulaStudioOpen) $emit('update:useCustomExpr', false)">
+          <span style="font-weight:500;font-size:12px">{{ L('Custom Formula Studio', '自定义因子公式') }}</span>
+          <span class="bt-muted" style="font-size:11.5px">{{ (formulaStudioOpen || useCustomExpr) ? L('Collapse ▾', '收起 ▾') : L('Expand ▴', '展开编写 ▴') }}</span>
+        </div>
+        <template v-if="formulaStudioOpen || useCustomExpr">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
           <div class="bt-chip-strip">
             <button v-for="op in FORMULA_OPS" :key="op.lbl" type="button" class="bt-chip-btn ft-mono"
@@ -335,6 +342,7 @@ export const FactorLabView = {
             {{ isEvalRunning && useCustomExpr ? L('Computing...', '计算中...') : L('Evaluate Formula', '检验公式') }}
           </button>
         </div>
+        </template>
       </div>
 
       <!-- Basket Action Bar -->

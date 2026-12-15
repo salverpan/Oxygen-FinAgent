@@ -6,120 +6,6 @@ export const DashboardModals = {
     return useO2Context()
   },
   template: `
-  <aui-drawer v-model:open="dashCustomizeOpen" title="看板布局" :width="400" placement="right">
-    <div style="display:flex;flex-direction:column;gap:12px">
-      <div v-if="activeWorkspaceObj" class="wcd-sec" style="gap:8px">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <span class="wcd-sec-title">当前工作区</span>
-          <div style="display:flex;align-items:center;gap:6px">
-            <a-button size="small" @click="createDashboardWorkspace()">新建</a-button>
-            <a-button size="small" @click="duplicateDashboardWorkspace()">复制</a-button>
-            <a-button size="small" danger :disabled="(dashboardLayout.workspaces || []).length <= 1" @click="deleteDashboardWorkspace()">删除</a-button>
-          </div>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px">
-          <a-input v-model:value="activeWorkspaceObj.name" size="small" placeholder="工作区名称" @blur="saveDashboardLayout()" @pressEnter="saveDashboardLayout()" />
-          <a-button size="small" @click="toggleDashboardLock()">{{ dashboardLayout.locked ? '解锁' : '锁定' }}</a-button>
-          <a-button size="small" @click="compactWorkspaceWidgets(activeWorkspaceObj); saveDashboardLayout()">对齐</a-button>
-        </div>
-      </div>
-
-      <div v-if="activeWorkspaceObj" style="display:flex;flex-direction:column;gap:8px">
-        <div v-for="w in activeWorkspaceObj.widgets" :key="w.id"
-             style="border:1px solid var(--fin-border);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--fin-card)">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <b style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ w.title }}</b>
-            <div style="display:flex;align-items:center;gap:6px;flex:none">
-              <button type="button" :class="['ft-chip', w.enabled !== false ? 'on' : '']"
-                      @click="w.enabled = w.enabled === false; saveDashboardLayout()">
-                {{ w.enabled !== false ? '显示' : '隐藏' }}
-              </button>
-              <button type="button" class="ft-ico-btn danger" title="移除" aria-label="移除"
-                      @click="removeDashboardWidget(w.id)" v-html="ICO.trash"></button>
-            </div>
-          </div>
-          <div style="display:flex;align-items:center;gap:8px;font-size:11.5px">
-            <span class="hint ft-mono">{{ L('W', '宽') }}</span>
-            <a-input-number size="small" :min="w.minW || 4" :max="24" :value="w.w || 8" style="width:62px"
-                            @change="(v) => { if (v) { w.w = Math.max(w.minW || 4, Math.min(24, Number(v))); if (w.x + w.w > 24) w.x = 24 - w.w; resolveWidgetOverlap(activeWorkspaceObj, w); saveDashboardLayoutDebounced() } }" />
-            <span class="hint ft-mono">{{ L('H', '高') }}</span>
-            <a-input-number size="small" :min="w.minH || 5" :max="40" :value="w.h || 10" style="width:62px"
-                            @change="(v) => { if (v) { w.h = Math.max(w.minH || 5, Math.min(40, Number(v))); resolveWidgetOverlap(activeWorkspaceObj, w); saveDashboardLayoutDebounced() } }" />
-            <span class="spacer"></span>
-            <span class="hint ft-mono">{{ w.x || 0 }} · {{ w.y || 0 }}</span>
-          </div>
-        </div>
-      </div>
-      <div v-if="missingDashboardWidgets.length" style="display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px solid var(--fin-border)">
-        <button v-for="mw in missingDashboardWidgets" :key="'add-' + mw.type" type="button" class="ft-btn"
-                @click="addDashboardWidget(mw.type)">
-          <span>+ {{ mw.title }}</span>
-        </button>
-      </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid var(--fin-border)">
-        <a-button size="small" @click="resetDashboardLayout">恢复默认</a-button>
-        <a-button size="small" type="primary" @click="dashCustomizeOpen = false">完成</a-button>
-      </div>
-    </div>
-  </aui-drawer>
-
-  <aui-drawer v-model:open="mktCustomizeOpen" title="行情布局" :width="400" placement="right">
-    <div style="display:flex;flex-direction:column;gap:12px">
-      <div v-if="activeMarketWorkspaceObj" class="wcd-sec" style="gap:8px">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <span class="wcd-sec-title">当前工作区</span>
-          <div style="display:flex;align-items:center;gap:6px">
-            <a-button size="small" @click="createMarketWorkspace()">新建</a-button>
-            <a-button size="small" @click="duplicateMarketWorkspace()">复制</a-button>
-            <a-button size="small" danger :disabled="(marketLayout.workspaces || []).length <= 1" @click="deleteMarketWorkspace()">删除</a-button>
-          </div>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px">
-          <a-input v-model:value="activeMarketWorkspaceObj.name" size="small" placeholder="工作区名称" @blur="saveMarketLayout()" @pressEnter="saveMarketLayout()" />
-          <a-button size="small" @click="toggleMarketLock()">{{ marketLayout.locked ? '解锁' : '锁定' }}</a-button>
-          <a-button size="small" @click="compactWorkspaceWidgets(activeMarketWorkspaceObj); saveMarketLayout()">对齐</a-button>
-        </div>
-      </div>
-
-      <div v-if="activeMarketWorkspaceObj" style="display:flex;flex-direction:column;gap:8px">
-        <div v-for="w in activeMarketWorkspaceObj.widgets" :key="w.id"
-             style="border:1px solid var(--fin-border);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--fin-card)">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <b style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ w.title }}</b>
-            <div style="display:flex;align-items:center;gap:6px;flex:none">
-              <button type="button" :class="['ft-chip', w.enabled !== false ? 'on' : '']"
-                      @click="w.enabled = w.enabled === false; saveMarketLayout()">
-                {{ w.enabled !== false ? '显示' : '隐藏' }}
-              </button>
-              <button type="button" class="ft-ico-btn danger" title="移除" aria-label="移除"
-                      @click="removeMarketWidget(w.id)" v-html="ICO.trash"></button>
-            </div>
-          </div>
-          <div style="display:flex;align-items:center;gap:8px;font-size:11.5px">
-            <span class="hint ft-mono">{{ L('W', '宽') }}</span>
-            <a-input-number size="small" :min="w.minW || 4" :max="24" :value="w.w || 8" style="width:62px"
-                            @change="(v) => { if (v) { w.w = Math.max(w.minW || 4, Math.min(24, Number(v))); if (w.x + w.w > 24) w.x = 24 - w.w; resolveWidgetOverlap(activeMarketWorkspaceObj, w); saveMarketLayoutDebounced() } }" />
-            <span class="hint ft-mono">{{ L('H', '高') }}</span>
-            <a-input-number size="small" :min="w.minH || 5" :max="40" :value="w.h || 10" style="width:62px"
-                            @change="(v) => { if (v) { w.h = Math.max(w.minH || 5, Math.min(40, Number(v))); resolveWidgetOverlap(activeMarketWorkspaceObj, w); saveMarketLayoutDebounced() } }" />
-            <span class="spacer"></span>
-            <span class="hint ft-mono">{{ w.x || 0 }} · {{ w.y || 0 }}</span>
-          </div>
-        </div>
-      </div>
-      <div v-if="missingMarketWidgets.length" style="display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px solid var(--fin-border)">
-        <button v-for="mw in missingMarketWidgets" :key="'madd-' + mw.type" type="button" class="ft-btn"
-                @click="addMarketWidget(mw.type)">
-          <span>+ {{ mw.title }}</span>
-        </button>
-      </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid var(--fin-border)">
-        <a-button size="small" @click="resetMarketLayout">恢复默认</a-button>
-        <a-button size="small" type="primary" @click="mktCustomizeOpen = false">完成</a-button>
-      </div>
-    </div>
-  </aui-drawer>
-
   <widget-gallery-modal
     v-model:open="widgetGalleryOpen"
     :target-scope="widgetGalleryScope"
@@ -213,6 +99,70 @@ export const DashboardModals = {
         <a-button type="primary" :disabled="!newsBriefText" @click="briefModalOpen = false; question = L('Synthesize the following 24H intelligence brief with local documents:\\n\\n', '请结合以下今日情报简报与本地文件做深度研判：\\n\\n') + newsBriefText; tab = 'ask'">{{ L('Send to Chat', '带入对话') }}</a-button>
       </div>
     </a-spin>
+  </aui-dialog>
+
+  <!-- 多币种持仓录入/编辑弹窗 -->
+  <aui-dialog v-model:open="portfolioEditorOpen" :title="portfolioForm.id ? '编辑持仓' : '添加持仓'" :width="420" :footer="null">
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;flex-direction:column;gap:4px">
+        <label class="hint" style="font-size:12px">搜索标的（或手工输入代码）</label>
+        <symbol-picker
+          mode="add"
+          :watchlist="marketOverview.watchlist"
+          placeholder="搜索美股 / 港股 / A股 / ETF / 加密…"
+          @pick="(it) => { portfolioForm.secid = it.secid; portfolioForm.symbol = it.symbol || it.secid; portfolioForm.name = it.name || it.symbol; if (it.price) portfolioForm.avg_cost = Number(it.price) }"
+          @toggle-watchlist="toggleWatchlistSymbol"
+        />
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label class="hint" style="font-size:12px">代码</label>
+          <a-input v-model:value="portfolioForm.symbol" size="small" placeholder="如 NVDA / SPY / USD" />
+        </div>
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label class="hint" style="font-size:12px">名称</label>
+          <a-input v-model:value="portfolioForm.name" size="small" placeholder="显示名称" />
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label class="hint" style="font-size:12px">资产类别</label>
+          <a-select v-model:value="portfolioForm.asset_class" size="small">
+            <a-select-option value="equity">股票 (Equity)</a-select-option>
+            <a-select-option value="etf">ETF</a-select-option>
+            <a-select-option value="bond">债券 (Bond)</a-select-option>
+            <a-select-option value="commodity">商品 (Commodity)</a-select-option>
+            <a-select-option value="crypto">加密 (Crypto)</a-select-option>
+            <a-select-option value="cash">现金 (Cash)</a-select-option>
+          </a-select>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label class="hint" style="font-size:12px">计价币种</label>
+          <a-select v-model:value="portfolioForm.currency" size="small">
+            <a-select-option value="USD">USD</a-select-option>
+            <a-select-option value="CNY">CNY</a-select-option>
+            <a-select-option value="HKD">HKD</a-select-option>
+            <a-select-option value="EUR">EUR</a-select-option>
+            <a-select-option value="GBP">GBP</a-select-option>
+            <a-select-option value="JPY">JPY</a-select-option>
+          </a-select>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label class="hint" style="font-size:12px">数量 / 现金金额</label>
+          <a-input-number v-model:value="portfolioForm.quantity" :min="0" size="small" style="width:100%" />
+        </div>
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label class="hint" style="font-size:12px">持仓均价（现金留空）</label>
+          <a-input-number v-model:value="portfolioForm.avg_cost" :min="0" size="small" style="width:100%" />
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px;border-top:1px solid var(--border)">
+        <a-button size="small" @click="portfolioEditorOpen = false">取消</a-button>
+        <a-button size="small" type="primary" @click="savePortfolioPosition">保存持仓</a-button>
+      </div>
+    </div>
   </aui-dialog>
 `,
 }

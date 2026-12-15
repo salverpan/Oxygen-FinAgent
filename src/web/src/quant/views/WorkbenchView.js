@@ -76,6 +76,7 @@ export const WorkbenchView = {
     'apply-sweep-cell',
     'export-report',
     'ask-ai',
+    'toggle-bottom-dock',
   ],
   setup(props, { emit }) {
     const runsFilter = ref('all')
@@ -605,10 +606,6 @@ export const WorkbenchView = {
             </div>
           </div>
           <div class="bt-th-actions">
-            <button v-if="isFormDirty" type="button" class="bt-th-btn is-warn" @click="$emit('restore-job-params', activeBtJob)">
-              <span class="bt-th-btn-ico" v-html="ICONS.restore"></span>
-              <span>{{ L('Restore Params', '回填参数') }}</span>
-            </button>
             <button type="button" class="bt-th-btn" @click="$emit('export-report')">
               <span class="bt-th-btn-ico" v-html="ICONS.download"></span>
               <span>{{ L('Export', '导出') }}</span>
@@ -862,7 +859,7 @@ export const WorkbenchView = {
         </div>
       </div>
 
-      <!-- Bottom Dock -->
+      <!-- Bottom Dock (Collapsible: slim 30px summary bar when collapsed) -->
       <template v-if="showBottomDock">
         <div class="bt-split-h" @pointerdown="startResizeDock"></div>
         <div class="bt-dock" :style="{ height: dockHeight + 'px' }">
@@ -881,12 +878,13 @@ export const WorkbenchView = {
               <button type="button" :class="['bt-tab-btn', dockTab === 'logs' ? 'on' : '']" @click="dockTab = 'logs'">{{ L('Logs', '日志') }}</button>
             </div>
 
-            <div v-if="btResult && dockTab === 'trades'" class="bt-canvas-tools">
-              <div class="bt-seg">
+            <div class="bt-canvas-tools">
+              <div v-if="btResult && dockTab === 'trades'" class="bt-seg">
                 <button type="button" :class="['bt-seg-btn', tradeFilter === 'all' ? 'on' : '']" @click="tradeFilter = 'all'">{{ L('All', '全部') }}</button>
                 <button type="button" :class="['bt-seg-btn', tradeFilter === 'win' ? 'on' : '']" @click="tradeFilter = 'win'">{{ L('Win', '盈利') }}</button>
                 <button type="button" :class="['bt-seg-btn', tradeFilter === 'loss' ? 'on' : '']" @click="tradeFilter = 'loss'">{{ L('Loss', '亏损') }}</button>
               </div>
+              <button type="button" class="bt-text-btn" @click="$emit('toggle-bottom-dock')">{{ L('Collapse ▾', '收起 ▾') }}</button>
             </div>
           </div>
 
@@ -1000,15 +998,30 @@ export const WorkbenchView = {
           </div>
         </div>
       </template>
+      <div v-else class="bt-dock-collapsed">
+        <div class="bt-dock-collapsed-tabs">
+          <button type="button" class="bt-dock-mini-btn" @click="dockTab = 'trades'; $emit('toggle-bottom-dock')">
+            {{ L('Trades', '成交明细') }}<span v-if="btResult && btResult.trades" class="ft-mono bt-muted"> ({{ btResult.trades.length }})</span>
+          </button>
+          <button type="button" class="bt-dock-mini-btn" @click="dockTab = 'positions'; $emit('toggle-bottom-dock')">{{ L('Positions', '每日持仓') }}</button>
+          <button v-if="btResult && btResult.rebalance_log && btResult.rebalance_log.length" type="button" class="bt-dock-mini-btn"
+                  @click="dockTab = 'rebalance'; $emit('toggle-bottom-dock')">{{ L('Rebalances', '调仓记录') }}</button>
+          <button v-if="btResult && compareRuns.length" type="button" class="bt-dock-mini-btn"
+                  @click="dockTab = 'compare'; $emit('toggle-bottom-dock')">{{ L('Compare', '对比') }} ({{ compareRuns.length + 1 }})</button>
+          <button type="button" class="bt-dock-mini-btn" @click="dockTab = 'logs'; $emit('toggle-bottom-dock')">{{ L('Logs', '日志') }}</button>
+        </div>
+        <button type="button" class="bt-text-btn" @click="$emit('toggle-bottom-dock')">{{ L('Expand ▴', '展开明细 ▴') }}</button>
+      </div>
     </section>
 
-    <!-- Right Inspector: Strategy Config & Metrics -->
+    <!-- Right Inspector: Unified Config / Runs / Metrics -->
     <template v-if="showRightRail">
       <div class="bt-split-v" @pointerdown="startResizeRight"></div>
       <aside class="bt-rail-right" :style="{ width: rightWidth + 'px' }">
         <div class="bt-pane-head bt-pane-head-tabs">
           <div class="bt-underline-tabs bt-underline-tabs-full" role="tablist">
             <button type="button" :class="['bt-u-tab', rightRailMode === 'config' ? 'on' : '']" @click="rightRailMode = 'config'">{{ L('Parameters', '参数配置') }}</button>
+            <button type="button" :class="['bt-u-tab', rightRailMode === 'runs' ? 'on' : '']" @click="rightRailMode = 'runs'">{{ L('Runs', '实验记录') }}<span v-if="btJobs.length" class="ft-mono bt-muted" style="margin-left:3px;font-size:10.5px">{{ btJobs.length }}</span></button>
             <button type="button" :class="['bt-u-tab', rightRailMode === 'metrics' ? 'on' : '']" @click="rightRailMode = 'metrics'">{{ L('Metrics', '绩效明细') }}</button>
           </div>
         </div>
@@ -1221,7 +1234,54 @@ export const WorkbenchView = {
           </div>
         </div>
 
-        <!-- Tab 2: Clean Key-Value Performance Metrics -->
+        <!-- Tab 2: Integrated Experiment Runs (enables clean 2-column mode) -->
+        <div v-else-if="rightRailMode === 'runs'" class="bt-inspector-runs">
+          <div class="bt-runs-filter-row">
+            <input v-model="runsQuery" type="text" class="bt-search-mini" :placeholder="L('Search runs', '搜索实验')" />
+            <div class="bt-seg">
+              <button v-for="sk in [{k:'time',l:L('Time','时间')},{k:'sharpe',l:L('Sharpe','夏普')},{k:'return',l:L('Ret','收益')}]" :key="'rrs-' + sk.k"
+                      type="button" :class="['bt-seg-btn', runsSort === sk.k ? 'on' : '']"
+                      @click="runsSort = sk.k">{{ sk.l }}</button>
+            </div>
+          </div>
+          <div v-if="compareIds.length" class="bt-cmp-strip">
+            <span>{{ L('Compare (' + compareIds.length + ')', '已选 ' + compareIds.length + ' 项对比') }}</span>
+            <button type="button" class="bt-text-btn" @click="$emit('clear-compare')">{{ L('Clear', '清空') }}</button>
+          </div>
+          <div class="bt-runs-scroll">
+            <div v-if="!displayJobs.length" class="bt-empty">{{ L('No runs yet', '暂无实验') }}</div>
+            <div v-for="j in displayJobs" :key="'rr-' + j.id"
+                 :class="['bt-run-row', activeBtJob && activeBtJob.id === j.id ? 'on' : '']"
+                 @click="$emit('select-job', j.id)"
+                 @dblclick.stop="startEditJobTitle(j)">
+              <div class="bt-run-top">
+                <input v-if="j.status === 'done'" type="checkbox" class="bt-chk"
+                       :checked="compareIds.includes(j.id)"
+                       @click.stop="$emit('toggle-compare', j)" />
+                <input v-if="editingJobId === j.id" v-model="editingTitle" type="text" class="bt-search-mini"
+                       @click.stop @blur="commitEditJobTitle(j)" @keydown.enter.prevent="commitEditJobTitle(j)" />
+                <span v-else class="bt-run-title" :title="customJobTitles[j.id] || j.title">{{ customJobTitles[j.id] || j.title }}</span>
+                <div :class="['bt-run-actions', pinnedJobIds.includes(j.id) ? 'has-pin' : '']">
+                  <button type="button" :class="['bt-mini-act', pinnedJobIds.includes(j.id) ? 'pinned' : '']"
+                          @click.stop="$emit('toggle-pin-job', j.id)"
+                          v-html="pinnedJobIds.includes(j.id) ? ICONS.pinFill : ICONS.pin"></button>
+                  <button type="button" class="bt-mini-act del" @click.stop="$emit('delete-job', j.id)">×</button>
+                </div>
+              </div>
+              <div class="bt-run-bot ft-mono">
+                <template v-if="j.status === 'done' && j.summary && j.summary.total_return != null">
+                  <span :class="clsVal(j.summary.total_return)">{{ fmtSigned(j.summary.total_return, '%', 1) }}</span>
+                  <span>SR {{ j.summary.sharpe }}</span>
+                  <span class="bt-down">{{ j.summary.max_drawdown }}%</span>
+                </template>
+                <span v-else-if="j.status === 'failed'" class="bt-up">{{ L('Failed', '失败') }}</span>
+                <span v-else>{{ j.progress }}%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Clean Key-Value Performance Metrics -->
         <div v-else class="bt-inspector-scroll">
           <div v-if="!btResult" class="bt-empty">暂无指标</div>
           <template v-else>

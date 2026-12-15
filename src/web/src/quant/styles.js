@@ -5,21 +5,21 @@ const QUANT_CSS = `
 .bt-shell, .bt-shell * { box-sizing: border-box; }
 
 .bt-shell {
-  --bt-surface: #f5f5f7;
+  --bt-surface: #fafafa;
   --bt-elevated: #ffffff;
   --bt-grouped: #ffffff;
-  --bt-track: rgba(118, 118, 128, 0.11);
+  --bt-track: rgba(23, 23, 23, 0.07);
   --bt-thumb: #ffffff;
-  --bt-thumb-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.11), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
-  --bt-hairline: rgba(15, 23, 42, 0.08);
-  --bt-hairline-strong: rgba(15, 23, 42, 0.13);
-  --bt-hover: rgba(15, 23, 42, 0.04);
-  --bt-selected: rgba(0, 122, 255, 0.09);
-  --bt-accent: #007aff;
-  --bt-accent-hover: #0066d6;
-  --bt-text: #1d1d1f;
-  --bt-text-secondary: #6e6e73;
-  --bt-text-tertiary: #86868b;
+  --bt-thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 0.5px rgba(23, 23, 23, 0.05);
+  --bt-hairline: rgba(23, 23, 23, 0.08);
+  --bt-hairline-strong: rgba(23, 23, 23, 0.13);
+  --bt-hover: rgba(23, 23, 23, 0.035);
+  --bt-selected: rgba(66, 115, 189, 0.10);
+  --bt-accent: #4273bd;
+  --bt-accent-hover: #3662a6;
+  --bt-text: #171717;
+  --bt-text-secondary: #66666d;
+  --bt-text-tertiary: #8f8f96;
   --bt-up: #d92d20;
   --bt-down: #0f9d58;
   --bt-up-soft: rgba(217, 45, 32, 0.10);
@@ -45,32 +45,32 @@ const QUANT_CSS = `
 }
 
 html[data-theme="dark"] .bt-shell {
-  --bt-surface: #0b0f17;
-  --bt-elevated: #121824;
-  --bt-grouped: #171f2e;
-  --bt-track: rgba(148, 163, 184, 0.13);
-  --bt-thumb: #263145;
-  --bt-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.42), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
-  --bt-hairline: rgba(255, 255, 255, 0.075);
-  --bt-hairline-strong: rgba(255, 255, 255, 0.13);
-  --bt-hover: rgba(255, 255, 255, 0.045);
-  --bt-selected: rgba(10, 132, 255, 0.16);
-  --bt-accent: #0a84ff;
-  --bt-accent-hover: #409cff;
-  --bt-text: #f5f5f7;
-  --bt-text-secondary: #98989d;
-  --bt-text-tertiary: #6e6e73;
-  --bt-up: #ff453a;
-  --bt-down: #30d158;
-  --bt-up-soft: rgba(255, 69, 58, 0.14);
-  --bt-down-soft: rgba(48, 209, 88, 0.14);
+  --bt-surface: #141415;
+  --bt-elevated: #19191b;
+  --bt-grouped: #1e1e20;
+  --bt-track: rgba(237, 237, 237, 0.09);
+  --bt-thumb: #262629;
+  --bt-thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+  --bt-hairline: rgba(237, 237, 237, 0.08);
+  --bt-hairline-strong: rgba(237, 237, 237, 0.13);
+  --bt-hover: rgba(237, 237, 237, 0.04);
+  --bt-selected: rgba(66, 115, 189, 0.18);
+  --bt-accent: #5a89d1;
+  --bt-accent-hover: #6e99dc;
+  --bt-text: #ededed;
+  --bt-text-secondary: #8f8f96;
+  --bt-text-tertiary: #66666d;
+  --bt-up: #e5484d;
+  --bt-down: #4cc38a;
+  --bt-up-soft: rgba(229, 72, 77, 0.14);
+  --bt-down-soft: rgba(76, 195, 138, 0.14);
 }
 
 html[data-theme="dark"] .bt-shell.scheme-intl {
-  --bt-up: #30d158;
-  --bt-down: #ff453a;
-  --bt-up-soft: rgba(48, 209, 88, 0.14);
-  --bt-down-soft: rgba(255, 69, 58, 0.14);
+  --bt-up: #4cc38a;
+  --bt-down: #e5484d;
+  --bt-up-soft: rgba(76, 195, 138, 0.14);
+  --bt-down-soft: rgba(229, 72, 77, 0.14);
 }
 
 .bt-up { color: var(--bt-up) !important; }
@@ -1167,6 +1167,64 @@ html[data-theme="dark"] .bt-shell .bt-th-btn.is-warn {
   flex-direction: column;
   gap: 6px;
 }
+.bt-formula-studio.collapsed {
+  padding: 0;
+  gap: 0;
+}
+.bt-formula-toggle-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.14s ease;
+}
+.bt-formula-studio:not(.collapsed) .bt-formula-toggle-bar {
+  padding: 0 0 4px 0;
+}
+.bt-formula-studio.collapsed .bt-formula-toggle-bar:hover {
+  background: var(--bt-hover);
+}
+.bt-dock-collapsed {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-top: 1px solid var(--bt-hairline);
+  background: var(--bt-elevated);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bt-dock-collapsed-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.bt-dock-mini-btn {
+  border: 0;
+  background: transparent;
+  color: var(--bt-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 0;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.14s ease;
+}
+.bt-dock-mini-btn:hover {
+  color: var(--bt-text);
+}
+.bt-inspector-runs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 .bt-formula-input {
   width: 100%;
   min-height: 50px;
@@ -1230,8 +1288,37 @@ html[data-theme="dark"] .bt-shell .bt-th-btn.is-warn {
   border-bottom: 1px solid var(--bt-hairline);
   padding: 10px 16px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
+}
+.bt-env-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.bt-env-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--bt-text-secondary);
+}
+.bt-env-dot::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bt-text-muted);
+  opacity: 0.45;
+}
+.bt-env-dot.ok {
+  color: var(--bt-text);
+}
+.bt-env-dot.ok::before {
+  background: #16a34a;
+  opacity: 1;
 }
 .bt-ware-body {
   flex: 1;
@@ -1246,12 +1333,40 @@ html[data-theme="dark"] .bt-shell .bt-th-btn.is-warn {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.bt-ware-left-scroll {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   padding-right: 4px;
-  box-sizing: border-box;
+  padding-bottom: 10px;
+}
+.bt-ware-foot {
+  flex: none;
+  padding-top: 10px;
+  border-top: 1px solid var(--bt-hairline);
+  background: var(--bt-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bt-ware-foot-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.bt-ware-foot-prog {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .bt-mkt-stack {
   display: flex;

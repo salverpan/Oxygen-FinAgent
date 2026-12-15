@@ -3,7 +3,7 @@ import { installDomI18n, setUiLanguage, readSavedLocalLang, detectUserLang } fro
 import { api } from '../core/api.js'
 import { clipUndoLabel, pushUndoToast, postKeepalive } from '../undo_toast.js'
 import { auiMessage as message } from '../aui_components.js'
-import { saveLiveWidgetThumb, captureSvgElementToPng, GALLERY_MAP } from '../widgets_hub.js'
+import { saveLiveWidgetThumb, captureSvgElementToPng, GALLERY_MAP, REBASED_GROUPS, FORMULA_PRESETS } from '../widgets_hub.js'
 import { ensureDomainStyle } from '../style_loader.js'
 
 export function useDashboard(ctx) {
@@ -16,13 +16,15 @@ export function useDashboard(ctx) {
   const backtestAlive = ref(false)
 
   const MARKET_HOUR_SPECS = [
-    { code: 'SSE', tz: 'Asia/Shanghai', sessions: [[9 * 60 + 30, 11 * 60 + 30], [13 * 60, 15 * 60]], openMin: 9 * 60 + 30, closeMin: 15 * 60 },
-    { code: 'HKEX', tz: 'Asia/Hong_Kong', sessions: [[9 * 60 + 30, 12 * 60], [13 * 60, 16 * 60]], openMin: 9 * 60 + 30, closeMin: 16 * 60 },
-    { code: 'MOEX', tz: 'Europe/Moscow', sessions: [[10 * 60, 18 * 60 + 40]], openMin: 10 * 60, closeMin: 18 * 60 + 40 },
-    { code: 'LSE', tz: 'Europe/London', sessions: [[8 * 60, 16 * 60 + 30]], openMin: 8 * 60, closeMin: 16 * 60 + 30 },
     { code: 'NYSE', tz: 'America/New_York', sessions: [[9 * 60 + 30, 16 * 60]], openMin: 9 * 60 + 30, closeMin: 16 * 60 },
-    { code: 'NASDAQ', tz: 'America/New_York', sessions: [[9 * 60 + 30, 16 * 60]], openMin: 9 * 60 + 30, closeMin: 16 * 60 },
-    { code: 'COMEX', tz: 'America/New_York', overnight: true, sessions: [[0, 17 * 60], [18 * 60, 24 * 60]], openMin: 18 * 60, closeMin: 17 * 60 },
+    { code: 'LSE', tz: 'Europe/London', sessions: [[8 * 60, 16 * 60 + 30]], openMin: 8 * 60, closeMin: 16 * 60 + 30 },
+    { code: 'XETRA', tz: 'Europe/Berlin', sessions: [[9 * 60, 17 * 60 + 30]], openMin: 9 * 60, closeMin: 17 * 60 + 30 },
+    { code: 'TSE', tz: 'Asia/Tokyo', sessions: [[9 * 60, 11 * 60 + 30], [12 * 60 + 30, 15 * 60 + 30]], openMin: 9 * 60, closeMin: 15 * 60 + 30 },
+    { code: 'HKEX', tz: 'Asia/Hong_Kong', sessions: [[9 * 60 + 30, 12 * 60], [13 * 60, 16 * 60]], openMin: 9 * 60 + 30, closeMin: 16 * 60 },
+    { code: 'SSE', tz: 'Asia/Shanghai', sessions: [[9 * 60 + 30, 11 * 60 + 30], [13 * 60, 15 * 60]], openMin: 9 * 60 + 30, closeMin: 15 * 60 },
+    { code: 'SGX', tz: 'Asia/Singapore', sessions: [[9 * 60, 17 * 60]], openMin: 9 * 60, closeMin: 17 * 60 },
+    { code: 'ASX', tz: 'Australia/Sydney', sessions: [[10 * 60, 16 * 60]], openMin: 10 * 60, closeMin: 16 * 60 },
+    { code: 'CME/FX', tz: 'America/New_York', overnight: true, sessions: [[0, 17 * 60], [18 * 60, 24 * 60]], openMin: 18 * 60, closeMin: 17 * 60 },
   ]
 
   function _localTzTag() {
@@ -116,34 +118,44 @@ export function useDashboard(ctx) {
   function autoRefreshFastTick() {
     if (typeof document !== 'undefined' && document.hidden) return
     const cur = ctx.tab.value
-    try { ctx.loadNewsStatus() } catch (e) { /* ignore */ }
+    const sseOn = !!(ctx.terminalBusState && ctx.terminalBusState.connected)
     if (cur === 'dashboard') {
-      if (!ctx.marketLoading.value) ctx.loadMarketOverview(false)
       ctx.loadMarketSectors(false)
-      if (ctx.dashMarketsMode.value) ctx.loadMarketMovers(false)
+      if (!sseOn && !ctx.marketLoading.value) {
+        ctx.loadMarketOverview(false)
+        ctx.loadMarketMovers(false)
+      }
     }
-    if (cur === 'dashboard' || cur === 'news') {
+    if (!sseOn && (cur === 'dashboard' || cur === 'news')) {
+      try { ctx.loadNewsStatus() } catch (e) { /* ignore */ }
       if (!ctx.newsLoading.value && !ctx.newsSelectedItem.value) ctx.loadNewsItems(true)
-      ctx.loadNewsEntities()
     }
   }
 
   function autoRefreshSlowTick() {
     if (typeof document !== 'undefined' && document.hidden) return
+    const sseOn = !!(ctx.terminalBusState && ctx.terminalBusState.connected)
+    if (sseOn) return
     const cur = ctx.tab.value
     if (cur === 'dashboard') {
       ctx.loadMacroData(false)
       ctx.loadGeoData(false)
-    }
-    if (cur === 'dashboard' && !ctx.dashMarketsMode.value) {
-      ctx.loadEntityGraph()
+      ctx.loadEconCalendar(false)
+      ctx.loadVolRegime(false)
     }
   }
 
   function onDocVisibilityChange() {
     syncMarketHoursTick()
-    if (typeof document !== 'undefined' && !document.hidden) {
-      autoRefreshFastTick()
+    if (typeof document !== 'undefined') {
+      if (document.hidden) {
+        if (ctx.disconnectTerminalStream) ctx.disconnectTerminalStream()
+      } else {
+        if (ctx.tab.value === 'dashboard' || ctx.tab.value === 'news') {
+          if (ctx.connectTerminalStream) ctx.connectTerminalStream()
+        }
+        autoRefreshFastTick()
+      }
     }
   }
 
@@ -279,10 +291,24 @@ export function useDashboard(ctx) {
   }
 
   const DASHBOARD_WIDGET_REGISTRY = {
-    watchlist_slot: { type: 'watchlist_slot', badge: 'M', title: '自选 K 线', defaultW: 16, defaultH: 12, minW: 8, minH: 8 },
+    // ── 12 Global Institutional Core Modules ──
+    watchlist_slot: { type: 'watchlist_slot', badge: 'M', title: '图表与自选主图', defaultW: 16, defaultH: 12, minW: 8, minH: 8 },
+    global_market_board: { type: 'global_market_board', badge: 'G', title: '全球多市场报价', defaultW: 8, defaultH: 12, minW: 6, minH: 6 },
+    sector_heatmap: { type: 'sector_heatmap', badge: 'H', title: '全球行业与国家热力图', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
+    macro_curve: { type: 'macro_curve', badge: 'Y', title: '主权收益率与外汇', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
+    rebased_compare: { type: 'rebased_compare', badge: 'RB', title: '跨资产收益对比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+    formula_spread: { type: 'formula_spread', badge: 'FS', title: '比价与价差', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+    cross_asset_compare: { type: 'cross_asset_compare', badge: 'CA', title: '跨资产对比与比价', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+    econ_calendar: { type: 'econ_calendar', badge: 'EC', title: '全球宏观与财报日历', defaultW: 10, defaultH: 11, minW: 6, minH: 6 },
+    vol_credit_regime: { type: 'vol_credit_regime', badge: 'VR', title: '全球系统性风险', defaultW: 8, defaultH: 11, minW: 6, minH: 6 },
+    security_fundamentals: { type: 'security_fundamentals', badge: 'SF', title: '标的估值与财务快照', defaultW: 8, defaultH: 11, minW: 6, minH: 6 },
+    portfolio_monitor: { type: 'portfolio_monitor', badge: 'PF', title: '多币种持仓与敞口', defaultW: 10, defaultH: 11, minW: 6, minH: 6 },
+    live_wire: { type: 'live_wire', badge: 'N', title: '全球多语种快讯', defaultW: 14, defaultH: 11, minW: 7, minH: 6 },
+    geo_odds: { type: 'geo_odds', badge: 'G', title: '全球事件预测赔率', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+    desk_note: { type: 'desk_note', badge: 'AI', title: 'AI 每日交易台简报', defaultW: 10, defaultH: 11, minW: 5, minH: 6 },
+    custom_echarts: { type: 'custom_echarts', badge: 'AI', title: '自定义图表', defaultW: 12, defaultH: 10, minW: 4, minH: 5 },
+    // ── Legacy aliases preserved for backward compatibility with saved user layouts ──
     pro_kline: { type: 'pro_kline', badge: 'PK', title: '专业 K 线', defaultW: 16, defaultH: 14, minW: 8, minH: 9 },
-    rebased_compare: { type: 'rebased_compare', badge: 'RB', title: '收益对比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-    formula_spread: { type: 'formula_spread', badge: 'FS', title: '价差比值', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
     percentile_barcode: { type: 'percentile_barcode', badge: 'PB', title: '历史分位', defaultW: 12, defaultH: 12, minW: 6, minH: 7 },
     event_study: { type: 'event_study', badge: 'EF', title: '事件回测', defaultW: 12, defaultH: 12, minW: 7, minH: 8 },
     analog_finder: { type: 'analog_finder', badge: 'AN', title: '走势类比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
@@ -299,15 +325,9 @@ export function useDashboard(ctx) {
     rate_spread_watch: { type: 'rate_spread_watch', badge: 'RS', title: '利率利差', defaultW: 8, defaultH: 9, minW: 5, minH: 6 },
     ust_spread_dual: { type: 'ust_spread_dual', badge: 'US', title: '美债利差双线', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
     intel_catalyst: { type: 'intel_catalyst', badge: 'IC', title: '催化快讯', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-    custom_echarts: { type: 'custom_echarts', badge: 'AI', title: '自定义图表', defaultW: 12, defaultH: 10, minW: 4, minH: 5 },
-    sector_heatmap: { type: 'sector_heatmap', badge: 'H', title: '板块热力图', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
-    macro_curve: { type: 'macro_curve', badge: 'Y', title: '美债汇率', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
-    geo_odds: { type: 'geo_odds', badge: 'G', title: '预测赔率', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
     connector_hub: { type: 'connector_hub', badge: 'A', title: '数据源', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
     entity_pulse: { type: 'entity_pulse', badge: 'E', title: '地缘实体', defaultW: 8, defaultH: 10, minW: 5, minH: 7 },
     sentiment_gauge: { type: 'sentiment_gauge', badge: 'S', title: '市场情绪', defaultW: 8, defaultH: 10, minW: 5, minH: 7 },
-    live_wire: { type: 'live_wire', badge: 'N', title: '实时快讯', defaultW: 16, defaultH: 11, minW: 7, minH: 6 },
-    desk_note: { type: 'desk_note', badge: 'G', title: 'Golden Note', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
   }
 
   const FALLBACK_DASHBOARD_LAYOUT = {
@@ -315,28 +335,43 @@ export function useDashboard(ctx) {
     cols: 24,
     locked: false,
     pulseWidth: 268,
-    watchlistSplitWidth: 232,
+    watchlistSplitWidth: 224,
     activeWorkspace: 'intel_overview',
     workspaces: [
       {
         id: 'intel_overview',
-        name: '终端总览',
+        name: '全球总览',
         widgets: [
-          { id: 'w_watchlist_slot', type: 'watchlist_slot', title: '自选与 K 线', x: 0, y: 0, w: 16, h: 12, minW: 8, minH: 8, enabled: true, config: {} },
-          { id: 'w_divergence_radar', type: 'divergence_radar', title: '跨市场背离雷达', x: 16, y: 0, w: 8, h: 12, minW: 5, minH: 6, enabled: true, config: {} },
-          { id: 'w_sector_heatmap', type: 'sector_heatmap', title: '板块热力图', x: 0, y: 12, w: 12, h: 10, minW: 6, minH: 7, enabled: true, config: {} },
-          { id: 'w_macro_curve', type: 'macro_curve', title: '宏观利率与汇率', x: 12, y: 12, w: 12, h: 10, minW: 6, minH: 7, enabled: true, config: {} },
-          { id: 'w_live_wire', type: 'live_wire', title: '实时快讯', x: 0, y: 22, w: 16, h: 11, minW: 7, minH: 6, enabled: true, config: { limit: 24 } },
-          { id: 'w_desk_note', type: 'desk_note', title: 'Golden Note', x: 16, y: 22, w: 8, h: 11, minW: 5, minH: 6, enabled: true, config: {} },
-          { id: 'w_entity_pulse', type: 'entity_pulse', title: '实体关系网络', x: 0, y: 33, w: 8, h: 10, minW: 5, minH: 7, enabled: true, config: {} },
-          { id: 'w_geo_odds', type: 'geo_odds', title: '地缘事件概率', x: 8, y: 33, w: 8, h: 10, minW: 5, minH: 6, enabled: true, config: {} },
-          { id: 'w_connector_hub', type: 'connector_hub', title: '数据源状态', x: 16, y: 33, w: 8, h: 10, minW: 5, minH: 6, enabled: true, config: {} },
+          { id: 'w_watchlist_slot', type: 'watchlist_slot', title: '图表与自选主图', x: 0, y: 0, w: 16, h: 12, minW: 8, minH: 8, enabled: true, config: {} },
+          { id: 'w_vol_credit', type: 'vol_credit_regime', title: '全球系统性风险', x: 16, y: 0, w: 8, h: 12, minW: 6, minH: 6, enabled: true, config: { mode: 'regime', defaultFilter: 'struct' } },
+          { id: 'w_econ_cal', type: 'econ_calendar', title: '全球宏观与财报日历', x: 0, y: 12, w: 10, h: 11, minW: 6, minH: 6, enabled: true, config: {} },
+          { id: 'w_live_wire', type: 'live_wire', title: '全球多语种快讯', x: 10, y: 12, w: 14, h: 11, minW: 7, minH: 6, enabled: true, config: { limit: 24 } },
+          { id: 'w_macro_curve', type: 'macro_curve', title: '主权收益率与外汇', x: 0, y: 23, w: 12, h: 10, minW: 6, minH: 7, enabled: true, config: {} },
+          { id: 'w_desk_note', type: 'desk_note', title: 'AI 每日交易台简报', x: 12, y: 23, w: 12, h: 10, minW: 5, minH: 6, enabled: true, config: {} },
         ],
       },
     ],
   }
 
   const MARKET_WIDGET_REGISTRY = {
+    // ── 12 Global Institutional Core Modules ──
+    kline_main: { type: 'kline_main', badge: 'K', title: 'K 线主图', defaultW: 16, defaultH: 13, minW: 8, minH: 8 },
+    watchlist_slot: { type: 'watchlist_slot', badge: 'M', title: '图表与自选主图', defaultW: 16, defaultH: 12, minW: 8, minH: 8 },
+    global_market_board: { type: 'global_market_board', badge: 'G', title: '全球多市场报价', defaultW: 8, defaultH: 13, minW: 6, minH: 6 },
+    sector_heatmap: { type: 'sector_heatmap', badge: 'H', title: '全球行业与国家热力图', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
+    macro_curve: { type: 'macro_curve', badge: 'Y', title: '主权收益率与外汇', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
+    rebased_compare: { type: 'rebased_compare', badge: 'RB', title: '跨资产收益对比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+    formula_spread: { type: 'formula_spread', badge: 'FS', title: '比价与价差', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+    cross_asset_compare: { type: 'cross_asset_compare', badge: 'CA', title: '跨资产对比与比价', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
+    econ_calendar: { type: 'econ_calendar', badge: 'EC', title: '全球宏观与财报日历', defaultW: 10, defaultH: 11, minW: 6, minH: 6 },
+    vol_credit_regime: { type: 'vol_credit_regime', badge: 'VR', title: '全球系统性风险', defaultW: 8, defaultH: 11, minW: 6, minH: 6 },
+    security_fundamentals: { type: 'security_fundamentals', badge: 'SF', title: '标的估值与财务快照', defaultW: 8, defaultH: 11, minW: 6, minH: 6 },
+    portfolio_monitor: { type: 'portfolio_monitor', badge: 'PF', title: '多币种持仓与敞口', defaultW: 10, defaultH: 11, minW: 6, minH: 6 },
+    live_wire: { type: 'live_wire', badge: 'N', title: '全球多语种快讯', defaultW: 14, defaultH: 11, minW: 7, minH: 6 },
+    geo_odds: { type: 'geo_odds', badge: 'G', title: '全球事件预测赔率', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
+    desk_note: { type: 'desk_note', badge: 'AI', title: 'AI 每日交易台简报', defaultW: 10, defaultH: 11, minW: 5, minH: 6 },
+    custom_echarts: { type: 'custom_echarts', badge: 'AI', title: '自定义图表', defaultW: 12, defaultH: 10, minW: 4, minH: 5 },
+    // ── Legacy aliases ──
     panel_indices: { type: 'panel_indices', badge: 'I', title: '核心指数', panelId: 'indices', defaultW: 8, defaultH: 12, minW: 5, minH: 6 },
     panel_cn_logistics: { type: 'panel_cn_logistics', badge: 'A', title: 'A 股核心', panelId: 'cn_logistics', defaultW: 8, defaultH: 12, minW: 5, minH: 6 },
     panel_us_hk: { type: 'panel_us_hk', badge: 'U', title: '美港核心', panelId: 'us_hk', defaultW: 8, defaultH: 12, minW: 5, minH: 6 },
@@ -345,17 +380,10 @@ export function useDashboard(ctx) {
     panel_etf_bonds: { type: 'panel_etf_bonds', badge: 'E', title: 'ETF 债券', panelId: 'etf_bonds', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
     panel_crypto: { type: 'panel_crypto', badge: 'B', title: '加密资产', panelId: 'crypto', defaultW: 12, defaultH: 10, minW: 5, minH: 6 },
     watchlist: { type: 'watchlist', badge: 'W', title: '自选列表', defaultW: 8, defaultH: 12, minW: 5, minH: 6 },
-    kline_main: { type: 'kline_main', badge: 'K', title: 'K 线主图', defaultW: 16, defaultH: 14, minW: 8, minH: 8 },
-    sector_heatmap: { type: 'sector_heatmap', badge: 'H', title: '板块热力图', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
-    macro_curve: { type: 'macro_curve', badge: 'Y', title: '美债汇率', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
-    geo_odds: { type: 'geo_odds', badge: 'G', title: '预测赔率', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-    live_wire: { type: 'live_wire', badge: 'N', title: '实时快讯', defaultW: 16, defaultH: 11, minW: 7, minH: 6 },
     movers_gainers: { type: 'movers_gainers', badge: '▲', title: '领涨榜', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
     movers_losers: { type: 'movers_losers', badge: '▼', title: '领跌榜', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
     movers_active: { type: 'movers_active', badge: '⚡', title: '成交活跃', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
     pro_kline: { type: 'pro_kline', badge: 'PK', title: '专业 K 线', defaultW: 16, defaultH: 14, minW: 8, minH: 9 },
-    rebased_compare: { type: 'rebased_compare', badge: 'RB', title: '收益对比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-    formula_spread: { type: 'formula_spread', badge: 'FS', title: '价差比值', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
     percentile_barcode: { type: 'percentile_barcode', badge: 'PB', title: '历史分位', defaultW: 12, defaultH: 12, minW: 6, minH: 7 },
     event_study: { type: 'event_study', badge: 'EF', title: '事件回测', defaultW: 12, defaultH: 12, minW: 7, minH: 8 },
     analog_finder: { type: 'analog_finder', badge: 'AN', title: '走势类比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
@@ -372,7 +400,6 @@ export function useDashboard(ctx) {
     rate_spread_watch: { type: 'rate_spread_watch', badge: 'RS', title: '利率利差', defaultW: 8, defaultH: 9, minW: 5, minH: 6 },
     ust_spread_dual: { type: 'ust_spread_dual', badge: 'US', title: '美债利差双线', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
     intel_catalyst: { type: 'intel_catalyst', badge: 'IC', title: '催化快讯', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
-    custom_echarts: { type: 'custom_echarts', badge: 'AI', title: '自定义图表', defaultW: 12, defaultH: 10, minW: 4, minH: 5 },
   }
 
   const FALLBACK_MARKET_LAYOUT = {
@@ -385,36 +412,22 @@ export function useDashboard(ctx) {
     workspaces: [
       {
         id: 'mkt_overview',
-        name: '多市场网格',
+        name: '全球行情台',
         widgets: [
-          { id: 'mw_indices', type: 'panel_indices', title: '核心指数', x: 0, y: 0, w: 8, h: 12, minW: 5, minH: 6, enabled: true, config: { panelId: 'indices' } },
-          { id: 'mw_cn_logistics', type: 'panel_cn_logistics', title: 'A 股核心资产', x: 8, y: 0, w: 8, h: 12, minW: 5, minH: 6, enabled: true, config: { panelId: 'cn_logistics' } },
-          { id: 'mw_us_hk', type: 'panel_us_hk', title: '美港核心资产', x: 16, y: 0, w: 8, h: 12, minW: 5, minH: 6, enabled: true, config: { panelId: 'us_hk' } },
-          { id: 'mw_forex', type: 'panel_forex', title: '全球外汇', x: 0, y: 12, w: 8, h: 10, minW: 5, minH: 6, enabled: true, config: { panelId: 'forex' } },
-          { id: 'mw_commodities', type: 'panel_commodities', title: '大宗商品', x: 8, y: 12, w: 8, h: 10, minW: 5, minH: 6, enabled: true, config: { panelId: 'commodities' } },
-          { id: 'mw_etf_bonds', type: 'panel_etf_bonds', title: 'ETF 与债券', x: 16, y: 12, w: 8, h: 10, minW: 5, minH: 6, enabled: true, config: { panelId: 'etf_bonds' } },
-          { id: 'mw_crypto', type: 'panel_crypto', title: '加密资产', x: 0, y: 22, w: 12, h: 10, minW: 5, minH: 6, enabled: true, config: { panelId: 'crypto' } },
-          { id: 'mw_heatmap', type: 'sector_heatmap', title: '板块热力图', x: 12, y: 22, w: 12, h: 10, minW: 6, minH: 7, enabled: true, config: {} },
+          { id: 'mw_kline_main', type: 'kline_main', title: 'K 线主图', x: 0, y: 0, w: 16, h: 13, minW: 8, minH: 8, enabled: true, config: {} },
+          { id: 'mw_global_board', type: 'global_market_board', title: '全球多市场报价', x: 16, y: 0, w: 8, h: 13, minW: 6, minH: 6, enabled: true, config: { board: 'indices' } },
+          { id: 'mw_heatmap', type: 'sector_heatmap', title: '全球行业与国家热力图', x: 0, y: 13, w: 12, h: 10, minW: 6, minH: 7, enabled: true, config: {} },
+          { id: 'mw_fundamentals', type: 'security_fundamentals', title: '标的估值与财务快照', x: 12, y: 13, w: 12, h: 10, minW: 6, minH: 6, enabled: true, config: {} },
         ],
       },
       {
-        id: 'mkt_heatmap',
-        name: '热力图与异动',
+        id: 'mkt_macro_desk',
+        name: '宏观与组合',
         widgets: [
-          { id: 'mw_hm_full', type: 'sector_heatmap', title: '板块热力图', x: 0, y: 0, w: 24, h: 13, minW: 6, minH: 7, enabled: true, config: {} },
-          { id: 'mw_mv_gain', type: 'movers_gainers', title: '领涨异动', x: 0, y: 13, w: 8, h: 11, minW: 5, minH: 6, enabled: true, config: {} },
-          { id: 'mw_mv_lose', type: 'movers_losers', title: '领跌异动', x: 8, y: 13, w: 8, h: 11, minW: 5, minH: 6, enabled: true, config: {} },
-          { id: 'mw_mv_act', type: 'movers_active', title: '成交活跃', x: 16, y: 13, w: 8, h: 11, minW: 5, minH: 6, enabled: true, config: {} },
-        ],
-      },
-      {
-        id: 'mkt_kline_desk',
-        name: 'K 线研判台',
-        widgets: [
-          { id: 'mw_kline_main', type: 'kline_main', title: 'K 线主图', x: 0, y: 0, w: 16, h: 14, minW: 8, minH: 8, enabled: true, config: {} },
-          { id: 'mw_watchlist', type: 'watchlist', title: '自选标的', x: 16, y: 0, w: 8, h: 14, minW: 5, minH: 6, enabled: true, config: {} },
-          { id: 'mw_cn_log_2', type: 'panel_cn_logistics', title: 'A 股核心资产', x: 0, y: 14, w: 12, h: 10, minW: 5, minH: 6, enabled: true, config: { panelId: 'cn_logistics' } },
-          { id: 'mw_indices_2', type: 'panel_indices', title: '核心指数', x: 12, y: 14, w: 12, h: 10, minW: 5, minH: 6, enabled: true, config: { panelId: 'indices' } },
+          { id: 'mw_rebased', type: 'rebased_compare', title: '跨资产收益对比', x: 0, y: 0, w: 12, h: 11, minW: 6, minH: 7, enabled: true, config: { group: 'global_idx', rebasedLimit: 90 } },
+          { id: 'mw_spread', type: 'formula_spread', title: '比价与价差', x: 12, y: 0, w: 12, h: 11, minW: 6, minH: 7, enabled: true, config: { preset: 'gold_oil' } },
+          { id: 'mw_portfolio', type: 'portfolio_monitor', title: '多币种持仓与敞口', x: 0, y: 11, w: 10, h: 11, minW: 6, minH: 6, enabled: true, config: {} },
+          { id: 'mw_macro_2', type: 'macro_curve', title: '主权收益率与外汇', x: 10, y: 11, w: 14, h: 11, minW: 6, minH: 7, enabled: true, config: {} },
         ],
       },
     ],
@@ -934,8 +947,12 @@ export function useDashboard(ctx) {
     if (!marketLayout.value) return
     const exists = (marketLayout.value.workspaces || []).some((w) => w.id === wsId)
     if (!exists) return
+    ctx.dashMarketsMode.value = true
+    marketsAlive.value = true
+    dashMaximizedId.value = ''
     mktMaximizedId.value = ''
     marketLayout.value.activeWorkspace = wsId
+    ctx.activateTabData('markets')
     const ws = activeMarketWorkspaceObj.value
     if (ws && Array.isArray(ws.widgets)) {
       if (ws.widgets.some((w) => w.type === 'sector_heatmap' && w.enabled !== false)) ctx.loadMarketSectors(false)
@@ -1689,7 +1706,346 @@ export function useDashboard(ctx) {
     if (cid) ctx.settingsApiId.value = cid
   }
 
+  const sectorBreadthMeta = computed(() => {
+    const arr = (ctx.marketSectors && ctx.marketSectors.value) || []
+    if (!arr.length) return null
+    let up = 0
+    let down = 0
+    let sum = 0
+    for (let i = 0; i < arr.length; i++) {
+      const p = Number(arr[i] && arr[i].pct) || 0
+      if (p > 0) up++
+      else if (p < 0) down++
+      sum += p
+    }
+    const avg = sum / arr.length
+    return { up, down, avg, avgTxt: `${avg >= 0 ? '+' : ''}${avg.toFixed(2)}%` }
+  })
+
+  function getCustomCardMeta(w) {
+    if (!w || w.type !== 'custom_echarts') return null
+    const cfg = w.config || {}
+    let opt = cfg.option
+    if ((!opt || !opt._card) && cfg.customWidgetId) {
+      const rec = (customWidgets.value || []).find((x) => x.id === cfg.customWidgetId)
+      if (rec && rec.spec && rec.spec.option) opt = rec.spec.option
+    }
+    const card = (opt && typeof opt === 'object' && opt._card && typeof opt._card === 'object') ? opt._card : null
+    if (!card) return null
+    const kpi = card.kpi != null ? String(card.kpi).trim() : ''
+    const delta = card.delta != null ? String(card.delta).trim() : ''
+    const note = card.note != null ? String(card.note).trim() : ''
+    if (!kpi && !delta && !note) return null
+    const isUp = delta.startsWith('+') || card.trend === 'up'
+    const isDown = delta.startsWith('-') || card.trend === 'down'
+    return { kpi, delta, note, isUp, isDown }
+  }
+
+  function klineIntervalMenuItems(cur) {
+    return ['5m', '15m', '60m', '1d', '1w', '1M'].map((iv) => ({
+      key: iv,
+      label: iv === '1M' ? '月线 (1M)' : iv.toUpperCase(),
+      active: cur === iv,
+    }))
+  }
+
+  function klineIndicatorMenuItems(w) {
+    const c = (w && w.config) || {}
+    const onMa = c.showMa !== false
+    const onBoll = !!c.showBoll
+    const onVol = c.showVol !== false
+    const onMarkers = c.showMarkers !== false
+    return [
+      { key: 'showMa', label: `${onMa ? '✓ ' : '　 '}均线 (MA)`, active: onMa },
+      { key: 'showBoll', label: `${onBoll ? '✓ ' : '　 '}布林带 (BOLL)`, active: onBoll },
+      { key: 'showVol', label: `${onVol ? '✓ ' : '　 '}成交量 (VOL)`, active: onVol },
+      { key: 'showMarkers', label: `${onMarkers ? '✓ ' : '　 '}事件标记`, active: onMarkers },
+    ]
+  }
+
+  function onToggleKlineIndicator(scope, w, key) {
+    if (!w || !key) return
+    const c = w.config || {}
+    if (key === 'showMa') onUpdateWidgetConfig(scope, w.id, { showMa: c.showMa === false })
+    else if (key === 'showBoll') onUpdateWidgetConfig(scope, w.id, { showBoll: !c.showBoll })
+    else if (key === 'showVol') onUpdateWidgetConfig(scope, w.id, { showVol: c.showVol === false })
+    else if (key === 'showMarkers') onUpdateWidgetConfig(scope, w.id, { showMarkers: c.showMarkers === false })
+  }
+
+  function liveWireFilterItems(w) {
+    const curLang = ctx.liveWireLang ? ctx.liveWireLang(w) : 'all'
+    const curSent = (w && w.config && w.config.sentiment) || 'all'
+    const langs = [
+      { id: 'all', l: '全部语种' },
+      { id: 'zh', l: '仅中文' },
+      { id: 'en', l: '仅英文' },
+      { id: 'ru', l: '仅俄文' },
+      { id: 'ja', l: '仅日文' },
+    ]
+    const sents = [
+      { id: 'all', l: '全部情绪' },
+      { id: 'bullish', l: '仅利多' },
+      { id: 'bearish', l: '仅利空' },
+    ]
+    return [
+      ...langs.map((x) => ({ key: 'lang:' + x.id, label: `${curLang === x.id ? '✓ ' : '　 '}${x.l}`, active: curLang === x.id })),
+      { type: 'divider' },
+      ...sents.map((x) => ({ key: 'sent:' + x.id, label: `${curSent === x.id ? '✓ ' : '　 '}${x.l}`, active: curSent === x.id })),
+    ]
+  }
+
+  function onLiveWireFilter(scope, w, key) {
+    if (!w || !key) return
+    if (key.startsWith('lang:') && ctx.setLiveWireLang) {
+      ctx.setLiveWireLang(scope, w, key.slice(5))
+    } else if (key.startsWith('sent:')) {
+      onUpdateWidgetConfig(scope, w.id, { sentiment: key.slice(5) })
+    }
+  }
+
+  function liveWireFilterLabel(w) {
+    const curLang = ctx.liveWireLang ? ctx.liveWireLang(w) : 'all'
+    const curSent = (w && w.config && w.config.sentiment) || 'all'
+    const parts = []
+    if (curLang && curLang !== 'all') {
+      const m = { zh: '中', en: '英', ru: '俄', ja: '日' }
+      parts.push(m[curLang] || curLang.toUpperCase())
+    }
+    if (curSent === 'bullish') parts.push('利多')
+    else if (curSent === 'bearish') parts.push('利空')
+    return parts.length ? parts.join('·') : '筛选'
+  }
+
+  const GLOBAL_BOARD_TABS = [
+    { id: 'watchlist', label: '自选列表' },
+    { id: 'indices', label: '全球股指' },
+    { id: 'us_hk', label: '美港核心' },
+    { id: 'forex', label: 'G10 外汇' },
+    { id: 'commodities', label: '大宗商品' },
+    { id: 'etf_bonds', label: '债与 ETF' },
+    { id: 'crypto', label: '加密资产' },
+    { id: 'cn_logistics', label: 'A 股核心' },
+    { type: 'divider' },
+    { id: 'movers_gainers', label: '异动 · 领涨' },
+    { id: 'movers_losers', label: '异动 · 领跌' },
+    { id: 'movers_active', label: '异动 · 活跃' },
+  ]
+
+  function globalBoardMenuItems(w) {
+    const cur = (w && w.config && w.config.board) || 'indices'
+    return GLOBAL_BOARD_TABS.map((t) => (
+      t.type === 'divider'
+        ? { type: 'divider' }
+        : { key: t.id, label: `${cur === t.id ? '✓ ' : '　 '}${t.label}`, active: cur === t.id }
+    ))
+  }
+
+  function globalBoardTabLabel(w) {
+    const cur = (w && w.config && w.config.board) || 'indices'
+    const hit = GLOBAL_BOARD_TABS.find((t) => t.id === cur)
+    return (hit && hit.label) || '全球股指'
+  }
+
+  function globalBoardItems(w) {
+    const cur = (w && w.config && w.config.board) || 'indices'
+    if (cur === 'watchlist') return (ctx.marketOverview && ctx.marketOverview.watchlist) || []
+    if (cur === 'movers_gainers' || cur === 'movers_losers' || cur === 'movers_active') {
+      return marketMoverItems(cur)
+    }
+    return marketPanelItems({ type: 'panel_' + cur, config: { panelId: cur } })
+  }
+
+  function rebasedGroupMenuItems(w) {
+    const cur = (w && w.config && w.config.group) || (w && w.config && w.config.secids ? 'custom' : 'global_idx')
+    return [
+      ...REBASED_GROUPS.map((g) => ({ key: g.id, label: `${cur === g.id ? '✓ ' : '　 '}${g.label}`, active: cur === g.id })),
+      { type: 'divider' },
+      { key: 'custom', label: `${cur === 'custom' ? '✓ ' : '　 '}自定义标的`, active: cur === 'custom' },
+    ]
+  }
+
+  function rebasedGroupLabel(w) {
+    const cur = (w && w.config && w.config.group) || (w && w.config && w.config.secids ? 'custom' : 'global_idx')
+    if (cur === 'custom') return '自定义'
+    const hit = REBASED_GROUPS.find((g) => g.id === cur)
+    return (hit && hit.label) || '全球指数'
+  }
+
+  function formulaPresetMenuItems(w) {
+    const cur = (w && w.config && w.config.preset) || 'gold_oil'
+    return [
+      ...FORMULA_PRESETS.map((p) => ({ key: p.id, label: `${cur === p.id ? '✓ ' : '　 '}${p.label}`, active: cur === p.id })),
+      { type: 'divider' },
+      { key: 'custom', label: `${cur === 'custom' ? '✓ ' : '　 '}自定义比价`, active: cur === 'custom' },
+    ]
+  }
+
+  function formulaPresetLabel(w) {
+    const cur = (w && w.config && w.config.preset) || 'gold_oil'
+    if (cur === 'custom') return '自定义'
+    const hit = FORMULA_PRESETS.find((p) => p.id === cur)
+    return (hit && hit.label) || '金油比'
+  }
+
+  function econCalendarFiltered(w) {
+    const filter = (w && w.config && w.config.calFilter) || 'all'
+    const raw = (ctx.econCalendar && ctx.econCalendar.events) || []
+    const nowSec = Math.floor(Date.now() / 1000) - 7200
+    const list = raw.filter((ev) => {
+      if (!ev) return false
+      if (filter === 'high' && ev.impact !== 'high') return false
+      if (filter === 'cb' && ev.category !== 'central_bank') return false
+      if (filter === 'earnings' && ev.category !== 'earnings') return false
+      return true
+    })
+    // Prioritize upcoming & recent events
+    const upcoming = list.filter((e) => (e.ts || 0) >= nowSec)
+    return (upcoming.length ? upcoming : list).slice(0, 36)
+  }
+
+  const nextHighImpactCountdown = computed(() => {
+    const nowSec = Math.floor((clockNow.value || Date.now()) / 1000)
+    const raw = (ctx.econCalendar && ctx.econCalendar.events) || []
+    const hit = raw.find((e) => e && e.impact === 'high' && (e.ts || 0) > nowSec)
+    if (!hit) return ''
+    const diff = hit.ts - nowSec
+    if (diff < 3600) return `${hit.country} · ${Math.max(1, Math.round(diff / 60))}m`
+    if (diff < 86400) return `${hit.country} · ${Math.floor(diff / 3600)}h${Math.floor((diff % 3600) / 60)}m`
+    return `${hit.country} · ${Math.floor(diff / 86400)}d`
+  })
+
+  function fmtCalTime(ts) {
+    if (!ts) return '-'
+    const d = new Date(ts * 1000)
+    const mm = String(d.getMonth() + 1).padStart(2, '0')
+    const dd = String(d.getDate()).padStart(2, '0')
+    const hh = String(d.getHours()).padStart(2, '0')
+    const mi = String(d.getMinutes()).padStart(2, '0')
+    return `${mm}-${dd} ${hh}:${mi}`
+  }
+
+  function fmtMcap(v) {
+    const n = Number(v)
+    if (!Number.isFinite(n) || n <= 0) return '-'
+    if (n >= 1e12) return (n / 1e12).toFixed(2) + 'T'
+    if (n >= 1e9) return (n / 1e9).toFixed(1) + 'B'
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'
+    return n.toLocaleString()
+  }
+
+  function week52PosPct(f) {
+    if (!f || f.price == null || f.week52_low == null || f.week52_high == null) return null
+    const lo = Number(f.week52_low)
+    const hi = Number(f.week52_high)
+    const px = Number(f.price)
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) return null
+    return Math.max(0, Math.min(100, Math.round(((px - lo) / (hi - lo)) * 100)))
+  }
+
+  function widgetHeadMenuItems(scope, w) {
+    if (!w) return []
+    const items = []
+    const t = w.type || ''
+    const isLocked = scope === 'markets' ? !!(marketLayout.value && marketLayout.value.locked) : !!(dashboardLayout.value && dashboardLayout.value.locked)
+    const canRefresh = (
+      t === 'watchlist_slot' || t === 'sector_heatmap' || t === 'macro_curve'
+      || t === 'geo_odds' || t === 'desk_note' || t === 'entity_pulse' || t.startsWith('movers_')
+      || t === 'global_market_board' || t === 'econ_calendar' || t === 'vol_credit_regime'
+      || t === 'security_fundamentals' || t === 'portfolio_monitor'
+    )
+    const canAi = (
+      t === 'watchlist_slot' || t === 'kline_main' || t === 'macro_curve'
+      || t === 'geo_odds' || t === 'desk_note' || t === 'style_factor' || t === 'custom_echarts'
+      || t === 'rebased_compare' || t === 'formula_spread'
+      || t === 'vol_credit_regime' || t === 'econ_calendar' || t === 'security_fundamentals' || t === 'portfolio_monitor'
+    )
+    if (canRefresh) items.push({ key: 'refresh', label: '刷新数据' })
+    if (canAi) items.push({ key: 'ai', label: t === 'portfolio_monitor' ? 'AI 持仓压力测试' : 'AI 研判' })
+    if (t === 'watchlist_slot') items.push({ key: 'open_markets', label: '进入行情页' })
+    if (t === 'live_wire') items.push({ key: 'open_news', label: '打开快讯流' })
+    if (t === 'connector_hub') {
+      items.push({ key: 'connectors', label: '连接器设置' })
+    } else {
+      items.push({ key: 'config', label: '模块设置' })
+    }
+    if (!isLocked) {
+      if (items.length) items.push({ type: 'divider' })
+      items.push({ key: 'remove', label: '移除模块', danger: true })
+    }
+    return items
+  }
+
+  function onWidgetHeadMenu(ev, scope, w) {
+    const key = ev && ev.key
+    if (!key || !w) return
+    const t = w.type || ''
+    if (key === 'refresh') {
+      if (t === 'watchlist_slot') ctx.refreshPanel('wl_' + w.id, () => ctx.refreshDashWatchlistPanel(w), { successText: '已刷新' })
+      else if (t === 'sector_heatmap') ctx.refreshPanel(scope === 'markets' ? 'mkt_sector_heatmap' : 'sector_heatmap', () => ctx.loadMarketSectors(true), { successText: '已刷新' })
+      else if (t === 'macro_curve') ctx.refreshPanel(scope === 'markets' ? 'mkt_macro_curve' : 'macro_curve', () => ctx.loadMacroData(true), { successText: '已刷新' })
+      else if (t === 'geo_odds') ctx.refreshPanel(scope === 'markets' ? 'mkt_geo_odds' : 'geo_odds', () => ctx.loadGeoData(true), { successText: '已刷新' })
+      else if (t === 'desk_note') ctx.loadNewsBrief(true)
+      else if (t === 'entity_pulse') ctx.refreshEntityPulse()
+      else if (t === 'global_market_board') { ctx.loadMarketOverview(true); ctx.loadMarketMovers(true) }
+      else if (t === 'econ_calendar') ctx.loadEconCalendar(true)
+      else if (t === 'vol_credit_regime') ctx.loadVolRegime(true)
+      else if (t === 'security_fundamentals') ctx.loadSecFundamentals(ctx.secFundamentalsSecid.value, true)
+      else if (t === 'portfolio_monitor') ctx.loadPortfolio()
+      else if (t.startsWith('movers_')) ctx.refreshPanel(t, () => ctx.loadMarketMovers(true), { successText: '已刷新' })
+    } else if (key === 'ai') {
+      if (t === 'watchlist_slot') ctx.askAiAboutSymbol(ctx.getDashKlineData(w) || ctx.getDashWlSelected(w))
+      else if (t === 'kline_main') ctx.askAiAboutSymbol(ctx.getMktKlineData(w) || { secid: (w.config && w.config.secid) || ctx.mktSelectedSecid.value, name: (w.config && w.config.secidName) || ctx.mktSelectedName.value })
+      else if (t === 'macro_curve') ctx.askAiMacro()
+      else if (t === 'geo_odds') ctx.askAiGeo()
+      else if (t === 'desk_note') onAskAiFromWidget('请基于最新 24 小时全球情报简报，提炼今日最核心的 3 条交易主线与潜在黑天鹅风控点')
+      else if (t === 'vol_credit_regime') onAskAiFromWidget(`请基于当前全球波动率与信用体制（评分 ${ctx.volRegime.regime_score} · ${ctx.volRegime.regime_label}，VIX/MOVE/HY OAS/DXY/SOFR），研判当前跨资产风险偏好与防御/进攻配置建议`)
+      else if (t === 'econ_calendar') onAskAiFromWidget('请梳理未来一周全球最重磅的宏观数据与央行议息日程（CPI/非农/FOMC/ECB/BoJ），给出市场一致预期与超预期情景下的资产交易路径')
+      else if (t === 'security_fundamentals') {
+        const f = ctx.secFundamentals && ctx.secFundamentals.value
+        onAskAiFromWidget(`请对「${(f && (f.name || f.symbol)) || '当前标的'}」做机构级基本面与估值拆解（PE/PB/EV-EBITDA/ROE/营收增速与潜在催化剂）`)
+      }
+      else if (t === 'portfolio_monitor') ctx.askAiPortfolioStressTest()
+      else if (t === 'style_factor') onAskAiFromWidget('请结合当前市场风格轮动（5日/20日/60日领跑与落后风格）分析风格切换趋势与配置建议')
+      else if (t === 'rebased_compare') onAskAiFromWidget(`请基于跨资产收益对比「${rebasedGroupLabel(w)}」（近 ${(w.config && w.config.rebasedLimit) || 90} 日），分析当前资产强弱分化驱动与后续轮动信号`)
+      else if (t === 'formula_spread') onAskAiFromWidget(`请基于比价与价差指标「${formulaPresetLabel(w)}」的历史分位与 Z-Score 偏离，分析背后宏观含义与均值回归交易机会`)
+      else if (t === 'custom_echarts') onAskAiFromWidget(`请基于图表「${displayWidgetTitle(w)}」做深度拆解与后续策略推演`)
+    } else if (key === 'open_markets') {
+      ctx.openDashboardMarketsPage()
+    } else if (key === 'open_news') {
+      ctx.tab.value = 'news'
+    } else if (key === 'connectors') {
+      jumpToConnectorSettings('')
+    } else if (key === 'config') {
+      openWidgetConfig(scope, w)
+    } else if (key === 'remove') {
+      if (scope === 'markets') removeMarketWidget(w.id)
+      else removeDashboardWidget(w.id)
+    }
+  }
+
   return Object.assign(ctx, {
+    globalBoardMenuItems,
+    globalBoardTabLabel,
+    globalBoardItems,
+    rebasedGroupMenuItems,
+    rebasedGroupLabel,
+    formulaPresetMenuItems,
+    formulaPresetLabel,
+    econCalendarFiltered,
+    nextHighImpactCountdown,
+    fmtCalTime,
+    fmtMcap,
+    week52PosPct,
+    sectorBreadthMeta,
+    getCustomCardMeta,
+    klineIntervalMenuItems,
+    klineIndicatorMenuItems,
+    onToggleKlineIndicator,
+    liveWireFilterItems,
+    onLiveWireFilter,
+    liveWireFilterLabel,
+    widgetHeadMenuItems,
+    onWidgetHeadMenu,
     marketsAlive,
     toggleTheme,
     loadCustomWidgets,

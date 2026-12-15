@@ -1,4 +1,4 @@
-import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chunk-VC46IEJQ.js";var a={name:"DashboardView",setup(){return t()},template:`
+import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chunk-VC46IEJQ.js";var a={name:"DashboardView",setup(){return e()},template:`
       <div class="dash-shell">
           <div class="ft-cmdbar">
             <symbol-picker
@@ -32,27 +32,40 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                         type="button" class="ws-tab-del" title="\u5220\u9664\u5DE5\u4F5C\u533A" aria-label="\u5220\u9664\u5DE5\u4F5C\u533A"
                         @click.stop="deleteDashboardWorkspaceById(ws.id)">\xD7</button>
               </div>
-              <!-- \u5185\u7F6E\u72EC\u7ACB\u884C\u60C5\u9875 -->
-              <div role="tab" tabindex="0" :aria-selected="dashMarketsMode"
-                   :title="L('Markets', '\u884C\u60C5')"
-                   :class="['ws-tab', 'ws-tab-markets', dashMarketsMode ? 'on' : '']"
-                   @click="openDashboardMarketsPage()"
-                   @keydown.enter.prevent="openDashboardMarketsPage()">
+              <!-- \u884C\u60C5\u5DE5\u4F5C\u533A\u76F4\u63A5\u62CD\u5E73\u5E76\u5165\u540C\u4E00\u884C\u9875\u7B7E\uFF08\u6D88\u9664 mk-subbar \u5D4C\u5957\u53CC\u5C42 Tab\uFF09 -->
+              <span v-if="(marketLayout.workspaces || []).length" class="ft-sep" style="margin:0 2px"></span>
+              <div v-for="ws in (marketLayout.workspaces || [])" :key="'mkt-' + ws.id"
+                   role="tab" tabindex="0" :aria-selected="dashMarketsMode && marketLayout.activeWorkspace === ws.id"
+                   :title="ws.name"
+                   :class="['ws-tab', 'ws-tab-with-ico', 'ws-tab-markets', dashMarketsMode && marketLayout.activeWorkspace === ws.id ? 'on' : '']"
+                   @click="switchMarketWorkspace(ws.id)"
+                   @keydown.enter.prevent="switchMarketWorkspace(ws.id)">
                 <span class="ws-tab-ico" v-html="ICO.chart"></span>
-                <span class="ws-tab-lbl">{{ L('Markets', '\u884C\u60C5') }}</span>
+                <input v-if="editingWsKey === 'mkt:' + ws.id"
+                       v-model="editingWsName"
+                       class="ws-tab-input"
+                       aria-label="\u91CD\u547D\u540D\u5DE5\u4F5C\u533A"
+                       @click.stop
+                       @keydown.enter.prevent="commitWsRename('mkt', ws)"
+                       @keydown.esc.prevent="cancelWsRename()"
+                       @blur="commitWsRename('mkt', ws)" />
+                <span v-else class="ws-tab-lbl" @dblclick.stop="startWsRename('mkt', ws)">{{ ws.name }}</span>
+                <button v-if="(marketLayout.workspaces || []).length > 1 && editingWsKey !== 'mkt:' + ws.id"
+                        type="button" class="ws-tab-del" title="\u5220\u9664\u5DE5\u4F5C\u533A" aria-label="\u5220\u9664\u5DE5\u4F5C\u533A"
+                        @click.stop="deleteMarketWorkspaceById(ws.id)">\xD7</button>
               </div>
             </div>
             <div class="ws-strip-actions">
               <a-dropdown :trigger="['hover', 'click']" placement="bottomRight">
                 <button type="button" class="ft-icon-btn ws-picker-btn"
-                        :title="L('All Pages (' + ((dashboardLayout.workspaces || []).length + 1) + ')', '\u5168\u90E8\u5DE5\u4F5C\u533A (' + ((dashboardLayout.workspaces || []).length + 1) + ')')"
+                        :title="L('All Pages (' + ((dashboardLayout.workspaces || []).length + (marketLayout.workspaces || []).length) + ')', '\u5168\u90E8\u5DE5\u4F5C\u533A (' + ((dashboardLayout.workspaces || []).length + (marketLayout.workspaces || []).length) + ')')"
                         aria-label="\u5207\u6362\u5DE5\u4F5C\u533A">
                   <span v-html="ICO.caret" style="display:inline-flex"></span>
-                  <span v-if="(dashboardLayout.workspaces || []).length > 1" class="ws-count ft-mono">{{ (dashboardLayout.workspaces || []).length + 1 }}</span>
+                  <span class="ws-count ft-mono">{{ (dashboardLayout.workspaces || []).length + (marketLayout.workspaces || []).length }}</span>
                 </button>
                 <template #overlay>
                   <div class="ws-drop-menu">
-                    <div class="ws-drop-head">{{ L('Dashboard Pages', '\u770B\u677F\u5DE5\u4F5C\u533A') }} ({{ (dashboardLayout.workspaces || []).length + 1 }})</div>
+                    <div class="ws-drop-head">{{ L('Dashboard Pages', '\u7EFC\u5408\u770B\u677F') }}</div>
                     <div class="ws-drop-list">
                       <div v-for="ws in (dashboardLayout.workspaces || [])" :key="'dwm-' + ws.id"
                            :class="['ws-drop-item', !dashMarketsMode && dashboardLayout.activeWorkspace === ws.id ? 'on' : '']"
@@ -62,16 +75,30 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                         <button v-if="(dashboardLayout.workspaces || []).length > 1" type="button"
                                 class="ws-drop-del" title="\u5220\u9664" @click.stop="deleteDashboardWorkspaceById(ws.id)">\xD7</button>
                       </div>
-                      <div :class="['ws-drop-item', dashMarketsMode ? 'on' : '']"
-                           @click="openDashboardMarketsPage()">
-                        <span class="ws-drop-check" v-html="dashMarketsMode ? ICO.check : ''"></span>
-                        <span class="ws-drop-name">{{ L('Markets', '\u884C\u60C5') }}</span>
+                    </div>
+                    <div class="ws-drop-head" style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">{{ L('Market Views', '\u884C\u60C5\u89C6\u56FE') }}</div>
+                    <div class="ws-drop-list">
+                      <div v-for="ws in (marketLayout.workspaces || [])" :key="'mwm-' + ws.id"
+                           :class="['ws-drop-item', dashMarketsMode && marketLayout.activeWorkspace === ws.id ? 'on' : '']"
+                           @click="switchMarketWorkspace(ws.id)">
+                        <span class="ws-drop-check" v-html="dashMarketsMode && marketLayout.activeWorkspace === ws.id ? ICO.check : ''"></span>
+                        <span class="ws-drop-name">{{ ws.name }}</span>
+                        <button v-if="(marketLayout.workspaces || []).length > 1" type="button"
+                                class="ws-drop-del" title="\u5220\u9664" @click.stop="deleteMarketWorkspaceById(ws.id)">\xD7</button>
                       </div>
                     </div>
-                    <button type="button" class="ws-drop-add" @click="dashMarketsMode ? createMarketWorkspace() : createDashboardWorkspace()">
-                      <span v-html="ICO.plus" style="display:inline-flex;width:12px;height:12px"></span>
-                      <span>{{ dashMarketsMode ? L('New Market View', '\u65B0\u5EFA\u884C\u60C5\u89C6\u56FE') : L('New Page', '\u65B0\u5EFA\u5DE5\u4F5C\u533A') }}</span>
-                    </button>
+                    <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:4px;display:flex;flex-direction:column;gap:2px">
+                      <button type="button" class="ws-drop-add" @click="dashMarketsMode ? createMarketWorkspace() : createDashboardWorkspace()">
+                        <span v-html="ICO.plus" style="display:inline-flex;width:12px;height:12px"></span>
+                        <span>{{ dashMarketsMode ? L('New Market View', '\u65B0\u5EFA\u884C\u60C5\u89C6\u56FE') : L('New Page', '\u65B0\u5EFA\u770B\u677F\u5DE5\u4F5C\u533A') }}</span>
+                      </button>
+                      <button type="button" class="ws-drop-add" @click="dashMarketsMode ? (compactWorkspaceWidgets(activeMarketWorkspaceObj), saveMarketLayout()) : (compactWorkspaceWidgets(activeWorkspaceObj), saveDashboardLayout())">
+                        <span>{{ L('Auto Align Widgets', '\u81EA\u52A8\u5BF9\u9F50\u6A21\u5757') }}</span>
+                      </button>
+                      <button type="button" class="ws-drop-add" @click="dashMarketsMode ? resetMarketLayout() : resetDashboardLayout()">
+                        <span>{{ L('Reset Default Layout', '\u6062\u590D\u9ED8\u8BA4\u5E03\u5C40') }}</span>
+                      </button>
+                    </div>
                   </div>
                 </template>
               </a-dropdown>
@@ -116,10 +143,6 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
               <button type="button" :class="['ft-icon-btn', (newsFetching || marketLoading) ? 'on' : '']"
                       :title="L('Refresh', '\u5237\u65B0')" :aria-label="L('Refresh', '\u5237\u65B0')"
                       @click="dashMarketsMode ? refreshMarketAll() : refreshDashboardAll()" v-html="ICO.reload"></button>
-              <button type="button" class="ft-icon-btn"
-                      :title="cfg.ui_theme === 'dark' ? L('Light Theme', '\u6D45\u8272\u5916\u89C2') : L('Dark Theme', '\u6DF1\u8272\u5916\u89C2')" :aria-label="L('Toggle Theme', '\u5207\u6362\u5916\u89C2')"
-                      @click="toggleTheme()"
-                      v-html="cfg.ui_theme === 'dark' ? ICO.sun : ICO.moon"></button>
             </div>
           </div>
 
@@ -164,77 +187,169 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                        @pointerdown="startDrag($event)"
                        @dblclick="toggleMaximize()">
                     <div class="ft-panel-title">
-                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ displayWidgetTitle(w) }}</span>
-                    </div>
-                    <div style="display:flex;align-items:center;gap:3px;flex:none" @dblclick.stop>
-                      <template v-if="w.type === 'watchlist_slot'">
-                        <div class="wl-head-extra o2-text-tabs" style="margin-right:4px">
-                          <button v-for="iv in ['5m','15m','60m','1d','1w','1M']" :key="'wiv-' + w.id + '-' + iv" type="button"
-                                  :class="['o2-text-tab', getDashWlInterval(w) === iv ? 'on' : '']"
-                                  @click.stop="setDashWlInterval(w, iv)">{{ iv === '1M' ? '1M' : iv.toUpperCase() }}</button>
-                        </div>
-                        <button type="button" class="ft-ico-btn" title="AI \u7814\u5224" aria-label="AI \u7814\u5224" @click.stop="askAiAboutSymbol(getDashKlineData(w) || getDashWlSelected(w))" v-html="ICO.sparkle"></button>
-                        <button type="button" class="ft-ico-btn wl-head-extra" :title="L('Open Markets', '\u6253\u5F00\u884C\u60C5')" :aria-label="L('Open Markets', '\u6253\u5F00\u884C\u60C5')" @click.stop="openDashboardMarketsPage()" v-html="ICO.chart"></button>
-                        <button type="button"
-                                :class="['ft-ico-btn', panelRefreshing['wl_' + w.id] ? 'is-spinning' : (panelJustRefreshed['wl_' + w.id] ? 'is-done' : '')]"
-                                :disabled="!!panelRefreshing['wl_' + w.id]"
-                                title="\u5237\u65B0" aria-label="\u5237\u65B0"
-                                @click.stop="refreshPanel('wl_' + w.id, () => refreshDashWatchlistPanel(w), { successText: '\u5DF2\u5237\u65B0' })"
-                                v-html="panelJustRefreshed['wl_' + w.id] ? ICO.check : ICO.reload"></button>
+                      <span class="ft-panel-title-txt">{{ displayWidgetTitle(w) }}</span>
+                      <!-- Inline compact KPI / meta lifted from old 2nd header bars -->
+                      <template v-if="w.type === 'sector_heatmap' && sectorBreadthMeta && (!w.config || w.config.showSummary !== false)">
+                        <span class="ft-panel-head-meta ft-mono">
+                          <span style="color:var(--up)">\u2191{{ sectorBreadthMeta.up }}</span>
+                          <span style="color:var(--down)">\u2193{{ sectorBreadthMeta.down }}</span>
+                          <span :style="{ color: sectorBreadthMeta.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ sectorBreadthMeta.avgTxt }}</span>
+                        </span>
                       </template>
-                      <template v-else-if="w.type === 'sector_heatmap'">
-                        <button type="button"
-                                :class="['ft-ico-btn', panelRefreshing.sector_heatmap ? 'is-spinning' : (panelJustRefreshed.sector_heatmap ? 'is-done' : '')]"
-                                :disabled="!!panelRefreshing.sector_heatmap"
-                                title="\u5237\u65B0" aria-label="\u5237\u65B0"
-                                @click.stop="refreshPanel('sector_heatmap', () => loadMarketSectors(true), { successText: '\u5DF2\u5237\u65B0' })"
-                                v-html="panelJustRefreshed.sector_heatmap ? ICO.check : ICO.reload"></button>
-                      </template>
-                      <template v-else-if="w.type === 'macro_curve'">
-                        <button type="button" class="ft-ico-btn" title="AI \u7814\u5224" aria-label="AI \u7814\u5224" @click.stop="askAiMacro()" v-html="ICO.sparkle"></button>
-                        <button type="button"
-                                :class="['ft-ico-btn', panelRefreshing.macro_curve ? 'is-spinning' : (panelJustRefreshed.macro_curve ? 'is-done' : '')]"
-                                :disabled="!!panelRefreshing.macro_curve"
-                                title="\u5237\u65B0" aria-label="\u5237\u65B0"
-                                @click.stop="refreshPanel('macro_curve', () => loadMacroData(true), { successText: '\u5DF2\u5237\u65B0' })"
-                                v-html="panelJustRefreshed.macro_curve ? ICO.check : ICO.reload"></button>
-                      </template>
-                      <template v-else-if="w.type === 'geo_odds'">
-                        <button type="button" class="ft-ico-btn" title="AI \u7814\u5224" aria-label="AI \u7814\u5224" @click.stop="askAiGeo()" v-html="ICO.sparkle"></button>
-                        <button type="button"
-                                :class="['ft-ico-btn', panelRefreshing.geo_odds ? 'is-spinning' : (panelJustRefreshed.geo_odds ? 'is-done' : '')]"
-                                :disabled="!!panelRefreshing.geo_odds"
-                                title="\u5237\u65B0" aria-label="\u5237\u65B0"
-                                @click.stop="refreshPanel('geo_odds', () => loadGeoData(true), { successText: '\u5DF2\u5237\u65B0' })"
-                                v-html="panelJustRefreshed.geo_odds ? ICO.check : ICO.reload"></button>
-                      </template>
-                      <template v-else-if="w.type === 'desk_note'">
-                        <button type="button" class="ft-ico-btn" title="AI \u7814\u5224" aria-label="AI \u7814\u5224"
-                                @click.stop="onAskAiFromWidget('\u8BF7\u57FA\u4E8E\u6700\u65B0 24 \u5C0F\u65F6\u5168\u7403\u60C5\u62A5\u7B80\u62A5\uFF0C\u63D0\u70BC\u4ECA\u65E5\u6700\u6838\u5FC3\u7684 3 \u6761\u4EA4\u6613\u4E3B\u7EBF\u4E0E\u6F5C\u5728\u9ED1\u5929\u9E45\u98CE\u63A7\u70B9')" v-html="ICO.sparkle"></button>
-                        <button type="button"
-                                :class="['ft-ico-btn', newsBriefLoading ? 'is-spinning' : '']"
-                                :disabled="newsBriefLoading"
-                                title="\u5237\u65B0\u7B80\u62A5" aria-label="\u5237\u65B0\u7B80\u62A5"
-                                @click.stop="loadNewsBrief(true)" v-html="ICO.reload"></button>
+                      <template v-else-if="w.type === 'macro_curve' && macroSpreadSummary">
+                        <span class="ft-panel-head-meta ft-mono">
+                          <span>10Y\u22122Y</span>
+                          <b :style="{ color: macroSpreadSummary.s10_2 < 0 ? 'var(--down)' : 'var(--up)' }">{{ macroSpreadSummary.s10_2 >= 0 ? '+' : '' }}{{ macroSpreadSummary.s10_2 }}bp</b>
+                          <span class="hint">{{ macroSpreadSummary.s10_2 < 0 ? '\u5012\u6302' : (macroSpreadSummary.s10_2 < 25 ? '\u5E73\u5766' : '\u9661\u5CED') }}</span>
+                        </span>
                       </template>
                       <template v-else-if="w.type === 'entity_pulse'">
-                        <button type="button"
-                                :class="['ft-ico-btn', panelRefreshing.entity_pulse ? 'is-spinning' : (panelJustRefreshed.entity_pulse ? 'is-done' : '')]"
-                                :disabled="!!panelRefreshing.entity_pulse"
-                                title="\u5237\u65B0" aria-label="\u5237\u65B0"
-                                @click.stop="refreshEntityPulse()"
-                                v-html="panelJustRefreshed.entity_pulse ? ICO.check : ICO.reload"></button>
+                        <span class="ft-panel-head-meta ft-mono hint">{{ newsEntities.length }} \u5B9E\u4F53</span>
                       </template>
-                      <button v-else-if="w.type === 'style_factor'" type="button" class="ft-ico-btn" title="AI \u7814\u5224" aria-label="AI \u7814\u5224"
-                              @click.stop="onAskAiFromWidget('\u8BF7\u7ED3\u5408\u5F53\u524D\u5E02\u573A\u98CE\u683C\u8F6E\u52A8\uFF085\u65E5/20\u65E5/60\u65E5\u9886\u8DD1\u4E0E\u843D\u540E\u98CE\u683C\uFF09\u5206\u6790\u98CE\u683C\u5207\u6362\u8D8B\u52BF\u4E0E\u914D\u7F6E\u5EFA\u8BAE')" v-html="ICO.sparkle"></button>
-                      <button v-else-if="w.type === 'live_wire'" type="button" class="ft-ico-btn" title="\u6253\u5F00\u65B0\u95FB\u6D41" aria-label="\u6253\u5F00\u65B0\u95FB\u6D41" @click.stop="tab = 'news'" v-html="ICO.external"></button>
-                      <button v-else-if="w.type === 'connector_hub'" type="button" class="ft-ico-btn" title="\u8FDE\u63A5\u5668\u8BBE\u7F6E" aria-label="\u8FDE\u63A5\u5668\u8BBE\u7F6E" @click.stop="jumpToConnectorSettings('')" v-html="ICO.settings"></button>
-                      <button v-if="w.type !== 'connector_hub'" type="button" class="ft-ico-btn" title="\u6A21\u5757\u8BBE\u7F6E" aria-label="\u6A21\u5757\u8BBE\u7F6E"
-                              @click.stop="openWidgetConfig('dashboard', w)" v-html="ICO.settings"></button>
+                      <template v-else-if="w.type === 'connector_hub'">
+                        <span class="ft-panel-head-meta ft-mono hint">{{ readyConnectorCount }}/{{ (cfg.api_connectors || []).length }} \u5C31\u7EEA</span>
+                      </template>
+                      <template v-else-if="w.type === 'live_wire'">
+                        <span class="ft-panel-head-meta ft-mono hint">{{ liveWireItemsFor(w).length }}/{{ newsStatus.items_total || 0 }}</span>
+                      </template>
+                      <template v-else-if="w.type === 'global_market_board'">
+                        <span class="ft-panel-head-meta ft-mono hint">{{ globalBoardItems(w).length }}</span>
+                      </template>
+                      <template v-else-if="w.type === 'econ_calendar' && nextHighImpactCountdown">
+                        <span class="ft-panel-head-meta ft-mono hint">{{ nextHighImpactCountdown }}</span>
+                      </template>
+                      <template v-else-if="w.type === 'vol_credit_regime' && ((w.config && w.config.mode) || 'regime') === 'regime'">
+                        <span class="ft-panel-head-meta ft-mono"
+                              :style="{ color: volRegime.regime_tone === 'up' ? 'var(--up)' : (volRegime.regime_tone === 'down' ? 'var(--down)' : 'var(--muted-foreground)') }">
+                          {{ volRegime.regime_score }} \xB7 {{ volRegime.regime_label_en }}
+                        </span>
+                      </template>
+                      <template v-else-if="w.type === 'portfolio_monitor' && portfolioData.positions.length">
+                        <span class="ft-panel-head-meta ft-mono"
+                              :style="{ color: (portfolioData.summary.day_pnl || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">
+                          {{ fmtPct(portfolioData.summary.day_pnl_pct) }}
+                        </span>
+                      </template>
+                      <template v-else-if="w.type === 'custom_echarts' && getCustomCardMeta(w)">
+                        <span class="ft-panel-head-meta ft-mono">
+                          <b v-if="getCustomCardMeta(w).kpi" style="color:var(--foreground)">{{ getCustomCardMeta(w).kpi }}</b>
+                          <span v-if="getCustomCardMeta(w).delta"
+                                :style="{ color: getCustomCardMeta(w).isUp ? 'var(--up)' : (getCustomCardMeta(w).isDown ? 'var(--down)' : 'var(--muted-foreground)') }">{{ getCustomCardMeta(w).delta }}</span>
+                        </span>
+                      </template>
+                    </div>
+                    <div class="ft-panel-acts" @pointerdown.stop @dblclick.stop>
+                      <!-- At most 1 quiet inline control lifted from deleted sub-bars -->
+                      <template v-if="w.type === 'watchlist_slot'">
+                        <aui-dropdown :items="klineIntervalMenuItems(getDashWlInterval(w))" align="end" @select="(ev) => setDashWlInterval(w, ev.key)">
+                          <button type="button" class="ft-head-trigger ft-mono">{{ getDashWlInterval(w) === '1M' ? '1M' : getDashWlInterval(w).toUpperCase() }} \u25BE</button>
+                        </aui-dropdown>
+                        <aui-dropdown :items="klineIndicatorMenuItems(w)" align="end" @select="(ev) => onToggleKlineIndicator('dashboard', w, ev.key)">
+                          <button type="button" class="ft-head-trigger">\u6307\u6807 \u25BE</button>
+                        </aui-dropdown>
+                      </template>
+                      <template v-else-if="w.type === 'global_market_board'">
+                        <aui-dropdown :items="globalBoardMenuItems(w)" align="end" @select="(ev) => onUpdateWidgetConfig('dashboard', w.id, { board: ev.key })">
+                          <button type="button" class="ft-head-trigger">{{ globalBoardTabLabel(w) }} \u25BE</button>
+                        </aui-dropdown>
+                      </template>
+                      <template v-else-if="w.type === 'sector_heatmap'">
+                        <div class="o2-text-tabs">
+                          <button v-for="rg in [{id:'us',l:'\u7F8E\u80A1'},{id:'global',l:'\u5168\u7403'},{id:'cn',l:'A\u80A1'}]" :key="'dsr-' + rg.id"
+                                  type="button" :class="['o2-text-tab', sectorRegion === rg.id ? 'on' : '']"
+                                  @click="loadMarketSectors(false, rg.id)">{{ rg.l }}</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'rebased_compare'">
+                        <aui-dropdown :items="rebasedGroupMenuItems(w)" align="end" @select="(ev) => onUpdateWidgetConfig('dashboard', w.id, { group: ev.key })">
+                          <button type="button" class="ft-head-trigger">{{ rebasedGroupLabel(w) }} \u25BE</button>
+                        </aui-dropdown>
+                        <div class="o2-text-tabs">
+                          <button v-for="lim in [30, 60, 90, 180]" :key="'drl-' + lim" type="button"
+                                  :class="['o2-text-tab', Number((w.config && w.config.rebasedLimit) || 90) === lim ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('dashboard', w.id, { rebasedLimit: lim })">{{ lim }}D</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'formula_spread'">
+                        <aui-dropdown :items="formulaPresetMenuItems(w)" align="end" @select="(ev) => onUpdateWidgetConfig('dashboard', w.id, { preset: ev.key })">
+                          <button type="button" class="ft-head-trigger">{{ formulaPresetLabel(w) }} \u25BE</button>
+                        </aui-dropdown>
+                      </template>
+                      <template v-else-if="w.type === 'cross_asset_compare'">
+                        <div class="o2-text-tabs">
+                          <button type="button" :class="['o2-text-tab', ((w.config && w.config.mode) || 'rebased') === 'rebased' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('dashboard', w.id, { mode: 'rebased' })">\u5F52\u4E00\u5316</button>
+                          <button type="button" :class="['o2-text-tab', (w.config && w.config.mode) === 'spread' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('dashboard', w.id, { mode: 'spread' })">\u6BD4\u4EF7</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'style_factor'">
+                        <div class="o2-text-tabs">
+                          <button type="button" :class="['o2-text-tab', ((w.config && w.config.styleView) || 'radar') === 'radar' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('dashboard', w.id, { styleView: 'radar' })">\u96F7\u8FBE</button>
+                          <button type="button" :class="['o2-text-tab', (w.config && w.config.styleView) === 'rank' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('dashboard', w.id, { styleView: 'rank' })">\u6392\u884C</button>
+                          <button type="button" :class="['o2-text-tab', (w.config && w.config.styleView) === 'bar' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('dashboard', w.id, { styleView: 'bar' })">\u52A8\u91CF</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'econ_calendar'">
+                        <div class="o2-text-tabs">
+                          <button v-for="cf in [{id:'all',l:'\u5168\u90E8'},{id:'high',l:'\u91CD\u8981'},{id:'cb',l:'\u592E\u884C'},{id:'earnings',l:'\u8D22\u62A5'}]" :key="'dcf-' + cf.id"
+                                  type="button" :class="['o2-text-tab', ((w.config && w.config.calFilter) || 'all') === cf.id ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('dashboard', w.id, { calFilter: cf.id })">{{ cf.l }}</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'vol_credit_regime'">
+                        <div class="o2-text-tabs">
+                          <button type="button" :class="['o2-text-tab', ((w.config && w.config.mode) || 'regime') === 'regime' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('dashboard', w.id, { mode: 'regime' })">\u6CE2\u52A8\u4FE1\u7528</button>
+                          <button type="button" :class="['o2-text-tab', (w.config && w.config.mode) === 'radar' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('dashboard', w.id, { mode: 'radar' })">\u8DE8\u5E02\u573A\u9884\u8B66</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'security_fundamentals'">
+                        <symbol-picker
+                          :model-value="secFundamentalsSecid"
+                          :label="(secFundamentals && secFundamentals.symbol) || '\u5207\u6362\u6807\u7684'"
+                          :watchlist="marketOverview.watchlist"
+                          compact
+                          width="104px"
+                          @pick="(it) => loadSecFundamentals(it.secid, true)"
+                          @toggle-watchlist="toggleWatchlistSymbol"
+                        />
+                      </template>
+                      <template v-else-if="w.type === 'portfolio_monitor'">
+                        <aui-dropdown :items="['USD','CNY','HKD','EUR','JPY'].map(c => ({ key: c, label: c, active: portfolioBaseCcy === c }))" align="end" @select="(ev) => loadPortfolio(ev.key)">
+                          <button type="button" class="ft-head-trigger ft-mono">{{ portfolioBaseCcy }} \u25BE</button>
+                        </aui-dropdown>
+                        <button type="button" class="ft-ico-btn" title="\u6DFB\u52A0\u6301\u4ED3" aria-label="\u6DFB\u52A0\u6301\u4ED3" @click.stop="openPortfolioAdd(null)" v-html="ICO.plus"></button>
+                      </template>
+                      <template v-else-if="w.type === 'geo_odds'">
+                        <div class="o2-text-tabs">
+                          <button v-for="tg in [{id:'all',l:'\u5168\u90E8'},{id:'geopolitics',l:'\u5730\u7F18'},{id:'economy',l:'\u5B8F\u89C2'}]" :key="tg.id"
+                                  type="button" :class="['o2-text-tab', ((w.config && w.config.tag) || 'all') === tg.id ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('dashboard', w.id, { tag: tg.id })">{{ tg.l }}</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'entity_pulse'">
+                        <div class="o2-text-tabs">
+                          <button v-for="opt in [{ h: 24, l: '24H' }, { h: 168, l: '7D' }, { h: 720, l: '30D' }]"
+                                  :key="'eph-' + opt.h" type="button"
+                                  :class="['o2-text-tab', entityPulseHours === opt.h ? 'on' : '']"
+                                  @click="setEntityPulseHours(opt.h)">{{ opt.l }}</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'live_wire'">
+                        <aui-dropdown :items="liveWireFilterItems(w)" align="end" @select="(ev) => onLiveWireFilter('dashboard', w, ev.key)">
+                          <button type="button" :class="['ft-head-trigger', liveWireFilterLabel(w) !== '\u7B5B\u9009' ? 'on' : '']">{{ liveWireFilterLabel(w) }} \u25BE</button>
+                        </aui-dropdown>
+                      </template>
                       <button type="button" class="ft-ico-btn" :title="isMaximized ? '\u8FD8\u539F' : '\u653E\u5927'" :aria-label="isMaximized ? '\u8FD8\u539F' : '\u653E\u5927'"
                               @click.stop="toggleMaximize()" v-html="isMaximized ? ICO.minimize : ICO.maximize"></button>
-                      <button v-if="!dashboardLayout.locked" type="button" class="ft-ico-btn danger" title="\u79FB\u9664" aria-label="\u79FB\u9664"
-                              @click.stop="removeDashboardWidget(w.id)" v-html="ICO.close"></button>
+                      <aui-dropdown :items="widgetHeadMenuItems('dashboard', w)" align="end" @select="(ev) => onWidgetHeadMenu(ev, 'dashboard', w)">
+                        <button type="button" class="ft-ico-btn" title="\u66F4\u591A\u64CD\u4F5C" aria-label="\u66F4\u591A\u64CD\u4F5C" v-html="ICO.more"></button>
+                      </aui-dropdown>
                     </div>
                   </div>
 
@@ -273,20 +388,13 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                       </div>
                       <split-resizer direction="v" v-model="dashWatchlistWidth" :min="145" :max="380" @commit="saveDashboardLayoutDebounced" />
                       <div class="wl-chart-col">
-                        <div class="wl-chart-head">
+                        <div class="wl-chart-head wl-chart-readout">
                           <b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ (getDashKlineData(w) && getDashKlineData(w).name) || (getDashWlSelected(w) && getDashWlSelected(w).name) || '-' }}</b>
                           <span class="ft-mono hint">{{ (getDashWlSelected(w) && getDashWlSelected(w).symbol) || '' }}</span>
-                          <span v-if="getDashKlineData(w) && getDashKlineData(w).price != null" class="ft-mono" style="font-weight:700">
+                          <span v-if="getDashKlineData(w) && getDashKlineData(w).price != null" class="ft-mono" style="margin-left:auto;font-weight:600">
                             {{ fmtPrice(getDashKlineData(w).price) }}
-                            <span :style="{ color: (getDashKlineData(w).pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPct(getDashKlineData(w).pct) }}</span>
+                            <span :style="{ color: (getDashKlineData(w).pct || 0) >= 0 ? 'var(--up)' : 'var(--down)', marginLeft: '4px' }">{{ fmtPct(getDashKlineData(w).pct) }}</span>
                           </span>
-                          <span class="spacer"></span>
-                          <div style="display:inline-flex;align-items:center;gap:3px">
-                            <button type="button" :class="['ft-chip', (w.config && w.config.showMa !== false) ? 'on' : '']" @click="onUpdateWidgetConfig('dashboard', w.id, { showMa: w.config && w.config.showMa === false })">\u5747\u7EBF</button>
-                            <button type="button" :class="['ft-chip', (w.config && w.config.showBoll) ? 'on' : '']" @click="onUpdateWidgetConfig('dashboard', w.id, { showBoll: !(w.config && w.config.showBoll) })">BOLL</button>
-                            <button type="button" :class="['ft-chip', (w.config && w.config.showVol !== false) ? 'on' : '']" @click="onUpdateWidgetConfig('dashboard', w.id, { showVol: w.config && w.config.showVol === false })">\u91CF\u80FD</button>
-                            <button type="button" :class="['ft-chip', (w.config && w.config.showMarkers !== false) ? 'on' : '']" @click="onUpdateWidgetConfig('dashboard', w.id, { showMarkers: w.config && w.config.showMarkers === false })">\u4E8B\u4EF6</button>
-                          </div>
                         </div>
                         <div style="flex:1;min-height:0;position:relative">
                           <kline-chart :data="getDashKlineData(w)" :theme="cfg.ui_theme"
@@ -301,46 +409,16 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                     </div>
                   </div>
 
-                  <!-- Sector Heatmap -->
-                  <div v-else-if="w.type === 'sector_heatmap'" class="ft-panel-body" style="padding:6px 8px;gap:6px;overflow:hidden">
-                    <div v-if="marketSectors.length && (!w.config || w.config.showSummary !== false)" class="sh-meta-bar">
-                      <div class="sh-breadth-grp">
-                        <span class="ft-mono sh-up">\u2191 {{ marketSectors.filter(s => (s.pct || 0) > 0).length }}</span>
-                        <span class="sh-mini-bar">
-                          <span :style="{ width: Math.round((marketSectors.filter(s => (s.pct || 0) > 0).length / Math.max(1, marketSectors.length)) * 100) + '%', background: 'var(--up)' }"></span>
-                          <span :style="{ width: Math.round((marketSectors.filter(s => (s.pct || 0) < 0).length / Math.max(1, marketSectors.length)) * 100) + '%', background: 'var(--down)' }"></span>
-                        </span>
-                        <span class="ft-mono sh-dn">\u2193 {{ marketSectors.filter(s => (s.pct || 0) < 0).length }}</span>
-                      </div>
-                      <span v-if="marketSectorsMeta.source" class="sh-src ft-mono">
-                        {{ marketSectorsMeta.source }}<template v-if="marketSectorsMeta.is_live && marketSectorsMeta.quote_time"> \xB7 {{ marketSectorsMeta.quote_time }}</template>
-                      </span>
-                      <span class="sh-avg ft-mono">
-                        <span class="hint">\u5747\u5E45</span>
-                        <b :style="{ color: (marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length) >= 0 ? 'var(--up)' : 'var(--down)' }">
-                          {{ (marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length) >= 0 ? '+' : '' }}{{ (marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length).toFixed(2) }}%
-                        </b>
-                      </span>
-                    </div>
+                  <!-- Sector Heatmap (Single-header card: .sh-meta-bar lifted to header) -->
+                  <div v-else-if="w.type === 'sector_heatmap'" class="ft-panel-body" style="padding:6px 8px;gap:4px;overflow:hidden">
                     <div v-if="marketSectors.length" style="flex:1;min-height:0;display:flex;position:relative">
                       <sector-treemap :items="marketSectors" :config="w.config || {}" :theme="cfg.ui_theme" height="100%" @pick="onPickSector" />
                     </div>
                     <div v-else class="hint" style="padding:18px;text-align:center">\u52A0\u8F7D\u4E2D\u2026</div>
                   </div>
 
-                  <!-- Macro Yields & FX Matrix -->
+                  <!-- Macro Yields & FX Matrix (Single-header card: .mc-spread-bar lifted to header) -->
                   <div v-else-if="w.type === 'macro_curve'" class="ft-panel-body" style="padding:6px 8px;gap:6px;overflow-y:auto">
-                    <div v-if="macroSpreadSummary" class="mc-spread-bar">
-                      <div class="mc-spread-kpi">
-                        <span class="mc-spread-lbl">10Y\u22122Y</span>
-                        <b class="ft-mono mc-spread-val" :style="{ color: macroSpreadSummary.s10_2 < 0 ? 'var(--down)' : 'var(--up)' }">
-                          {{ macroSpreadSummary.s10_2 >= 0 ? '+' : '' }}{{ macroSpreadSummary.s10_2 }}<span class="mc-spread-unit">bp</span>
-                        </b>
-                      </div>
-                      <span :class="['mc-spread-state', macroSpreadSummary.s10_2 < 0 ? 'high' : (macroSpreadSummary.s10_2 < 25 ? 'warn' : 'ok')]">
-                        {{ macroSpreadSummary.s10_2 < 0 ? '\u66F2\u7EBF\u5012\u6302' : (macroSpreadSummary.s10_2 < 25 ? '\u66F2\u7EBF\u5E73\u5766' : '\u6B63\u5E38\u9661\u5CED') }}
-                      </span>
-                    </div>
                     <div v-if="macroData.treasury && macroData.treasury.rates && macroData.treasury.rates.length"
                          style="flex:1 1 110px;min-height:96px;display:flex;position:relative">
                       <yield-chart :rates="macroData.treasury.rates" :theme="cfg.ui_theme" height="100%" />
@@ -354,16 +432,8 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                     </div>
                   </div>
 
-                  <!-- Geopolitics Polymarket -->
+                  <!-- Geopolitics Polymarket (Single-header card: .pm-bar lifted to header) -->
                   <div v-else-if="w.type === 'geo_odds'" class="ft-panel-body pm-body">
-                    <div class="pm-bar">
-                      <div class="o2-text-tabs">
-                        <button v-for="tg in [{id:'all',l:'\u5168\u90E8'},{id:'geopolitics',l:'\u5730\u7F18'},{id:'economy',l:'\u5B8F\u89C2'}]" :key="tg.id"
-                                type="button" :class="['o2-text-tab', ((w.config && w.config.tag) || 'all') === tg.id ? 'on' : '']"
-                                @click="onUpdateWidgetConfig('dashboard', w.id, { tag: tg.id })">{{ tg.l }}</button>
-                      </div>
-                      <span class="pm-src">Polymarket</span>
-                    </div>
                     <div class="pm-list">
                       <div v-for="ev in (geoData.events || []).filter(e => !w.config || !w.config.tag || w.config.tag === 'all' || e.tag === w.config.tag).slice(0, (w.config && Number(w.config.limit)) || 12)"
                            :key="ev.id" class="pm-item">
@@ -416,12 +486,8 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                     </div>
                   </div>
 
-                  <!-- Connector Hub -->
+                  <!-- Connector Hub (Single-header card: .ch-summary lifted to header) -->
                   <div v-else-if="w.type === 'connector_hub'" class="ft-panel-body ch-body">
-                    <div class="ch-summary">
-                      <span class="ch-summary-lbl">\u6570\u636E\u8FDE\u63A5\u5668</span>
-                      <span class="ch-summary-val ft-mono">{{ readyConnectorCount }} / {{ (cfg.api_connectors || []).length }} \u5C31\u7EEA</span>
-                    </div>
                     <div class="ch-list">
                       <div v-for="c in (cfg.api_connectors || []).slice(0, 24)" :key="'dc-' + c.id"
                            class="ch-row"
@@ -437,18 +503,8 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                     </div>
                   </div>
 
-                  <!-- Entity Pulse -->
+                  <!-- Entity Pulse (Single-header card: .ep-toolbar lifted to header) -->
                   <div v-else-if="w.type === 'entity_pulse'" class="ft-panel-body ep-body">
-                    <div class="ep-toolbar">
-                      <div class="ep-pills" role="group" aria-label="\u7EDF\u8BA1\u65F6\u95F4\u7A97">
-                        <button v-for="opt in [{ h: 24, l: '24H' }, { h: 168, l: '7D' }, { h: 720, l: '30D' }]"
-                                :key="'eph-' + opt.h" type="button"
-                                :class="['ep-pill', entityPulseHours === opt.h ? 'on' : '']"
-                                @click="setEntityPulseHours(opt.h)">{{ opt.l }}</button>
-                      </div>
-                      <span class="hint ft-mono" style="font-size:10.5px">{{ newsEntities.length }} \u5B9E\u4F53</span>
-                    </div>
-
                     <div v-if="!newsEntities.length && !(entityGraph.nodes && entityGraph.nodes.length)"
                          class="hint" style="flex:1;display:flex;align-items:center;justify-content:center;padding:18px 8px;text-align:center">
                       {{ panelRefreshing.entity_pulse ? '\u52A0\u8F7D\u4E2D\u2026' : '\u6682\u65E0\u5B9E\u4F53\u6570\u636E' }}
@@ -532,22 +588,8 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                     </div>
                   </div>
 
-                  <!-- Live Wire -->
-                  <div v-else-if="w.type === 'live_wire'" class="ft-panel-body" style="padding:5px 8px;gap:4px">
-                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-bottom:5px;border-bottom:1px solid var(--fin-hairline);flex:none">
-                      <div class="news-lang-pills">
-                        <button v-for="lg in [{id:'all',l:L('All','\u5168\u90E8')},{id:'zh',l:L('ZH','\u4E2D')},{id:'en',l:L('EN','\u82F1')},{id:'ru',l:L('RU','\u4FC4')},{id:'ja',l:L('JA','\u65E5')}]" :key="lg.id"
-                                type="button" :class="['news-pill-btn', liveWireLang(w) === lg.id ? 'on' : '']"
-                                @click="setLiveWireLang('dashboard', w, lg.id)">{{ lg.l }}</button>
-                      </div>
-                      <div class="news-lang-pills">
-                        <button v-for="st in [{id:'all',l:'\u5168\u90E8'},{id:'bullish',l:'\u5229\u591A'},{id:'bearish',l:'\u5229\u7A7A'}]" :key="st.id"
-                                type="button" :class="['news-pill-btn', ((w.config && w.config.sentiment) || 'all') === st.id ? 'on' : '']"
-                                @click="onUpdateWidgetConfig('dashboard', w.id, { sentiment: st.id })">{{ st.l }}</button>
-                      </div>
-                      <span class="spacer"></span>
-                      <span class="hint ft-mono">{{ liveWireItemsFor(w).length }} / {{ newsStatus.items_total || 0 }}</span>
-                    </div>
+                  <!-- Live Wire (Single-header card: filters lifted to header dropdown) -->
+                  <div v-else-if="w.type === 'live_wire'" class="ft-panel-body" style="padding:4px 10px;gap:0">
                     <div style="flex:1;min-height:0;overflow-y:auto">
                       <o2-empty v-if="!liveWireItemsFor(w).length" description="\u6682\u65E0\u5FEB\u8BAF" />
                       <div v-for="it in liveWireItemsFor(w)" :key="'dw-' + w.id + '-' + it.id"
@@ -591,8 +633,16 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                     </div>
                   </div>
 
+                  <!-- Global Core Unified & New Modules -->
+                  <global-card-body
+                    v-else-if="['global_market_board','cross_asset_compare','econ_calendar','vol_credit_regime','security_fundamentals','portfolio_monitor'].includes(w.type)"
+                    :widget="w"
+                    scope="dashboard"
+                  />
+
                   <div v-else-if="isQuantWidgetType(w.type)" class="ft-panel-body" style="padding:0;gap:0;overflow:hidden">
                     <quant-widget :type="w.type" :config="w.config || {}" :theme="cfg.ui_theme"
+                                  :header-lifted="w.type === 'rebased_compare' || w.type === 'formula_spread'"
                                   :sectors="marketSectors" :chokepoints="geoData.chokepoints"
                                   :custom-widgets="customWidgets" :watchlist="marketOverview.watchlist"
                                   :overview="marketOverview" :macro="macroData" :geo="geoData"
@@ -656,46 +706,19 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
           </div>
 
           <div class="ft-statusbar ft-mono">
-            <span>{{ L('Quotes ', '\u884C\u60C5 ') + ((marketOverview.stats && marketOverview.stats.total) || 0) + L(' \xB7 Feeds ', ' \xB7 \u8BA2\u9605\u6E90 ') + (newsStatus.feeds_enabled || 0) + '/' + (newsStatus.feeds_total || 0) + L(' \xB7 Unread ', ' \xB7 \u672A\u8BFB ') + (newsStatus.unread || 0) }}</span>
+            <span style="display:inline-flex;align-items:center;gap:8px">
+              <span :class="['gcb-sse-dot', terminalBusState.connected ? 'on' : '']"
+                    :title="terminalBusState.connected ? '\u5B9E\u65F6\u63A8\u9001\u901A\u9053\u5DF2\u8FDE\u63A5 (SSE)' : '\u8F6E\u8BE2\u515C\u5E95\u6A21\u5F0F'"></span>
+              <span>{{ terminalBusState.connected ? (terminalBusState.openMarkets.length ? '\u5B9E\u65F6\u63A8\u9001 \xB7 ' + terminalBusState.openMarkets.join('/') : '\u5B9E\u65F6\u63A8\u9001 \xB7 24H') : '\u6807\u51C6\u5237\u65B0' }}</span>
+              <span>\xB7 {{ L('Quotes ', '\u884C\u60C5 ') + ((marketOverview.stats && marketOverview.stats.total) || 0) + L(' \xB7 Feeds ', ' \xB7 \u8BA2\u9605\u6E90 ') + (newsStatus.feeds_enabled || 0) + '/' + (newsStatus.feeds_total || 0) + L(' \xB7 Unread ', ' \xB7 \u672A\u8BFB ') + (newsStatus.unread || 0) }}</span>
+            </span>
             <span>{{ dashboardLayout.locked ? L('Locked', '\u9501\u5B9A') : L('Editing', '\u7F16\u8F91\u4E2D') }}</span>
           </div>
           </template>
 
-          <!-- \u5185\u5D4C\u884C\u60C5\u9875\uFF08\u4F5C\u4E3A\u770B\u677F\u72EC\u7ACB\u4E00\u9875\uFF0C\u5B8C\u6574\u4FDD\u7559\u591A\u5E02\u573A\u89C6\u56FE\u4E0E\u8BE6\u60C5\u68C0\u67E5\u5668\uFF09 -->
+          <!-- \u884C\u60C5\u5DE5\u4F5C\u533A\u753B\u5E03\uFF08\u5DF2\u79FB\u9664 mk-subbar \u4E8C\u7EA7\u9875\u7B7E\u6761\uFF0C\u76F4\u63A5\u590D\u7528\u9876\u90E8\u7EDF\u4E00\u5DE5\u4F5C\u533A\u680F\uFF09 -->
           <div v-else-if="marketsAlive" class="mk-embedded">
-          <div class="mk-subbar">
-            <div class="mk-subtabs" role="tablist" :aria-label="L('Market Views', '\u884C\u60C5\u5DE5\u4F5C\u533A')">
-              <div v-for="ws in (marketLayout.workspaces || [])" :key="ws.id"
-                   role="tab" tabindex="0" :aria-selected="marketLayout.activeWorkspace === ws.id"
-                   :title="ws.name"
-                   :class="['mk-subtab', marketLayout.activeWorkspace === ws.id ? 'on' : '']"
-                   @click="switchMarketWorkspace(ws.id)"
-                   @keydown.enter.prevent="switchMarketWorkspace(ws.id)">
-                <input v-if="editingWsKey === 'mkt:' + ws.id"
-                       v-model="editingWsName"
-                       class="ws-tab-input"
-                       aria-label="\u91CD\u547D\u540D\u5DE5\u4F5C\u533A"
-                       @click.stop
-                       @keydown.enter.prevent="commitWsRename('mkt', ws)"
-                       @keydown.esc.prevent="cancelWsRename()"
-                       @blur="commitWsRename('mkt', ws)" />
-                <span v-else class="ws-tab-lbl" @dblclick.stop="startWsRename('mkt', ws)">{{ ws.name }}</span>
-                <button v-if="(marketLayout.workspaces || []).length > 1 && editingWsKey !== 'mkt:' + ws.id"
-                        type="button" class="ws-tab-del" title="\u5220\u9664\u5DE5\u4F5C\u533A" aria-label="\u5220\u9664\u5DE5\u4F5C\u533A"
-                        @click.stop="deleteMarketWorkspaceById(ws.id)">\xD7</button>
-              </div>
-              <button type="button" class="mk-subtab-add" :title="L('New Market View', '\u65B0\u5EFA\u884C\u60C5\u89C6\u56FE')" @click="createMarketWorkspace()">
-                <span v-html="ICO.plus"></span>
-              </button>
-            </div>
-            <div class="mk-subbar-stats ft-mono">
-              <span>{{ L('Total', '\u5171') }} {{ (marketOverview.stats && marketOverview.stats.total) || 0 }}</span>
-              <span style="color:var(--up)">\u25B2 {{ (marketOverview.stats && marketOverview.stats.up) || 0 }}</span>
-              <span style="color:var(--down)">\u25BC {{ (marketOverview.stats && marketOverview.stats.down) || 0 }}</span>
-            </div>
-          </div>
-
-          <!-- KPI Cards (Apple Stocks Ribbon) -->
+          <!-- KPI Cards (Clean Metric Ribbon) -->
           <div class="mk-ribbon">
             <div v-for="card in (marketOverview.ribbon || [])" :key="'rk-' + card.secid"
                  :class="['mk-kpi', mktSelectedSecid === card.secid ? 'on' : '']"
@@ -710,8 +733,7 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                 <aui-metric-number :value="card.price" :decimals="Math.abs(Number(card.price) || 0) >= 100 ? 2 : (Math.abs(Number(card.price) || 0) >= 1 ? 2 : 4)" :fallback="fmtPrice(card.price)" />
               </div>
               <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
-                <span class="ft-mono hint" style="font-size:10px">{{ (card.chg || 0) >= 0 ? '+' : '' }}{{ fmtPrice(card.chg) }}</span>
-                <spark-line :values="card.spark" :up="(card.pct || 0) >= 0" />
+                <span class="ft-mono hint" style="font-size:11px">{{ (card.chg || 0) >= 0 ? '+' : '' }}{{ fmtPrice(card.chg) }}</span>
               </div>
             </div>
           </div>
@@ -732,91 +754,185 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                        @pointerdown="startDrag($event)"
                        @dblclick="toggleMaximize()">
                     <div class="ft-panel-title">
-                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ displayWidgetTitle(w) }}</span>
-                    </div>
-                    <div style="display:flex;align-items:center;gap:3px;flex:none" @dblclick.stop>
                       <template v-if="w.type === 'kline_main'">
-                        <div class="wl-head-extra o2-text-tabs" style="margin-right:4px">
-                          <button v-for="iv in ['5m','15m','60m','1d','1w','1M']" :key="'mkwiv-' + w.id + '-' + iv" type="button"
-                                  :class="['o2-text-tab', getMktWidgetInterval(w) === iv ? 'on' : '']"
-                                  @click.stop="setMktWidgetInterval(w, iv)">{{ iv === '1M' ? '1M' : iv.toUpperCase() }}</button>
+                        <div style="display:inline-flex;align-items:center;gap:6px;min-width:0" @pointerdown.stop @dblclick.stop>
+                          <symbol-picker
+                            :model-value="(w.config && w.config.secid) || mktSelectedSecid"
+                            :label="(getMktKlineData(w) && getMktKlineData(w).name) || (w.config && w.config.secidName) || mktSelectedName || mktSelectedSymbol"
+                            :watchlist="marketOverview.watchlist"
+                            compact
+                            width="124px"
+                            @pick="(it) => setMktWidgetSymbol(w, it)"
+                            @toggle-watchlist="toggleWatchlistSymbol"
+                          />
+                          <button v-if="w.config && w.config.secid" type="button" class="ft-head-trigger"
+                                  @click="clearMktWidgetSymbol(w)">\u8DDF\u968F</button>
+                          <span v-if="getMktKlineData(w) && getMktKlineData(w).price != null" class="ft-panel-head-meta ft-mono">
+                            <b style="color:var(--foreground)">{{ fmtPrice(getMktKlineData(w).price) }}</b>
+                            <span :style="{ color: (getMktKlineData(w).pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPct(getMktKlineData(w).pct) }}</span>
+                          </span>
                         </div>
-                        <button type="button" class="ft-ico-btn" title="AI \u7814\u5224" aria-label="AI \u7814\u5224"
-                                @click.stop="askAiAboutSymbol(getMktKlineData(w) || { secid: (w.config && w.config.secid) || mktSelectedSecid, name: (w.config && w.config.secidName) || mktSelectedName })"
-                                v-html="ICO.sparkle"></button>
+                      </template>
+                      <template v-else>
+                        <span class="ft-panel-title-txt">{{ displayWidgetTitle(w) }}</span>
+                        <template v-if="w.type === 'sector_heatmap' && sectorBreadthMeta && (!w.config || w.config.showSummary !== false)">
+                          <span class="ft-panel-head-meta ft-mono">
+                            <span style="color:var(--up)">\u2191{{ sectorBreadthMeta.up }}</span>
+                            <span style="color:var(--down)">\u2193{{ sectorBreadthMeta.down }}</span>
+                            <span :style="{ color: sectorBreadthMeta.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ sectorBreadthMeta.avgTxt }}</span>
+                          </span>
+                        </template>
+                        <template v-else-if="w.type === 'macro_curve' && macroSpreadSummary">
+                          <span class="ft-panel-head-meta ft-mono">
+                            <span>10Y\u22122Y</span>
+                            <b :style="{ color: macroSpreadSummary.s10_2 < 0 ? 'var(--down)' : 'var(--up)' }">{{ macroSpreadSummary.s10_2 >= 0 ? '+' : '' }}{{ macroSpreadSummary.s10_2 }}bp</b>
+                            <span class="hint">{{ macroSpreadSummary.s10_2 < 0 ? '\u5012\u6302' : (macroSpreadSummary.s10_2 < 25 ? '\u5E73\u5766' : '\u9661\u5CED') }}</span>
+                          </span>
+                        </template>
+                        <template v-else-if="w.type === 'live_wire'">
+                          <span class="ft-panel-head-meta ft-mono hint">{{ liveWireItemsFor(w).length }}</span>
+                        </template>
+                        <template v-else-if="w.type === 'watchlist'">
+                          <span class="ft-panel-head-meta ft-mono hint">{{ (marketOverview.watchlist || []).length }}</span>
+                        </template>
+                        <template v-else-if="w.type.startsWith('panel_')">
+                          <span class="ft-panel-head-meta ft-mono hint">{{ (marketPanelItems(w) || []).length }}</span>
+                        </template>
+                        <template v-else-if="w.type === 'global_market_board'">
+                          <span class="ft-panel-head-meta ft-mono hint">{{ globalBoardItems(w).length }}</span>
+                        </template>
+                        <template v-else-if="w.type === 'econ_calendar' && nextHighImpactCountdown">
+                          <span class="ft-panel-head-meta ft-mono hint">{{ nextHighImpactCountdown }}</span>
+                        </template>
+                        <template v-else-if="w.type === 'vol_credit_regime' && ((w.config && w.config.mode) || 'regime') === 'regime'">
+                          <span class="ft-panel-head-meta ft-mono"
+                                :style="{ color: volRegime.regime_tone === 'up' ? 'var(--up)' : (volRegime.regime_tone === 'down' ? 'var(--down)' : 'var(--muted-foreground)') }">
+                            {{ volRegime.regime_score }} \xB7 {{ volRegime.regime_label_en }}
+                          </span>
+                        </template>
+                        <template v-else-if="w.type === 'portfolio_monitor' && portfolioData.positions.length">
+                          <span class="ft-panel-head-meta ft-mono"
+                                :style="{ color: (portfolioData.summary.day_pnl || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">
+                            {{ fmtPct(portfolioData.summary.day_pnl_pct) }}
+                          </span>
+                        </template>
+                        <template v-else-if="w.type === 'custom_echarts' && getCustomCardMeta(w)">
+                          <span class="ft-panel-head-meta ft-mono">
+                            <b v-if="getCustomCardMeta(w).kpi" style="color:var(--foreground)">{{ getCustomCardMeta(w).kpi }}</b>
+                            <span v-if="getCustomCardMeta(w).delta"
+                                  :style="{ color: getCustomCardMeta(w).isUp ? 'var(--up)' : (getCustomCardMeta(w).isDown ? 'var(--down)' : 'var(--muted-foreground)') }">{{ getCustomCardMeta(w).delta }}</span>
+                          </span>
+                        </template>
+                      </template>
+                    </div>
+                    <div class="ft-panel-acts" @pointerdown.stop @dblclick.stop>
+                      <template v-if="w.type === 'kline_main'">
+                        <aui-dropdown :items="klineIntervalMenuItems(getMktWidgetInterval(w))" align="end" @select="(ev) => setMktWidgetInterval(w, ev.key)">
+                          <button type="button" class="ft-head-trigger ft-mono">{{ getMktWidgetInterval(w) === '1M' ? '1M' : getMktWidgetInterval(w).toUpperCase() }} \u25BE</button>
+                        </aui-dropdown>
+                        <aui-dropdown :items="klineIndicatorMenuItems(w)" align="end" @select="(ev) => onToggleKlineIndicator('markets', w, ev.key)">
+                          <button type="button" class="ft-head-trigger">\u6307\u6807 \u25BE</button>
+                        </aui-dropdown>
+                      </template>
+                      <template v-else-if="w.type === 'global_market_board'">
+                        <aui-dropdown :items="globalBoardMenuItems(w)" align="end" @select="(ev) => onUpdateWidgetConfig('markets', w.id, { board: ev.key })">
+                          <button type="button" class="ft-head-trigger">{{ globalBoardTabLabel(w) }} \u25BE</button>
+                        </aui-dropdown>
                       </template>
                       <template v-else-if="w.type === 'sector_heatmap'">
-                        <button type="button"
-                                :class="['ft-ico-btn', panelRefreshing.mkt_sector_heatmap ? 'is-spinning' : (panelJustRefreshed.mkt_sector_heatmap ? 'is-done' : '')]"
-                                :disabled="!!panelRefreshing.mkt_sector_heatmap"
-                                title="\u5237\u65B0" aria-label="\u5237\u65B0"
-                                @click.stop="refreshPanel('mkt_sector_heatmap', () => loadMarketSectors(true), { successText: '\u5DF2\u5237\u65B0' })"
-                                v-html="panelJustRefreshed.mkt_sector_heatmap ? ICO.check : ICO.reload"></button>
+                        <div class="o2-text-tabs">
+                          <button v-for="rg in [{id:'us',l:'\u7F8E\u80A1'},{id:'global',l:'\u5168\u7403'},{id:'cn',l:'A\u80A1'}]" :key="'msr-' + rg.id"
+                                  type="button" :class="['o2-text-tab', sectorRegion === rg.id ? 'on' : '']"
+                                  @click="loadMarketSectors(false, rg.id)">{{ rg.l }}</button>
+                        </div>
                       </template>
-                      <template v-else-if="w.type === 'macro_curve'">
-                        <button type="button"
-                                :class="['ft-ico-btn', panelRefreshing.mkt_macro_curve ? 'is-spinning' : (panelJustRefreshed.mkt_macro_curve ? 'is-done' : '')]"
-                                :disabled="!!panelRefreshing.mkt_macro_curve"
-                                title="\u5237\u65B0" aria-label="\u5237\u65B0"
-                                @click.stop="refreshPanel('mkt_macro_curve', () => loadMacroData(true), { successText: '\u5DF2\u5237\u65B0' })"
-                                v-html="panelJustRefreshed.mkt_macro_curve ? ICO.check : ICO.reload"></button>
+                      <template v-else-if="w.type === 'rebased_compare'">
+                        <aui-dropdown :items="rebasedGroupMenuItems(w)" align="end" @select="(ev) => onUpdateWidgetConfig('markets', w.id, { group: ev.key })">
+                          <button type="button" class="ft-head-trigger">{{ rebasedGroupLabel(w) }} \u25BE</button>
+                        </aui-dropdown>
+                        <div class="o2-text-tabs">
+                          <button v-for="lim in [30, 60, 90, 180]" :key="'mrl-' + lim" type="button"
+                                  :class="['o2-text-tab', Number((w.config && w.config.rebasedLimit) || 90) === lim ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('markets', w.id, { rebasedLimit: lim })">{{ lim }}D</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'formula_spread'">
+                        <aui-dropdown :items="formulaPresetMenuItems(w)" align="end" @select="(ev) => onUpdateWidgetConfig('markets', w.id, { preset: ev.key })">
+                          <button type="button" class="ft-head-trigger">{{ formulaPresetLabel(w) }} \u25BE</button>
+                        </aui-dropdown>
+                      </template>
+                      <template v-else-if="w.type === 'cross_asset_compare'">
+                        <div class="o2-text-tabs">
+                          <button type="button" :class="['o2-text-tab', ((w.config && w.config.mode) || 'rebased') === 'rebased' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('markets', w.id, { mode: 'rebased' })">\u5F52\u4E00\u5316</button>
+                          <button type="button" :class="['o2-text-tab', (w.config && w.config.mode) === 'spread' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('markets', w.id, { mode: 'spread' })">\u6BD4\u4EF7</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'style_factor'">
+                        <div class="o2-text-tabs">
+                          <button type="button" :class="['o2-text-tab', ((w.config && w.config.styleView) || 'radar') === 'radar' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('markets', w.id, { styleView: 'radar' })">\u96F7\u8FBE</button>
+                          <button type="button" :class="['o2-text-tab', (w.config && w.config.styleView) === 'rank' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('markets', w.id, { styleView: 'rank' })">\u6392\u884C</button>
+                          <button type="button" :class="['o2-text-tab', (w.config && w.config.styleView) === 'bar' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('markets', w.id, { styleView: 'bar' })">\u52A8\u91CF</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'econ_calendar'">
+                        <div class="o2-text-tabs">
+                          <button v-for="cf in [{id:'all',l:'\u5168\u90E8'},{id:'high',l:'\u91CD\u8981'},{id:'cb',l:'\u592E\u884C'},{id:'earnings',l:'\u8D22\u62A5'}]" :key="'mcf-' + cf.id"
+                                  type="button" :class="['o2-text-tab', ((w.config && w.config.calFilter) || 'all') === cf.id ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('markets', w.id, { calFilter: cf.id })">{{ cf.l }}</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'vol_credit_regime'">
+                        <div class="o2-text-tabs">
+                          <button type="button" :class="['o2-text-tab', ((w.config && w.config.mode) || 'regime') === 'regime' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('markets', w.id, { mode: 'regime' })">\u6CE2\u52A8\u4FE1\u7528</button>
+                          <button type="button" :class="['o2-text-tab', (w.config && w.config.mode) === 'radar' ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('markets', w.id, { mode: 'radar' })">\u8DE8\u5E02\u573A\u9884\u8B66</button>
+                        </div>
+                      </template>
+                      <template v-else-if="w.type === 'security_fundamentals'">
+                        <symbol-picker
+                          :model-value="secFundamentalsSecid"
+                          :label="(secFundamentals && secFundamentals.symbol) || '\u5207\u6362\u6807\u7684'"
+                          :watchlist="marketOverview.watchlist"
+                          compact
+                          width="104px"
+                          @pick="(it) => loadSecFundamentals(it.secid, true)"
+                          @toggle-watchlist="toggleWatchlistSymbol"
+                        />
+                      </template>
+                      <template v-else-if="w.type === 'portfolio_monitor'">
+                        <aui-dropdown :items="['USD','CNY','HKD','EUR','JPY'].map(c => ({ key: c, label: c, active: portfolioBaseCcy === c }))" align="end" @select="(ev) => loadPortfolio(ev.key)">
+                          <button type="button" class="ft-head-trigger ft-mono">{{ portfolioBaseCcy }} \u25BE</button>
+                        </aui-dropdown>
+                        <button type="button" class="ft-ico-btn" title="\u6DFB\u52A0\u6301\u4ED3" aria-label="\u6DFB\u52A0\u6301\u4ED3" @click.stop="openPortfolioAdd(null)" v-html="ICO.plus"></button>
                       </template>
                       <template v-else-if="w.type === 'geo_odds'">
-                        <button type="button"
-                                :class="['ft-ico-btn', panelRefreshing.mkt_geo_odds ? 'is-spinning' : (panelJustRefreshed.mkt_geo_odds ? 'is-done' : '')]"
-                                :disabled="!!panelRefreshing.mkt_geo_odds"
-                                title="\u5237\u65B0" aria-label="\u5237\u65B0"
-                                @click.stop="refreshPanel('mkt_geo_odds', () => loadGeoData(true), { successText: '\u5DF2\u5237\u65B0' })"
-                                v-html="panelJustRefreshed.mkt_geo_odds ? ICO.check : ICO.reload"></button>
+                        <div class="o2-text-tabs">
+                          <button v-for="tg in [{id:'all',l:'\u5168\u90E8'},{id:'geopolitics',l:'\u5730\u7F18'},{id:'economy',l:'\u5B8F\u89C2'}]" :key="tg.id"
+                                  type="button" :class="['o2-text-tab', ((w.config && w.config.tag) || 'all') === tg.id ? 'on' : '']"
+                                  @click="onUpdateWidgetConfig('markets', w.id, { tag: tg.id })">{{ tg.l }}</button>
+                        </div>
                       </template>
                       <template v-else-if="w.type === 'live_wire'">
-                        <button type="button" class="ft-ico-btn" title="\u6253\u5F00\u65B0\u95FB\u6D41" aria-label="\u6253\u5F00\u65B0\u95FB\u6D41" @click.stop="tab = 'news'" v-html="ICO.external"></button>
+                        <aui-dropdown :items="liveWireFilterItems(w)" align="end" @select="(ev) => onLiveWireFilter('markets', w, ev.key)">
+                          <button type="button" :class="['ft-head-trigger', liveWireFilterLabel(w) !== '\u7B5B\u9009' ? 'on' : '']">{{ liveWireFilterLabel(w) }} \u25BE</button>
+                        </aui-dropdown>
                       </template>
-                      <template v-else-if="w.type.startsWith('movers_')">
-                        <button type="button"
-                                :class="['ft-ico-btn', panelRefreshing[w.type] ? 'is-spinning' : (panelJustRefreshed[w.type] ? 'is-done' : '')]"
-                                :disabled="!!panelRefreshing[w.type]"
-                                title="\u5237\u65B0" aria-label="\u5237\u65B0"
-                                @click.stop="refreshPanel(w.type, () => loadMarketMovers(true), { successText: '\u5DF2\u5237\u65B0' })"
-                                v-html="panelJustRefreshed[w.type] ? ICO.check : ICO.reload"></button>
-                      </template>
-                      <span v-else-if="w.type === 'watchlist'" class="ft-mono hint" style="font-size:10.5px;margin-right:2px">{{ (marketOverview.watchlist || []).length }}</span>
-                      <span v-else-if="w.type.startsWith('panel_')" class="ft-mono hint" style="font-size:10.5px;margin-right:2px">{{ (marketPanelItems(w) || []).length }}</span>
-                      <button type="button" class="ft-ico-btn" title="\u6A21\u5757\u8BBE\u7F6E" aria-label="\u6A21\u5757\u8BBE\u7F6E"
-                              @click.stop="openWidgetConfig('markets', w)" v-html="ICO.settings"></button>
                       <button type="button" class="ft-ico-btn" :title="isMaximized ? '\u8FD8\u539F' : '\u653E\u5927'" :aria-label="isMaximized ? '\u8FD8\u539F' : '\u653E\u5927'"
                               @click.stop="toggleMaximize()" v-html="isMaximized ? ICO.minimize : ICO.maximize"></button>
-                      <button v-if="!marketLayout.locked" type="button" class="ft-ico-btn danger" title="\u79FB\u9664" aria-label="\u79FB\u9664"
-                              @click.stop="removeMarketWidget(w.id)" v-html="ICO.close"></button>
+                      <aui-dropdown :items="widgetHeadMenuItems('markets', w)" align="end" @select="(ev) => onWidgetHeadMenu(ev, 'markets', w)">
+                        <button type="button" class="ft-ico-btn" title="\u66F4\u591A\u64CD\u4F5C" aria-label="\u66F4\u591A\u64CD\u4F5C" v-html="ICO.more"></button>
+                      </aui-dropdown>
                     </div>
                   </div>
 
-                  <!-- K-Line Main -->
+                  <!-- K-Line Main (Single-header card: picker/price/interval/indicators all in .ft-panel-head) -->
                   <div v-if="w.type === 'kline_main'" class="ft-panel-body" style="padding:4px 8px;overflow:hidden">
-                    <div class="wl-chart-head">
-                      <symbol-picker
-                        :model-value="(w.config && w.config.secid) || mktSelectedSecid"
-                        :label="(getMktKlineData(w) && getMktKlineData(w).name) || (w.config && w.config.secidName) || mktSelectedName || mktSelectedSymbol"
-                        :watchlist="marketOverview.watchlist"
-                        compact
-                        width="132px"
-                        @pick="(it) => setMktWidgetSymbol(w, it)"
-                        @toggle-watchlist="toggleWatchlistSymbol"
-                      />
-                      <button v-if="w.config && w.config.secid" type="button" class="ft-chip"
-                              @click="clearMktWidgetSymbol(w)">\u8DDF\u968F</button>
-                      <span v-if="getMktKlineData(w) && getMktKlineData(w).price != null" class="ft-mono" style="font-weight:700">
-                        {{ fmtPrice(getMktKlineData(w).price) }}
-                        <span :style="{ color: (getMktKlineData(w).pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPct(getMktKlineData(w).pct) }}</span>
-                      </span>
-                      <span class="spacer"></span>
-                      <div style="display:inline-flex;align-items:center;gap:3px">
-                        <button type="button" :class="['ft-chip', !(w.config && w.config.showMa === false) ? 'on' : '']" @click="onUpdateWidgetConfig('markets', w.id, { showMa: w.config && w.config.showMa === false })">\u5747\u7EBF</button>
-                        <button type="button" :class="['ft-chip', !!(w.config && w.config.showBoll) ? 'on' : '']" @click="onUpdateWidgetConfig('markets', w.id, { showBoll: !(w.config && w.config.showBoll) })">BOLL</button>
-                        <button type="button" :class="['ft-chip', !(w.config && w.config.showVol === false) ? 'on' : '']" @click="onUpdateWidgetConfig('markets', w.id, { showVol: w.config && w.config.showVol === false })">\u91CF\u80FD</button>
-                        <button type="button" :class="['ft-chip', !(w.config && w.config.showMarkers === false) ? 'on' : '']" @click="onUpdateWidgetConfig('markets', w.id, { showMarkers: w.config && w.config.showMarkers === false })">\u4E8B\u4EF6</button>
-                      </div>
-                    </div>
                     <div style="flex:1;min-height:0;position:relative">
                       <kline-chart :data="getMktKlineData(w)" :theme="cfg.ui_theme"
                                    :show-ma="!(w.config && w.config.showMa === false)"
@@ -828,46 +944,16 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                     </div>
                   </div>
 
-                  <!-- Sector Heatmap -->
-                  <div v-else-if="w.type === 'sector_heatmap'" class="ft-panel-body" style="padding:6px 8px;gap:6px;overflow:hidden">
-                    <div v-if="marketSectors.length && (!w.config || w.config.showSummary !== false)" class="sh-meta-bar">
-                      <div class="sh-breadth-grp">
-                        <span class="ft-mono sh-up">\u2191 {{ marketSectors.filter(s => (s.pct || 0) > 0).length }}</span>
-                        <span class="sh-mini-bar">
-                          <span :style="{ width: Math.round((marketSectors.filter(s => (s.pct || 0) > 0).length / Math.max(1, marketSectors.length)) * 100) + '%', background: 'var(--up)' }"></span>
-                          <span :style="{ width: Math.round((marketSectors.filter(s => (s.pct || 0) < 0).length / Math.max(1, marketSectors.length)) * 100) + '%', background: 'var(--down)' }"></span>
-                        </span>
-                        <span class="ft-mono sh-dn">\u2193 {{ marketSectors.filter(s => (s.pct || 0) < 0).length }}</span>
-                      </div>
-                      <span v-if="marketSectorsMeta.source" class="sh-src ft-mono">
-                        {{ marketSectorsMeta.source }}<template v-if="marketSectorsMeta.is_live && marketSectorsMeta.quote_time"> \xB7 {{ marketSectorsMeta.quote_time }}</template>
-                      </span>
-                      <span class="sh-avg ft-mono">
-                        <span class="hint">\u5747\u5E45</span>
-                        <b :style="{ color: (marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length) >= 0 ? 'var(--up)' : 'var(--down)' }">
-                          {{ (marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length) >= 0 ? '+' : '' }}{{ (marketSectors.reduce((a, b) => a + (Number(b.pct) || 0), 0) / marketSectors.length).toFixed(2) }}%
-                        </b>
-                      </span>
-                    </div>
+                  <!-- Sector Heatmap (Single-header card) -->
+                  <div v-else-if="w.type === 'sector_heatmap'" class="ft-panel-body" style="padding:6px 8px;gap:4px;overflow:hidden">
                     <div v-if="marketSectors.length" style="flex:1;min-height:0;display:flex;position:relative">
                       <sector-treemap :items="marketSectors" :config="w.config || {}" :theme="cfg.ui_theme" height="100%" @pick="onPickSector" />
                     </div>
                     <div v-else class="hint" style="padding:18px;text-align:center">\u52A0\u8F7D\u4E2D\u2026</div>
                   </div>
 
-                  <!-- Macro Curve -->
+                  <!-- Macro Curve (Single-header card) -->
                   <div v-else-if="w.type === 'macro_curve'" class="ft-panel-body" style="padding:6px 8px;gap:6px;overflow-y:auto">
-                    <div v-if="macroSpreadSummary" class="mc-spread-bar">
-                      <div class="mc-spread-kpi">
-                        <span class="mc-spread-lbl">10Y\u22122Y</span>
-                        <b class="ft-mono mc-spread-val" :style="{ color: macroSpreadSummary.s10_2 < 0 ? 'var(--down)' : 'var(--up)' }">
-                          {{ macroSpreadSummary.s10_2 >= 0 ? '+' : '' }}{{ macroSpreadSummary.s10_2 }}<span class="mc-spread-unit">bp</span>
-                        </b>
-                      </div>
-                      <span :class="['mc-spread-state', macroSpreadSummary.s10_2 < 0 ? 'high' : (macroSpreadSummary.s10_2 < 25 ? 'warn' : 'ok')]">
-                        {{ macroSpreadSummary.s10_2 < 0 ? '\u66F2\u7EBF\u5012\u6302' : (macroSpreadSummary.s10_2 < 25 ? '\u66F2\u7EBF\u5E73\u5766' : '\u6B63\u5E38\u9661\u5CED') }}
-                      </span>
-                    </div>
                     <div v-if="macroData.treasury && macroData.treasury.rates && macroData.treasury.rates.length"
                          style="flex:1 1 110px;min-height:96px;display:flex;position:relative">
                       <yield-chart :rates="macroData.treasury.rates" :theme="cfg.ui_theme" height="100%" />
@@ -881,16 +967,8 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                     </div>
                   </div>
 
-                  <!-- Geo Odds -->
+                  <!-- Geo Odds (Single-header card) -->
                   <div v-else-if="w.type === 'geo_odds'" class="ft-panel-body pm-body">
-                    <div class="pm-bar">
-                      <div class="o2-text-tabs">
-                        <button v-for="tg in [{id:'all',l:'\u5168\u90E8'},{id:'geopolitics',l:'\u5730\u7F18'},{id:'economy',l:'\u5B8F\u89C2'}]" :key="tg.id"
-                                type="button" :class="['o2-text-tab', ((w.config && w.config.tag) || 'all') === tg.id ? 'on' : '']"
-                                @click="onUpdateWidgetConfig('markets', w.id, { tag: tg.id })">{{ tg.l }}</button>
-                      </div>
-                      <span class="pm-src">Polymarket</span>
-                    </div>
                     <div class="pm-list">
                       <div v-for="ev in (geoData.events || []).filter(e => !w.config || !w.config.tag || w.config.tag === 'all' || e.tag === w.config.tag).slice(0, (w.config && Number(w.config.limit)) || 12)"
                            :key="ev.id" class="pm-item">
@@ -941,22 +1019,8 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                     </div>
                   </div>
 
-                  <!-- Live Wire -->
-                  <div v-else-if="w.type === 'live_wire'" class="ft-panel-body" style="padding:5px 8px;gap:4px">
-                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-bottom:5px;border-bottom:1px solid var(--fin-hairline);flex:none">
-                      <div class="news-lang-pills">
-                        <button v-for="lg in [{id:'all',l:L('All','\u5168\u90E8')},{id:'zh',l:L('ZH','\u4E2D')},{id:'en',l:L('EN','\u82F1')},{id:'ru',l:L('RU','\u4FC4')},{id:'ja',l:L('JA','\u65E5')}]" :key="lg.id"
-                                type="button" :class="['news-pill-btn', liveWireLang(w) === lg.id ? 'on' : '']"
-                                @click="setLiveWireLang('markets', w, lg.id)">{{ lg.l }}</button>
-                      </div>
-                      <div class="news-lang-pills">
-                        <button v-for="st in [{id:'all',l:'\u5168\u90E8'},{id:'bullish',l:'\u5229\u591A'},{id:'bearish',l:'\u5229\u7A7A'}]" :key="st.id"
-                                type="button" :class="['news-pill-btn', ((w.config && w.config.sentiment) || 'all') === st.id ? 'on' : '']"
-                                @click="onUpdateWidgetConfig('markets', w.id, { sentiment: st.id })">{{ st.l }}</button>
-                      </div>
-                      <span class="spacer"></span>
-                      <span class="hint ft-mono">{{ liveWireItemsFor(w).length }}</span>
-                    </div>
+                  <!-- Live Wire (Single-header card) -->
+                  <div v-else-if="w.type === 'live_wire'" class="ft-panel-body" style="padding:4px 10px;gap:0">
                     <div style="flex:1;min-height:0;overflow-y:auto">
                       <o2-empty v-if="!liveWireItemsFor(w).length" description="\u6682\u65E0\u5FEB\u8BAF" />
                       <div v-for="it in liveWireItemsFor(w)" :key="'mlw-' + w.id + '-' + it.id"
@@ -1024,9 +1088,28 @@ import{b as t}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                     </div>
                   </div>
 
+                  <!-- Global Core Unified & New Modules -->
+                  <global-card-body
+                    v-else-if="['global_market_board','cross_asset_compare','econ_calendar','vol_credit_regime','security_fundamentals','portfolio_monitor'].includes(w.type)"
+                    :widget="w"
+                    scope="markets"
+                  />
+
+                  <!-- Desk Note (when added in Markets) -->
+                  <div v-else-if="w.type === 'desk_note'" class="ft-panel-body dn-body">
+                    <div v-if="newsBriefText" class="dn-content-wrap">
+                      <div class="answer-text dn-prose" v-html="newsBriefHtml"></div>
+                    </div>
+                    <div v-else class="dn-empty">
+                      <div class="hint" style="font-size:12px">\u6682\u65E0 24H \u5168\u7403\u4EA4\u6613\u7B80\u62A5</div>
+                      <button type="button" class="ft-btn on" style="height:28px;padding:0 14px" @click="loadNewsBrief(true)"><span>\u7ACB\u5373\u751F\u6210</span></button>
+                    </div>
+                  </div>
+
                   <!-- Quant & Custom ECharts -->
                   <div v-else-if="isQuantWidgetType(w.type)" class="ft-panel-body" style="padding:0;gap:0;overflow:hidden">
                     <quant-widget :type="w.type" :config="w.config || {}" :theme="cfg.ui_theme"
+                                  :header-lifted="w.type === 'rebased_compare' || w.type === 'formula_spread'"
                                   :sectors="marketSectors" :chokepoints="geoData.chokepoints"
                                   :custom-widgets="customWidgets" :watchlist="marketOverview.watchlist"
                                   :overview="marketOverview" :macro="macroData" :geo="geoData"

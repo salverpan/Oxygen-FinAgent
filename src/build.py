@@ -1001,7 +1001,7 @@ def clear_knowledge_base(db_path: str, managed_root: str = "", clear_managed_fil
     try:
         ensure_schema(con)
         removed_docs = int(con.execute("SELECT COUNT(*) FROM docs").fetchone()[0] or 0)
-        for tbl in ("chunks_fts", "chunk_emb", "chunks", "blocks", "docs", "folders", "meta"):
+        for tbl in ("chunks_fts", "chunk_emb", "chunks", "blocks", "docs", "folders", "kb_off", "meta"):
             try:
                 con.execute(f"DELETE FROM {tbl}")
             except sqlite3.OperationalError:

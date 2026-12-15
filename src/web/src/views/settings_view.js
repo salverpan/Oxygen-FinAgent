@@ -60,7 +60,22 @@ export const SettingsView = {
                     </div>
                   </div>
 
-                  <!-- 1. 通用 (general: 语言与地区 + 外观与布局 + 对话与工具权限) -->
+                  <!-- Inline segmented sub-tabs for consolidated settings groups -->
+                  <div v-if="!settingsSearch.trim() && settingsSection === 'models'" class="oc-subtabs" role="tablist">
+                    <button type="button" :class="['oc-subtab', settingsModelsTab === 'models' ? 'on' : '']" @click="settingsModelsTab = 'models'">{{ L('Chat Models', '对话模型') }}</button>
+                    <button type="button" :class="['oc-subtab', settingsModelsTab === 'llm' ? 'on' : '']" @click="settingsModelsTab = 'llm'">{{ L('Providers & Keys', '服务商渠道') }}</button>
+                    <button type="button" :class="['oc-subtab', settingsModelsTab === 'embed' ? 'on' : '']" @click="settingsModelsTab = 'embed'">{{ L('Embeddings', '向量引擎') }}</button>
+                  </div>
+                  <div v-else-if="!settingsSearch.trim() && settingsSection === 'tools'" class="oc-subtabs" role="tablist">
+                    <button type="button" :class="['oc-subtab', settingsToolsTab === 'search' ? 'on' : '']" @click="settingsToolsTab = 'search'">{{ L('Permissions & Web Search', '工具权限与搜索') }}</button>
+                    <button type="button" :class="['oc-subtab', settingsToolsTab === 'api' ? 'on' : '']" @click="settingsToolsTab = 'api'">{{ L('External APIs', '外部 API 连接器') }}</button>
+                  </div>
+                  <div v-else-if="!settingsSearch.trim() && settingsSection === 'about'" class="oc-subtabs" role="tablist">
+                    <button type="button" :class="['oc-subtab', settingsAboutTab === 'about' ? 'on' : '']" @click="settingsAboutTab = 'about'">{{ L('Version & Updates', '版本与更新') }}</button>
+                    <button type="button" :class="['oc-subtab', settingsAboutTab === 'storage' ? 'on' : '']" @click="settingsAboutTab = 'storage'">{{ L('Browser & Storage', '下载与缓存存储') }}</button>
+                  </div>
+
+                  <!-- 1. 常规与外观 (general: 语言与地区 + 外观与布局) -->
                   <template v-if="showSettingsSec('general')">
                     <div class="oc-group">
                       <h4 class="oc-group-title">{{ L('Language & Region', '语言与地区') }}</h4>
@@ -182,8 +197,7 @@ export const SettingsView = {
                               <a-select-option v-if="cfg.news_enabled" value="dashboard">{{ L('Dashboard', '终端看板') }}</a-select-option>
                               <a-select-option v-if="cfg.news_enabled" value="news">{{ L('News', '新闻流') }}</a-select-option>
                               <a-select-option value="backtest">{{ L('Backtest', '回测') }}</a-select-option>
-                              <a-select-option value="search">{{ L('Search', '多模态检索') }}</a-select-option>
-                              <a-select-option value="catalog">{{ L('Document Library', '文件与目录库') }}</a-select-option>
+                              <a-select-option value="catalog">{{ L('Library & Search', '知识库与检索') }}</a-select-option>
                               <a-select-option value="browser">{{ L('Built-in Browser', '内置浏览器') }}</a-select-option>
                             </a-select>
                           </div>
@@ -202,54 +216,6 @@ export const SettingsView = {
                               <a-select-option :value="1.15">{{ L('Relaxed (1.15×)', '舒缓 (1.15×)') }}</a-select-option>
                               <a-select-option :value="1.3">{{ L('Calm (1.3×)', '沉稳 (1.3×)') }}</a-select-option>
                             </a-select>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="oc-group">
-                      <h4 class="oc-group-title">{{ L('Conversation & Tool Permissions', '对话与工具权限') }}</h4>
-                      <div class="oc-card">
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">{{ L('Follow-up Behavior', '后续消息行为') }}</div>
-                            <div class="oc-row-desc">{{ L('Behavior when sending during generation', '生成中发消息的处理方式') }}</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <a-select v-model:value="cfg.followup_mode" style="width: 190px">
-                              <a-select-option value="steer">{{ L('Steer Current Turn', '引导当前轮次') }}</a-select-option>
-                              <a-select-option value="queue">{{ L('Queue for Next Turn', '加入等待队列') }}</a-select-option>
-                            </a-select>
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">{{ L('Built-in Browser', '内置浏览器') }}</div>
-                            <div class="oc-row-desc">{{ L('Let AI browse live web pages', '允许 AI 操控共享浏览器') }}</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <aui-switch v-model:checked="cfg.browser" />
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">{{ L('Shell Terminal', '命令行终端') }}</div>
-                            <div class="oc-row-desc">{{ L('Let AI run local shell commands', '允许 AI 执行本地终端命令') }}</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <aui-switch v-model:checked="cfg.shell" />
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">{{ L('External API Calls', '外部接口调用') }}</div>
-                            <div class="oc-row-desc">{{ L('Let AI invoke registered API connectors', '允许 AI 调用已配置的外部接口') }}</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <aui-switch v-model:checked="cfg.api_call" />
                           </div>
                         </div>
                       </div>
@@ -463,18 +429,6 @@ export const SettingsView = {
                       <div class="oc-card">
                         <div class="oc-row">
                           <div class="oc-row-info">
-                            <div class="oc-row-title">默认思考深度</div>
-                            <div class="oc-row-desc">{{ L('Reasoning depth before answering', '回答前的思考深度') }}</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <a-select v-model:value="cfg.effort" style="width: 170px">
-                              <a-select-option v-for="e in EFFORTS" :key="e.id" :value="e.id">{{ formatEffortLabel(e.id, e.label) }}</a-select-option>
-                            </a-select>
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
                             <div class="oc-row-title">生成温度</div>
                             <div class="oc-row-desc">{{ L('Lower is stricter (0.0–0.1 for data)', '越低越严谨（数据核对建议 0.0–0.1）') }}</div>
                           </div>
@@ -644,8 +598,56 @@ export const SettingsView = {
                     </div>
                   </template>
 
-                  <!-- 6b. 搜索引擎 (search) -->
+                  <!-- 6b. 工具权限与搜索引擎 (tools -> search) -->
                   <template v-if="showSettingsSec('search')">
+                    <div class="oc-group">
+                      <h4 class="oc-group-title">{{ L('Conversation & Tool Permissions', '对话与工具权限') }}</h4>
+                      <div class="oc-card">
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Follow-up Behavior', '后续消息行为') }}</div>
+                            <div class="oc-row-desc">{{ L('Behavior when sending during generation', '生成中发消息的处理方式') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-select v-model:value="cfg.followup_mode" style="width: 190px">
+                              <a-select-option value="steer">{{ L('Steer Current Turn', '引导当前轮次') }}</a-select-option>
+                              <a-select-option value="queue">{{ L('Queue for Next Turn', '加入等待队列') }}</a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Built-in Browser', '内置浏览器') }}</div>
+                            <div class="oc-row-desc">{{ L('Let AI browse live web pages', '允许 AI 操控共享浏览器') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <aui-switch v-model:checked="cfg.browser" />
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Shell Terminal', '命令行终端') }}</div>
+                            <div class="oc-row-desc">{{ L('Let AI run local shell commands', '允许 AI 执行本地终端命令') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <aui-switch v-model:checked="cfg.shell" />
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('External API Calls', '外部接口调用') }}</div>
+                            <div class="oc-row-desc">{{ L('Let AI invoke registered API connectors', '允许 AI 调用已配置的外部接口') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <aui-switch v-model:checked="cfg.api_call" />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
                     <div class="oc-group">
                       <h4 class="oc-group-title">联网搜索</h4>
                       <div class="oc-card">
@@ -1263,6 +1265,16 @@ export const SettingsView = {
                           </div>
                           <div class="oc-row-ctrl">
                             <a-button :loading="stats.rebuilding" @click="rebuild">重建索引</a-button>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">清空知识库记录</div>
+                            <div class="oc-row-desc">仅清空本软件内的项目与切片索引，不删除磁盘中的原始文件</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-button danger :disabled="!stats.docs && !(facets.projects || []).length" @click="confirmClearKnowledgeBase">清空知识库</a-button>
                           </div>
                         </div>
                       </div>

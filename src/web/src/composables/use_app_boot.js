@@ -32,6 +32,7 @@ export function useAppBoot(ctx) {
     } else if (next === 'dashboard') {
       ctx.dashboardAlive.value = true
       runWithTtl('dash_layout', 300000, () => ctx.loadDashboardLayout())
+      runWithTtl('mkt_layout', 300000, () => ctx.loadMarketLayout())
       runWithTtl('news_status', 30000, () => ctx.loadNewsStatus())
       runWithTtl('news_feeds', 120000, () => ctx.loadNewsFeeds())
       runWithTtl('news_items', 30000, () => ctx.loadNewsItems(true))
@@ -40,7 +41,6 @@ export function useAppBoot(ctx) {
       ctx.ensureMarketBoot()
       if (ctx.dashMarketsMode.value) {
         ctx.marketsAlive.value = true
-        runWithTtl('mkt_layout', 300000, () => ctx.loadMarketLayout())
         if (!ctx.mktKlineData.value) runWithTtl('mkt_kline_init', 30000, () => ctx.loadMarketKline(ctx.mktSelectedSecid.value, false))
         runWithTtl('mkt_movers', 45000, () => ctx.loadMarketMovers(false))
       }

@@ -64,10 +64,11 @@ export const BacktestLab = {
       set: (v) => marketColorStore.setScheme(v),
     })
 
-    // Resizable & Collapsible IDE Layout
-    const showRunsRail = ref(saved.showRunsRail !== false)
+    // Resizable & Collapsible IDE Layout (v2 defaults: clean 2-column canvas + right inspector, collapsible bottom dock)
+    const isLayoutV2 = Number(saved.layoutVersion || 0) >= 2
+    const showRunsRail = ref(isLayoutV2 ? saved.showRunsRail === true : false)
     const showRightRail = ref(saved.showRightRail !== false)
-    const showBottomDock = ref(saved.showBottomDock !== false)
+    const showBottomDock = ref(isLayoutV2 ? saved.showBottomDock === true : false)
     const leftWidth = ref(Number(saved.leftWidth) || 236)
     const rightWidth = ref(Number(saved.rightWidth) || 316)
     const dockHeight = ref(Number(saved.dockHeight) || 210)
@@ -228,6 +229,7 @@ export const BacktestLab = {
         if (persistTimer) clearTimeout(persistTimer)
         persistTimer = setTimeout(() => {
           saveWorkspacePrefs({
+            layoutVersion: 2,
             mode: mode.value,
             colorScheme: colorScheme.value,
             showRunsRail: showRunsRail.value,
@@ -1014,6 +1016,7 @@ export const BacktestLab = {
       :show-runs-rail="showRunsRail"
       :show-right-rail="showRightRail"
       :show-bottom-dock="showBottomDock"
+      @toggle-bottom-dock="showBottomDock = !showBottomDock"
       v-model:leftWidth="leftWidth"
       v-model:rightWidth="rightWidth"
       v-model:dockHeight="dockHeight"

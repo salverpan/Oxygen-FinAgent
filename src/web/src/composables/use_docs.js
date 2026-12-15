@@ -1103,6 +1103,12 @@ export function useDocs(ctx) {
     }
     catProject.value = projName || ''
     catFolder.value = folderPath || ''
+    if (ctx.filters) {
+      ctx.filters.project = catProject.value || undefined
+      if (ctx.catalogViewMode && ctx.catalogViewMode.value === 'search' && (ctx.q && (ctx.q.value || '').trim())) {
+        ctx.doSearch()
+      }
+    }
     nextTick(measureTable)
   }
 
@@ -1475,16 +1481,25 @@ export function useDocs(ctx) {
       okType: 'danger',
       cancelText: '取消',
       async onOk() {
-        const j = await api.post('/api/kb/clear', { detach_external_src: true, clear_ocr_cache: true })
-        if (!j.ok) {
-          message.error(j.error || '清空失败')
+        let j
+        try {
+          j = await api.post('/api/kb/clear', { detach_external_src: true, clear_ocr_cache: true })
+        } catch (e) {
+          message.error((e && e.message) || '清空失败，请检查服务是否正常运行')
+          return Promise.reject(e)
+        }
+        if (!j || !j.ok) {
+          message.error((j && j.error) || '清空失败')
           return Promise.reject()
         }
         activeTreeDocId.value = null
         drawerOpen.value = false
+        for (const k of Object.keys(doc)) delete doc[k]
+        doc.chunks = []
+        currentDocId.value = null
         selectTreeScope('', '')
         await refreshCatalogTree()
-        if (typeof loadStats === 'function') await loadStats()
+        await loadKb()
         if (typeof ctx.loadConfig === 'function') await ctx.loadConfig()
         message.success(`已彻底清空 ${j.removed_docs || 0} 份知识库记录`)
       },

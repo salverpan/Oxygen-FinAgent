@@ -43,12 +43,6 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
 
             <div class="news-cmd-right">
               <span class="o2-vsep news-right-sep"></span>
-              <div class="o2-text-tabs">
-                <button v-for="vm in [{id:'zh',l:'\u8BD1\u6587'},{id:'bilingual',l:'\u53CC\u8BED'},{id:'orig',l:'\u539F\u6587'}]" :key="vm.id"
-                        type="button" :class="['o2-text-tab', newsViewMode === vm.id ? 'on' : '']"
-                        @click="newsViewMode = vm.id">{{ vm.l }}</button>
-              </div>
-              <span class="o2-vsep"></span>
               <button type="button" class="ft-icon-btn news-ico-sm" title="\u5168\u90E8\u6807\u4E3A\u5DF2\u8BFB" aria-label="\u5168\u90E8\u6807\u4E3A\u5DF2\u8BFB" @click="markAllNewsRead()" v-html="ICO.checkAll"></button>
               <button type="button" :class="['ft-icon-btn news-ico-sm', newsFilters.starred ? 'on' : '']" :aria-pressed="!!newsFilters.starred" title="\u4EC5\u770B\u6536\u85CF" aria-label="\u6536\u85CF"
                       @click="newsFilters.starred = !newsFilters.starred; runNewsSearch(true)"
@@ -58,29 +52,6 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                       @click="fetchNewsNow()" v-html="ICO.reload"></button>
               <button type="button" class="ft-icon-btn news-ico-sm" title="\u8BA2\u9605\u6E90\u8BBE\u7F6E" aria-label="\u8BBE\u7F6E" @click="openNewsSettings" v-html="ICO.settings"></button>
             </div>
-          </div>
-
-          <div class="ft-telemetry ft-mono">
-            <span>\u8BA2\u9605\u6E90 <b>{{ newsStatus.feeds_enabled || 0 }}/{{ newsStatus.feeds_total || 0 }}</b></span>
-            <span>\u5FEB\u8BAF <b>{{ newsStatus.items_total || 0 }}</b></span>
-            <span v-if="newsStatus.dedup_saved > 0">\u53BB\u91CD <b>-{{ newsStatus.dedup_saved }}</b></span>
-            <span>\u4E8B\u4EF6\u7C07 <b>{{ newsStatus.clusters_total || 0 }}</b></span>
-            <span>\u5B9E\u4F53 <b>{{ newsStatus.entities_total || 0 }}</b></span>
-            <span style="display:inline-flex;align-items:center;gap:6px">
-              <span>\u60C5\u7EEA</span>
-              <span class="ft-tone-bar">
-                <span :style="{ width: toneRatio.bullish + '%', background: 'var(--up)' }"></span>
-                <span :style="{ width: toneRatio.neutral + '%', background: '#94a3b8' }"></span>
-                <span :style="{ width: toneRatio.bearish + '%', background: 'var(--down)' }"></span>
-              </span>
-              <b>{{ newsStatus.net_tone >= 0 ? '+' : '' }}{{ newsStatus.net_tone || 0 }}</b>
-            </span>
-            <button v-if="newsFilters.entity" type="button" class="ft-chip on"
-                    @click="newsFilters.entity = ''; runNewsSearch(true)">
-              {{ newsFilters.entity }} \xD7
-            </button>
-            <span class="spacer"></span>
-            <span v-if="newsLastSearchMode === 'hybrid+rerank' || newsLastSearchMode === 'hybrid'" class="hint">\u6DF7\u5408\u8BED\u4E49\u7CBE\u6392</span>
           </div>
 
           <div v-if="showBreakingBanner && currentBreaking"
@@ -249,6 +220,30 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                 </section>
               </div>
             </aside>
+          </div>
+
+          <!-- \u9065\u6D4B\u72B6\u6001\u6761\u4E0B\u6C89\u4E3A\u5E95\u90E8\u72B6\u6001\u680F\uFF0C\u9876\u90E8\u4E0D\u518D\u8FDE\u53E0\u4E09\u5C42 -->
+          <div class="ft-telemetry ft-telemetry-foot ft-mono">
+            <span>\u8BA2\u9605\u6E90 <b>{{ newsStatus.feeds_enabled || 0 }}/{{ newsStatus.feeds_total || 0 }}</b></span>
+            <span>\u5FEB\u8BAF <b>{{ newsStatus.items_total || 0 }}</b></span>
+            <span v-if="newsStatus.dedup_saved > 0">\u53BB\u91CD <b>-{{ newsStatus.dedup_saved }}</b></span>
+            <span>\u4E8B\u4EF6\u7C07 <b>{{ newsStatus.clusters_total || 0 }}</b></span>
+            <span>\u5B9E\u4F53 <b>{{ newsStatus.entities_total || 0 }}</b></span>
+            <span style="display:inline-flex;align-items:center;gap:6px">
+              <span>\u60C5\u7EEA</span>
+              <span class="ft-tone-bar">
+                <span :style="{ width: toneRatio.bullish + '%', background: 'var(--up)' }"></span>
+                <span :style="{ width: toneRatio.neutral + '%', background: '#8f8f96' }"></span>
+                <span :style="{ width: toneRatio.bearish + '%', background: 'var(--down)' }"></span>
+              </span>
+              <b>{{ newsStatus.net_tone >= 0 ? '+' : '' }}{{ newsStatus.net_tone || 0 }}</b>
+            </span>
+            <button v-if="newsFilters.entity" type="button" class="ft-chip on"
+                    @click="newsFilters.entity = ''; runNewsSearch(true)">
+              {{ newsFilters.entity }} \xD7
+            </button>
+            <span class="spacer"></span>
+            <span v-if="newsLastSearchMode === 'hybrid+rerank' || newsLastSearchMode === 'hybrid'" class="hint">\u6DF7\u5408\u8BED\u4E49\u7CBE\u6392</span>
           </div>
       </div>
 `};export{s as NewsView};

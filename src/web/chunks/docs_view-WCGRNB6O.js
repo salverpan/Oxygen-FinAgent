@@ -19,9 +19,6 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                         @click="refreshCatalogTree" v-html="ICO.reload"></button>
                 <button type="button" class="tree-tool-btn" title="\u5168\u90E8\u5C55\u5F00 / \u5168\u90E8\u6536\u8D77"
                         @click="toggleExpandCollapseAll" v-html="ICO.collapseAll"></button>
-                <button type="button" class="tree-tool-btn" style="color:var(--down)" title="\u6E05\u7A7A\u77E5\u8BC6\u5E93\uFF08\u4EC5\u6E05\u672C\u8F6F\u4EF6\u5185\u8BB0\u5F55\uFF0C\u4E0D\u5220\u5916\u90E8\u539F\u6587\u4EF6\uFF09"
-                        :disabled="!stats.docs && !(facets.projects || []).length"
-                        @click="confirmClearKnowledgeBase" v-html="ICO.trash"></button>
               </div>
             </div>
             <div class="cat-tree-scroll">
@@ -97,9 +94,17 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
             </div>
           </aside>
 
-          <!-- \u53F3\u4FA7\uFF1A\u4E3B\u89C6\u56FE\uFF08\u9876\u90E8\u8DEF\u5F84\u5DE5\u5177\u680F + \u6587\u4EF6\u6027\u8D28\u900F\u89C6\u80F6\u56CA + \u591A\u6001/\u52A8\u6001\u5206\u5217\u8868\u683C\uFF09 -->
+          <!-- \u53F3\u4FA7\uFF1A\u4E3B\u89C6\u56FE\uFF08\u7EDF\u4E00\u8DEF\u5F84\u5DE5\u5177\u680F + \u6587\u4EF6\u5217\u8868 / \u5168\u6587\u5207\u7247\u68C0\u7D22\u53CC\u89C6\u56FE\uFF09 -->
           <div class="cat-main-pane">
             <div class="cat-toolbar">
+              <div class="cat-mode-seg" role="tablist" aria-label="\u77E5\u8BC6\u5E93\u89C6\u56FE">
+                <button type="button" role="tab" :aria-selected="catalogViewMode !== 'search'"
+                        :class="['cat-mode-btn', catalogViewMode !== 'search' ? 'on' : '']"
+                        @click="catalogViewMode = 'files'">\u6587\u4EF6\u5217\u8868</button>
+                <button type="button" role="tab" :aria-selected="catalogViewMode === 'search'"
+                        :class="['cat-mode-btn', catalogViewMode === 'search' ? 'on' : '']"
+                        @click="catalogViewMode = 'search'; filters.project = catProject || undefined; if ((q || '').trim()) doSearch()">\u5168\u6587\u68C0\u7D22</button>
+              </div>
               <div class="cat-breadcrumb">
                 <span :class="catProject ? 'cat-bc-crumb' : 'cat-bc-cur'" @click="selectTreeScope('', '')">\u5168\u90E8\u9879\u76EE</span>
                 <template v-if="catProject">
@@ -111,19 +116,28 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                   <span class="cat-bc-cur">{{ catFolder }}</span>
                 </template>
               </div>
-              <span class="hint">{{ filteredDocs.length }} \u4EFD\u6587\u4EF6</span>
+              <span v-if="catalogViewMode !== 'search'" class="hint">{{ filteredDocs.length }} \u4EFD\u6587\u4EF6</span>
               <span class="spacer"></span>
-              <a-input v-model:value="catQuery" allow-clear placeholder="\u7B5B\u9009\u6807\u9898\u3001\u6587\u53F7\u3001\u5C5E\u6027\u6216\u6458\u8981\u2026"
-                       class="cat-search-input" />
-              <aui-tooltip v-if="catProject" title="\u6309\u4E3B\u9898\u4E0E\u6027\u8D28\u81EA\u52A8\u5F52\u5165\u5B50\u6587\u4EF6\u5939">
-                <a-button :loading="organizing" @click="organizeCurrentProject">
-                  \u667A\u80FD\u5F52\u6863
-                </a-button>
-              </aui-tooltip>
-              <input ref="folderUploadInput" type="file" webkitdirectory directory multiple
-                     style="display:none" @change="onFolderInputPicked" />
-              <a-button class="cat-action-btn" @click="triggerFolderUpload">\u5BFC\u5165\u6587\u4EF6\u5939</a-button>
-              <a-button class="cat-action-btn" type="primary" @click="openIngest()">\u5BFC\u5165\u6587\u4EF6</a-button>
+              <template v-if="catalogViewMode === 'search'">
+                <a-input ref="searchInputEl" v-model:value="q" allow-clear
+                         placeholder="\u641C\u7D22\u6761\u6587\u3001\u6807\u9898\u3001\u6587\u53F7\u3001\u8868\u683C\u6216\u56FE\u7EB8\u2026"
+                         class="cat-search-input cat-fulltext-input"
+                         @keydown="onSearchKeydown" />
+                <a-button type="primary" :loading="loading" @click="doSearch">\u641C\u7D22</a-button>
+              </template>
+              <template v-else>
+                <a-input v-model:value="catQuery" allow-clear placeholder="\u7B5B\u9009\u6807\u9898\u3001\u6587\u53F7\u3001\u5C5E\u6027\u6216\u6458\u8981\u2026"
+                         class="cat-search-input" />
+                <aui-tooltip v-if="catProject" title="\u6309\u4E3B\u9898\u4E0E\u6027\u8D28\u81EA\u52A8\u5F52\u5165\u5B50\u6587\u4EF6\u5939">
+                  <a-button :loading="organizing" @click="organizeCurrentProject">
+                    \u6309\u4E3B\u9898\u5F52\u6863
+                  </a-button>
+                </aui-tooltip>
+                <input ref="folderUploadInput" type="file" webkitdirectory directory multiple
+                       style="display:none" @change="onFolderInputPicked" />
+                <a-button class="cat-action-btn" @click="triggerFolderUpload">\u5BFC\u5165\u6587\u4EF6\u5939</a-button>
+                <a-button class="cat-action-btn" type="primary" @click="openIngest()">\u5BFC\u5165\u6587\u4EF6</a-button>
+              </template>
             </div>
 
             <!-- \u6279\u91CF\u5BFC\u5165\u7D27\u51D1\u72B6\u6001\u6761\uFF08<a-alert> \u98CE\u683C\uFF0C\u652F\u6301\u968F\u65F6\u505C\u6B62 / \u65AD\u70B9\u7EED\u4F20\uFF09 -->
@@ -167,6 +181,73 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
               </template>
             </a-alert>
 
+            <!-- \u5168\u6587\u5207\u7247\u68C0\u7D22\u89C6\u56FE\uFF08\u5DE6\u4FA7\u76EE\u5F55\u6811\u76F4\u63A5\u4F5C\u4E3A\u9879\u76EE\u68C0\u7D22\u4F5C\u7528\u57DF\uFF09 -->
+            <template v-if="catalogViewMode === 'search'">
+              <div class="cat-search-filters">
+                <a-select v-model:value="filters.doc_type" placeholder="\u6587\u4EF6\u6027\u8D28" allow-clear
+                          size="small" style="width:124px" @change="doSearch">
+                  <a-select-option v-for="t in DOC_TYPE_SPECS" :key="t.id" :value="t.id">{{ t.label }}</a-select-option>
+                </a-select>
+                <a-select v-model:value="filters.chunk_type" placeholder="\u5185\u5BB9\u5757" allow-clear
+                          size="small" style="width:112px" @change="doSearch">
+                  <a-select-option value="text">\u6B63\u6587\u6761\u6587</a-select-option>
+                  <a-select-option value="table">\u6570\u636E\u8868\u683C</a-select-option>
+                  <a-select-option value="image">\u56FE\u8868\u7D22\u5F15</a-select-option>
+                </a-select>
+                <a-select v-model:value="filters.dept" placeholder="\u5168\u90E8\u90E8\u95E8" allow-clear
+                          size="small" style="width:132px" @change="doSearch">
+                  <a-select-option v-for="d in facets.depts" :key="d" :value="d">{{ d }}</a-select-option>
+                </a-select>
+                <a-select v-model:value="filters.status" placeholder="\u6548\u529B\u72B6\u6001" allow-clear
+                          size="small" style="width:108px" @change="doSearch">
+                  <a-select-option v-for="s in facets.statuses" :key="s" :value="s">{{ s }}</a-select-option>
+                </a-select>
+                <span class="spacer"></span>
+                <span class="hint ft-mono" v-if="results.length">{{ results.length }} \u6761\u5339\u914D\u5207\u7247</span>
+                <span class="hint" v-else-if="searched && !loading">\u65E0\u5339\u914D\u7ED3\u679C</span>
+              </div>
+
+              <div class="cat-search-scroll">
+                <div class="chips" v-if="recent.length && !(q || '').trim()" style="margin-bottom:12px">
+                  <button type="button" class="chip" v-for="ex in recent" :key="ex" @click="pickExample(ex)">{{ ex }}</button>
+                </div>
+                <a-spin :spinning="loading">
+                  <div class="results">
+                    <div v-for="(r, i) in results" :key="r.chunk_id" class="hit" role="button" tabindex="0"
+                         :style="blockDelay(i)" @click="openDoc(r.doc_id, r.chunk_id)" @keydown.enter.prevent="openDoc(r.doc_id, r.chunk_id)">
+                      <div class="hit-head">
+                        <div class="hit-tags">
+                          <a-tag :color="docTypeColor(r.doc_type)">{{ docTypeLabel(r.doc_type) }}</a-tag>
+                          <a-tag>{{ r.project }}{{ r.folder ? ' / ' + r.folder : (r.dept ? ' / ' + r.dept : '') }}</a-tag>
+                          <span v-if="r.chunk_type === 'table'" class="chunk-type-badge table">\u8868\u683C\u5207\u7247</span>
+                          <span v-else-if="r.chunk_type === 'image'" class="chunk-type-badge image">\u89C6\u89C9\u7D22\u5F15</span>
+                          <span class="docno" v-if="r.doc_no">{{ r.doc_no }}</span>
+                          <a-tag v-if="r.status && r.status !== '\u73B0\u884C'" color="orange">{{ r.status }}</a-tag>
+                        </div>
+                        <span class="loc">
+                          <span v-if="r.article">{{ r.article }}</span>
+                          <span v-if="r.page_start"> \xB7 \u7B2C {{ r.page_start }} \u9875</span>
+                        </span>
+                      </div>
+                      <div class="hit-title">{{ r.title }}</div>
+                      <div class="poly-pills" v-if="recordPills(r).length">
+                        <span v-for="(p, pi) in recordPills(r)" :key="pi" class="poly-pill">
+                          <span class="poly-pill-k">{{ p.k }}:</span>
+                          <span class="poly-pill-v">{{ p.v }}</span>
+                        </span>
+                      </div>
+                      <div class="hit-body" v-html="r.snippet"></div>
+                      <div class="hit-open">\u6253\u5F00\u539F\u6587\u5B9A\u4F4D</div>
+                    </div>
+                    <o2-empty v-if="!loading && searched && !results.length" description="\u6CA1\u6709\u627E\u5230\u5339\u914D\u5185\u5BB9" />
+                    <o2-empty v-else-if="!loading && !searched && !results.length" description="\u8F93\u5165\u5173\u952E\u8BCD\u68C0\u7D22\u6761\u6587\u3001\u8868\u683C\u8868\u5934\u6216\u56FE\u7EB8\u7D22\u5F15" />
+                  </div>
+                </a-spin>
+              </div>
+            </template>
+
+            <!-- \u6587\u4EF6\u5217\u8868\u89C6\u56FE\uFF08\u6587\u4EF6\u6027\u8D28\u900F\u89C6\u80F6\u56CA + \u591A\u6001\u5206\u5217\u8868\u683C\uFF09 -->
+            <template v-else>
             <!-- \u6587\u4EF6\u6027\u8D28\u900F\u89C6\u80F6\u56CA\uFF1A\u6DF7\u5408\u89C6\u56FE\u4F7F\u7528\u591A\u6001\u5C5E\u6027\u5217\uFF0C\u9009\u4E2D\u5355\u4E00\u6027\u8D28\u65F6\u5C55\u5F00\u4E13\u5C5E\u5206\u5217 -->
             <aui-highlight class="aui-hl-cap-surface" mode="parent" container-class-name="type-capsules"
                            :model-value="catDocType || '__all__'" :controlled-items="true" :click="false">
@@ -256,6 +337,7 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                 </template>
               </a-table>
             </div>
+            </template>
           </div>
         </div>
 `};export{a as DocsView};

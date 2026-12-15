@@ -1,4 +1,4 @@
-import { reactive, ref, shallowRef, computed } from 'vue/dist/vue.esm-bundler.js'
+import { reactive, ref, shallowRef, computed, onBeforeUnmount } from 'vue/dist/vue.esm-bundler.js'
 import { api } from '../core/api.js'
 import { auiMessage as message } from '../aui_components.js'
 import { clipUndoLabel, pushUndoToast, postKeepalive } from '../undo_toast.js'
@@ -10,13 +10,64 @@ export function useMarket(ctx) {
 
   const marketSectors = shallowRef([])
 
-  const marketSectorsMeta = reactive({ source: '', is_live: false, trade_date: '', quote_time: '', taxonomy: '' })
+  const sectorRegion = ref('us') // us | global | cn
+
+  const marketSectorsMeta = reactive({ source: '', is_live: false, trade_date: '', quote_time: '', taxonomy: '', region: 'us' })
 
   const marketMovers = reactive({ gainers: [], losers: [], active: [] })
 
   const macroData = reactive({ treasury: { date: '', rates: [] }, fx: { date: '', rates: {} }, cbr: { date: '', items: {} }, fred: [] })
 
   const geoData = reactive({ events: [], chokepoints: [] })
+
+  const econCalendar = reactive({ events: [], source: '', updated_at: 0, loading: false })
+
+  const volRegime = reactive({
+    regime_score: 50,
+    regime_label: '中性震荡 (Neutral)',
+    regime_label_en: 'Neutral',
+    regime_tone: 'neutral',
+    metrics: [],
+    source: '',
+    updated_at: 0,
+    loading: false,
+  })
+
+  const secFundamentals = ref(null)
+  const secFundamentalsLoading = ref(false)
+  const secFundamentalsSecid = ref('')
+
+  const portfolioBaseCcy = ref('USD')
+  const portfolioData = reactive({
+    base_currency: 'USD',
+    summary: { total_value: 0, total_cost: 0, total_pnl: 0, total_pnl_pct: 0, day_pnl: 0, day_pnl_pct: 0, count: 0 },
+    positions: [],
+    asset_exposure: [],
+    currency_exposure: [],
+    loading: false,
+    updated_at: 0,
+  })
+  const portfolioEditorOpen = ref(false)
+  const portfolioForm = reactive({
+    id: '',
+    secid: '',
+    symbol: '',
+    name: '',
+    asset_class: 'equity',
+    currency: 'USD',
+    quantity: 100,
+    avg_cost: 0,
+    notes: '',
+  })
+
+  const terminalBusState = reactive({
+    connected: false,
+    openMarkets: [],
+    lastSyncAt: 0,
+    topicTs: {},
+  })
+  let _sseSource = null
+  let _sseReconnectTimer = 0
 
   const geoExpandedIds = reactive({})
 
@@ -206,9 +257,12 @@ export function useMarket(ctx) {
     } catch (e) { /* ignore */ }
   }
 
-  async function loadMarketSectors(force) {
+  async function loadMarketSectors(force, regionOverride) {
+    const reg = (regionOverride || sectorRegion.value || 'us').toLowerCase()
+    if (regionOverride && sectorRegion.value !== reg) sectorRegion.value = reg
     try {
-      const res = await api.get('/api/market/sectors?limit=36' + (force ? '&force=1' : ''))
+      const qs = `limit=36&region=${encodeURIComponent(reg)}` + (force ? '&force=1' : '')
+      const res = await api.get('/api/market/sectors?' + qs)
       if (res && res.ok) {
         marketSectors.value = res.items || []
         marketSectorsMeta.source = res.source || ''
@@ -216,9 +270,278 @@ export function useMarket(ctx) {
         marketSectorsMeta.trade_date = res.trade_date || ''
         marketSectorsMeta.quote_time = res.quote_time || ''
         marketSectorsMeta.taxonomy = res.taxonomy || ''
+        marketSectorsMeta.region = res.region || reg
       }
     } catch (e) { /* ignore */ }
   }
+
+  async function loadEconCalendar(force) {
+    econCalendar.loading = true
+    try {
+      const res = await api.get('/api/market/calendar' + (force ? '?force=1' : ''))
+      if (res && res.ok) {
+        econCalendar.events = res.events || []
+        econCalendar.source = res.source || ''
+        econCalendar.updated_at = Number(res.updated_at || (res._meta && res._meta.updated_at) || Math.floor(Date.now() / 1000))
+      }
+    } catch (e) { /* ignore */ } finally {
+      econCalendar.loading = false
+    }
+  }
+
+  async function loadVolRegime(force) {
+    volRegime.loading = true
+    try {
+      const res = await api.get('/api/market/regime' + (force ? '?force=1' : ''))
+      if (res && res.ok) {
+        volRegime.regime_score = Number(res.regime_score ?? 50)
+        volRegime.regime_label = res.regime_label || '中性震荡 (Neutral)'
+        volRegime.regime_label_en = res.regime_label_en || 'Neutral'
+        volRegime.regime_tone = res.regime_tone || 'neutral'
+        volRegime.metrics = res.metrics || []
+        volRegime.source = res.source || ''
+        volRegime.updated_at = Number(res.updated_at || (res._meta && res._meta.updated_at) || Math.floor(Date.now() / 1000))
+      }
+    } catch (e) { /* ignore */ } finally {
+      volRegime.loading = false
+    }
+  }
+
+  async function loadSecFundamentals(secid, force) {
+    const sid = String(secid || secFundamentalsSecid.value || (dashWlSelected.value && dashWlSelected.value.secid) || mktSelectedSecid.value || 'YF.NVDA').trim()
+    if (!sid) return
+    secFundamentalsSecid.value = sid
+    secFundamentalsLoading.value = true
+    try {
+      const qs = new URLSearchParams({ secid: sid })
+      if (force) qs.set('force', '1')
+      const res = await api.get('/api/market/fundamentals?' + qs.toString())
+      if (res && res.ok) secFundamentals.value = res
+    } catch (e) { /* ignore */ } finally {
+      secFundamentalsLoading.value = false
+    }
+  }
+
+  async function loadPortfolio(baseOverride) {
+    const base = String(baseOverride || portfolioBaseCcy.value || 'USD').toUpperCase()
+    portfolioBaseCcy.value = base
+    portfolioData.loading = true
+    try {
+      const res = await api.get('/api/portfolio?base=' + encodeURIComponent(base))
+      if (res && res.ok) {
+        portfolioData.base_currency = res.base_currency || base
+        portfolioData.summary = res.summary || portfolioData.summary
+        portfolioData.positions = res.positions || []
+        portfolioData.asset_exposure = res.asset_exposure || []
+        portfolioData.currency_exposure = res.currency_exposure || []
+        portfolioData.updated_at = Number((res._meta && res._meta.updated_at) || Math.floor(Date.now() / 1000))
+      }
+    } catch (e) { /* ignore */ } finally {
+      portfolioData.loading = false
+    }
+  }
+
+  function openPortfolioAdd(prefill) {
+    portfolioForm.id = (prefill && prefill.id) || ''
+    portfolioForm.secid = (prefill && prefill.secid) || ''
+    portfolioForm.symbol = (prefill && prefill.symbol) || ''
+    portfolioForm.name = (prefill && prefill.name) || ''
+    portfolioForm.asset_class = (prefill && prefill.asset_class) || 'equity'
+    portfolioForm.currency = (prefill && prefill.currency) || 'USD'
+    portfolioForm.quantity = prefill && prefill.quantity != null ? Number(prefill.quantity) : 100
+    portfolioForm.avg_cost = prefill && prefill.avg_cost != null ? Number(prefill.avg_cost) : Number((prefill && prefill.price) || 0)
+    portfolioForm.notes = (prefill && prefill.notes) || ''
+    portfolioEditorOpen.value = true
+  }
+
+  async function savePortfolioPosition() {
+    if (!String(portfolioForm.symbol || portfolioForm.secid || '').trim()) {
+      message.warning('请输入或选择标的')
+      return
+    }
+    const payload = {
+      action: 'upsert',
+      base: portfolioBaseCcy.value,
+      ...portfolioForm,
+    }
+    // Close modal immediately for instant feedback; sync authoritative valuation from SQLite (<10ms)
+    portfolioEditorOpen.value = false
+    try {
+      const res = await api.post('/api/portfolio', payload)
+      if (res && res.ok) {
+        portfolioData.summary = res.summary || portfolioData.summary
+        portfolioData.positions = res.positions || []
+        portfolioData.asset_exposure = res.asset_exposure || []
+        portfolioData.currency_exposure = res.currency_exposure || []
+        message.success('持仓已保存')
+      } else {
+        message.error((res && res.error) || '保存失败')
+      }
+    } catch (e) {
+      message.error(String(e))
+    }
+  }
+
+  async function deletePortfolioPosition(pid) {
+    if (!pid) return
+    const prev = portfolioData.positions.slice()
+    // Optimistic instant removal
+    portfolioData.positions = prev.filter((p) => p.id !== pid)
+    try {
+      const res = await api.post('/api/portfolio', { action: 'delete', id: pid, base: portfolioBaseCcy.value })
+      if (res && res.ok) {
+        portfolioData.summary = res.summary || portfolioData.summary
+        portfolioData.positions = res.positions || []
+        portfolioData.asset_exposure = res.asset_exposure || []
+        portfolioData.currency_exposure = res.currency_exposure || []
+      } else {
+        portfolioData.positions = prev
+      }
+    } catch (e) {
+      portfolioData.positions = prev
+    }
+  }
+
+  function askAiPortfolioStressTest() {
+    const pos = portfolioData.positions || []
+    if (!pos.length) {
+      ctx.onAskAiFromWidget('请帮我设计一个面向全球多资产配置（美股、债、黄金、现金）的均衡组合框架，并给出关键风控阈值。')
+      return
+    }
+    const lines = pos.slice(0, 12).map((p) => `${p.name}(${p.symbol}, ${p.asset_class}, ${p.currency}): 占比 ${p.weight}%, 盈亏 ${p.pnl_pct}%`)
+    const ccyStr = (portfolioData.currency_exposure || []).map((c) => `${c.key} ${c.weight}%`).join(' / ')
+    ctx.onAskAiFromWidget(
+      `请对我当前多币种持仓组合（计价币种 ${portfolioData.base_currency}，总市值 ${portfolioData.summary.total_value}，币种敞口：${ccyStr}）做压力测试与风控诊断，评估利率骤升、美元走强、权益回撤 15% 情景下的脆弱点与对冲建议：\n${lines.join('\n')}`
+    )
+  }
+
+  function _patchKlineWithTick(kd, tick) {
+    if (!kd || !tick || !Number.isFinite(Number(tick.price))) return kd
+    const px = Number(tick.price)
+    const bars = Array.isArray(kd.bars) ? kd.bars : []
+    if (!bars.length) return { ...kd, price: px, pct: tick.pct ?? kd.pct, chg: tick.chg ?? kd.chg }
+    const last = bars[bars.length - 1]
+    if (Number(last.close) === px && kd.pct === tick.pct) return kd
+    const nextLast = {
+      ...last,
+      close: px,
+      high: Math.max(Number(last.high) || px, px),
+      low: Math.min(Number(last.low) || px, px),
+    }
+    const nextBars = bars.slice(0, -1)
+    nextBars.push(nextLast)
+    return {
+      ...kd,
+      price: px,
+      pct: tick.pct != null ? tick.pct : kd.pct,
+      chg: tick.chg != null ? tick.chg : kd.chg,
+      bars: nextBars,
+    }
+  }
+
+  function applyBarTicks(ticks) {
+    if (!ticks || typeof ticks !== 'object') return
+    if (dashKlineData.value && dashKlineData.value.secid && ticks[dashKlineData.value.secid]) {
+      dashKlineData.value = _patchKlineWithTick(dashKlineData.value, ticks[dashKlineData.value.secid])
+    }
+    if (mktKlineData.value && mktKlineData.value.secid && ticks[mktKlineData.value.secid]) {
+      mktKlineData.value = _patchKlineWithTick(mktKlineData.value, ticks[mktKlineData.value.secid])
+    }
+    for (const wid of Object.keys(widgetKlineMap)) {
+      const kd = widgetKlineMap[wid]
+      if (kd && kd.secid && ticks[kd.secid]) {
+        widgetKlineMap[wid] = _patchKlineWithTick(kd, ticks[kd.secid])
+      }
+    }
+  }
+
+  function connectTerminalStream() {
+    if (typeof EventSource === 'undefined') return
+    if (_sseSource) return
+    clearTimeout(_sseReconnectTimer)
+    try {
+      const es = new EventSource('/api/stream/terminal')
+      _sseSource = es
+      es.onopen = () => {
+        terminalBusState.connected = true
+      }
+      es.onmessage = (ev) => {
+        if (!ev || !ev.data) return
+        let msg = null
+        try { msg = JSON.parse(ev.data) } catch (_e) { return }
+        if (!msg || !msg.topic) return
+        const nowSec = Number(msg.ts) || Math.floor(Date.now() / 1000)
+        terminalBusState.connected = true
+        terminalBusState.lastSyncAt = nowSec
+        terminalBusState.topicTs[msg.topic] = nowSec
+        const d = msg.data
+        if (msg.topic === 'hello' && d && d.session) {
+          terminalBusState.openMarkets = d.session.open_markets || []
+        } else if (msg.topic === 'ping' && d) {
+          terminalBusState.openMarkets = d.open_markets || []
+        } else if (msg.topic === 'quotes' && d && d.ok) {
+          marketOverview.ribbon = d.ribbon || marketOverview.ribbon
+          marketOverview.panels = d.panels || marketOverview.panels
+          marketOverview.watchlist = d.watchlist || marketOverview.watchlist
+          marketOverview.stats = d.stats || marketOverview.stats
+          if (d._meta && d._meta.open_markets) terminalBusState.openMarkets = d._meta.open_markets
+        } else if (msg.topic === 'bar_ticks' && d) {
+          applyBarTicks(d)
+        } else if (msg.topic === 'movers' && d && d.ok) {
+          marketMovers.gainers = d.gainers || []
+          marketMovers.losers = d.losers || []
+          marketMovers.active = d.active || []
+        } else if (msg.topic === 'macro' && d && d.ok) {
+          macroData.treasury = d.treasury || macroData.treasury
+          macroData.fx = d.fx || macroData.fx
+          macroData.cbr = d.cbr || macroData.cbr
+          macroData.fred = d.fred || macroData.fred
+        } else if (msg.topic === 'geo' && d && d.ok) {
+          geoData.events = d.events || []
+          geoData.chokepoints = d.chokepoints || []
+        } else if (msg.topic === 'regime' && d && d.ok) {
+          volRegime.regime_score = Number(d.regime_score ?? 50)
+          volRegime.regime_label = d.regime_label || volRegime.regime_label
+          volRegime.regime_label_en = d.regime_label_en || volRegime.regime_label_en
+          volRegime.regime_tone = d.regime_tone || volRegime.regime_tone
+          volRegime.metrics = d.metrics || []
+          volRegime.source = d.source || volRegime.source
+          volRegime.updated_at = Number(d.updated_at || nowSec)
+        } else if (msg.topic === 'calendar' && d && d.ok) {
+          econCalendar.events = d.events || []
+          econCalendar.source = d.source || econCalendar.source
+          econCalendar.updated_at = Number(d.updated_at || nowSec)
+        } else if (msg.topic === 'news') {
+          try { ctx.loadNewsStatus() } catch (_e) { /* ignore */ }
+          if (!ctx.newsSelectedItem || !ctx.newsSelectedItem.value) {
+            try { ctx.loadNewsItems(true) } catch (_e) { /* ignore */ }
+          }
+        } else if (msg.topic === 'portfolio') {
+          if (portfolioData.positions.length || portfolioEditorOpen.value) loadPortfolio()
+        }
+      }
+      es.onerror = () => {
+        terminalBusState.connected = false
+        try { es.close() } catch (_e) { /* ignore */ }
+        if (_sseSource === es) _sseSource = null
+        if (typeof document !== 'undefined' && !document.hidden) {
+          clearTimeout(_sseReconnectTimer)
+          _sseReconnectTimer = setTimeout(() => connectTerminalStream(), 5000)
+        }
+      }
+    } catch (_e) { /* ignore */ }
+  }
+
+  function disconnectTerminalStream() {
+    clearTimeout(_sseReconnectTimer)
+    if (_sseSource) {
+      try { _sseSource.close() } catch (_e) { /* ignore */ }
+      _sseSource = null
+    }
+    terminalBusState.connected = false
+  }
+
+  onBeforeUnmount(() => disconnectTerminalStream())
 
   async function loadMarketMovers(force) {
     try {
@@ -255,10 +578,16 @@ export function useMarket(ctx) {
 
   function ensureMarketBoot() {
     marketBooted = true
-    ctx.runWithTtl('mkt_overview', 60000, () => loadMarketOverview(false))
+    connectTerminalStream()
+    ctx.runWithTtl('mkt_overview', 30000, () => loadMarketOverview(false))
     ctx.runWithTtl('mkt_sectors', 60000, () => loadMarketSectors(false))
+    ctx.runWithTtl('mkt_movers', 60000, () => loadMarketMovers(false))
     ctx.runWithTtl('mkt_macro', 300000, () => loadMacroData(false))
     ctx.runWithTtl('mkt_geo', 180000, () => loadGeoData(false))
+    ctx.runWithTtl('mkt_calendar', 300000, () => loadEconCalendar(false))
+    ctx.runWithTtl('mkt_regime', 120000, () => loadVolRegime(false))
+    ctx.runWithTtl('mkt_portfolio', 60000, () => loadPortfolio())
+    ctx.runWithTtl('mkt_fund_init', 300000, () => loadSecFundamentals(secFundamentalsSecid.value || 'YF.NVDA', false))
   }
 
   async function refreshDashboardAll() {
@@ -267,8 +596,12 @@ export function useMarket(ctx) {
       loadMarketOverview(true),
       loadDashKline(true),
       loadMarketSectors(true),
+      loadMarketMovers(true),
       loadMacroData(true),
       loadGeoData(true),
+      loadEconCalendar(true),
+      loadVolRegime(true),
+      loadPortfolio(),
     ])
   }
 
@@ -478,6 +811,7 @@ export function useMarket(ctx) {
     if (!it || !it.secid) return
     dashWlSelected.value = it
     loadDashKline(false)
+    loadSecFundamentals(it.secid, false)
   }
 
   function selectMarketSymbol(it) {
@@ -487,6 +821,7 @@ export function useMarket(ctx) {
     mktSelectedName.value = it.name || it.symbol || it.secid
     mktDetailOpen.value = true
     loadMarketKline(it.secid, false)
+    loadSecFundamentals(it.secid, false)
   }
 
   function openMarketDetail(it) {
@@ -655,9 +990,30 @@ export function useMarket(ctx) {
     refreshMarketAll,
     pinWatchlistSymbol,
     marketSectors,
+    sectorRegion,
     marketSectorsMeta,
     macroData,
     geoData,
+    econCalendar,
+    loadEconCalendar,
+    volRegime,
+    loadVolRegime,
+    secFundamentals,
+    secFundamentalsLoading,
+    secFundamentalsSecid,
+    loadSecFundamentals,
+    portfolioBaseCcy,
+    portfolioData,
+    portfolioEditorOpen,
+    portfolioForm,
+    loadPortfolio,
+    openPortfolioAdd,
+    savePortfolioPosition,
+    deletePortfolioPosition,
+    askAiPortfolioStressTest,
+    terminalBusState,
+    connectTerminalStream,
+    disconnectTerminalStream,
     geoExpandedIds,
     toggleGeoExpand,
     macroFxGrid,

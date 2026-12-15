@@ -7,15 +7,15 @@ export const SearchView = {
   },
   template: `
         <div class="hero">
-          <h2>多模态智能检索</h2>
-          <p class="lead">支持跨项目检索政策条文、财报指标、合同要素、结构化表格与图纸视觉索引。</p>
+          <h2>全文检索</h2>
+          <p class="lead">跨项目检索制度条文、财报指标、合同要素、表格与图纸索引</p>
           <div class="search-row">
             <a-input
               ref="searchInputEl"
               v-model:value="q"
               size="large"
               allow-clear
-              placeholder="输入关键词、文档标题、文号、公司主体、合同方或表头字段…"
+              placeholder="输入关键词、标题、文号、主体或表头字段"
               @keydown="onSearchKeydown" />
             <a-button type="primary" size="large" :loading="loading" @click="doSearch">搜索</a-button>
           </div>

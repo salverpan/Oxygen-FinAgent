@@ -1,4 +1,4 @@
-import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chunk-VC46IEJQ.js";var o={name:"SettingsView",setup(){return e()},template:`
+import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chunk-VC46IEJQ.js";var a={name:"SettingsView",setup(){return e()},template:`
         <div class="settings">
           <div class="oc-settings-wrap">
             <div class="oc-settings-inner">
@@ -53,7 +53,22 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                     </div>
                   </div>
 
-                  <!-- 1. \u901A\u7528 (general: \u8BED\u8A00\u4E0E\u5730\u533A + \u5916\u89C2\u4E0E\u5E03\u5C40 + \u5BF9\u8BDD\u4E0E\u5DE5\u5177\u6743\u9650) -->
+                  <!-- Inline segmented sub-tabs for consolidated settings groups -->
+                  <div v-if="!settingsSearch.trim() && settingsSection === 'models'" class="oc-subtabs" role="tablist">
+                    <button type="button" :class="['oc-subtab', settingsModelsTab === 'models' ? 'on' : '']" @click="settingsModelsTab = 'models'">{{ L('Chat Models', '\u5BF9\u8BDD\u6A21\u578B') }}</button>
+                    <button type="button" :class="['oc-subtab', settingsModelsTab === 'llm' ? 'on' : '']" @click="settingsModelsTab = 'llm'">{{ L('Providers & Keys', '\u670D\u52A1\u5546\u6E20\u9053') }}</button>
+                    <button type="button" :class="['oc-subtab', settingsModelsTab === 'embed' ? 'on' : '']" @click="settingsModelsTab = 'embed'">{{ L('Embeddings', '\u5411\u91CF\u5F15\u64CE') }}</button>
+                  </div>
+                  <div v-else-if="!settingsSearch.trim() && settingsSection === 'tools'" class="oc-subtabs" role="tablist">
+                    <button type="button" :class="['oc-subtab', settingsToolsTab === 'search' ? 'on' : '']" @click="settingsToolsTab = 'search'">{{ L('Permissions & Web Search', '\u5DE5\u5177\u6743\u9650\u4E0E\u641C\u7D22') }}</button>
+                    <button type="button" :class="['oc-subtab', settingsToolsTab === 'api' ? 'on' : '']" @click="settingsToolsTab = 'api'">{{ L('External APIs', '\u5916\u90E8 API \u8FDE\u63A5\u5668') }}</button>
+                  </div>
+                  <div v-else-if="!settingsSearch.trim() && settingsSection === 'about'" class="oc-subtabs" role="tablist">
+                    <button type="button" :class="['oc-subtab', settingsAboutTab === 'about' ? 'on' : '']" @click="settingsAboutTab = 'about'">{{ L('Version & Updates', '\u7248\u672C\u4E0E\u66F4\u65B0') }}</button>
+                    <button type="button" :class="['oc-subtab', settingsAboutTab === 'storage' ? 'on' : '']" @click="settingsAboutTab = 'storage'">{{ L('Browser & Storage', '\u4E0B\u8F7D\u4E0E\u7F13\u5B58\u5B58\u50A8') }}</button>
+                  </div>
+
+                  <!-- 1. \u5E38\u89C4\u4E0E\u5916\u89C2 (general: \u8BED\u8A00\u4E0E\u5730\u533A + \u5916\u89C2\u4E0E\u5E03\u5C40) -->
                   <template v-if="showSettingsSec('general')">
                     <div class="oc-group">
                       <h4 class="oc-group-title">{{ L('Language & Region', '\u8BED\u8A00\u4E0E\u5730\u533A') }}</h4>
@@ -175,8 +190,7 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                               <a-select-option v-if="cfg.news_enabled" value="dashboard">{{ L('Dashboard', '\u7EC8\u7AEF\u770B\u677F') }}</a-select-option>
                               <a-select-option v-if="cfg.news_enabled" value="news">{{ L('News', '\u65B0\u95FB\u6D41') }}</a-select-option>
                               <a-select-option value="backtest">{{ L('Backtest', '\u56DE\u6D4B') }}</a-select-option>
-                              <a-select-option value="search">{{ L('Search', '\u591A\u6A21\u6001\u68C0\u7D22') }}</a-select-option>
-                              <a-select-option value="catalog">{{ L('Document Library', '\u6587\u4EF6\u4E0E\u76EE\u5F55\u5E93') }}</a-select-option>
+                              <a-select-option value="catalog">{{ L('Library & Search', '\u77E5\u8BC6\u5E93\u4E0E\u68C0\u7D22') }}</a-select-option>
                               <a-select-option value="browser">{{ L('Built-in Browser', '\u5185\u7F6E\u6D4F\u89C8\u5668') }}</a-select-option>
                             </a-select>
                           </div>
@@ -195,54 +209,6 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                               <a-select-option :value="1.15">{{ L('Relaxed (1.15\xD7)', '\u8212\u7F13 (1.15\xD7)') }}</a-select-option>
                               <a-select-option :value="1.3">{{ L('Calm (1.3\xD7)', '\u6C89\u7A33 (1.3\xD7)') }}</a-select-option>
                             </a-select>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="oc-group">
-                      <h4 class="oc-group-title">{{ L('Conversation & Tool Permissions', '\u5BF9\u8BDD\u4E0E\u5DE5\u5177\u6743\u9650') }}</h4>
-                      <div class="oc-card">
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">{{ L('Follow-up Behavior', '\u540E\u7EED\u6D88\u606F\u884C\u4E3A') }}</div>
-                            <div class="oc-row-desc">{{ L('Behavior when sending during generation', '\u751F\u6210\u4E2D\u53D1\u6D88\u606F\u7684\u5904\u7406\u65B9\u5F0F') }}</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <a-select v-model:value="cfg.followup_mode" style="width: 190px">
-                              <a-select-option value="steer">{{ L('Steer Current Turn', '\u5F15\u5BFC\u5F53\u524D\u8F6E\u6B21') }}</a-select-option>
-                              <a-select-option value="queue">{{ L('Queue for Next Turn', '\u52A0\u5165\u7B49\u5F85\u961F\u5217') }}</a-select-option>
-                            </a-select>
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">{{ L('Built-in Browser', '\u5185\u7F6E\u6D4F\u89C8\u5668') }}</div>
-                            <div class="oc-row-desc">{{ L('Let AI browse live web pages', '\u5141\u8BB8 AI \u64CD\u63A7\u5171\u4EAB\u6D4F\u89C8\u5668') }}</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <aui-switch v-model:checked="cfg.browser" />
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">{{ L('Shell Terminal', '\u547D\u4EE4\u884C\u7EC8\u7AEF') }}</div>
-                            <div class="oc-row-desc">{{ L('Let AI run local shell commands', '\u5141\u8BB8 AI \u6267\u884C\u672C\u5730\u7EC8\u7AEF\u547D\u4EE4') }}</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <aui-switch v-model:checked="cfg.shell" />
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
-                            <div class="oc-row-title">{{ L('External API Calls', '\u5916\u90E8\u63A5\u53E3\u8C03\u7528') }}</div>
-                            <div class="oc-row-desc">{{ L('Let AI invoke registered API connectors', '\u5141\u8BB8 AI \u8C03\u7528\u5DF2\u914D\u7F6E\u7684\u5916\u90E8\u63A5\u53E3') }}</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <aui-switch v-model:checked="cfg.api_call" />
                           </div>
                         </div>
                       </div>
@@ -456,18 +422,6 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                       <div class="oc-card">
                         <div class="oc-row">
                           <div class="oc-row-info">
-                            <div class="oc-row-title">\u9ED8\u8BA4\u601D\u8003\u6DF1\u5EA6</div>
-                            <div class="oc-row-desc">{{ L('Reasoning depth before answering', '\u56DE\u7B54\u524D\u7684\u601D\u8003\u6DF1\u5EA6') }}</div>
-                          </div>
-                          <div class="oc-row-ctrl">
-                            <a-select v-model:value="cfg.effort" style="width: 170px">
-                              <a-select-option v-for="e in EFFORTS" :key="e.id" :value="e.id">{{ formatEffortLabel(e.id, e.label) }}</a-select-option>
-                            </a-select>
-                          </div>
-                        </div>
-
-                        <div class="oc-row">
-                          <div class="oc-row-info">
                             <div class="oc-row-title">\u751F\u6210\u6E29\u5EA6</div>
                             <div class="oc-row-desc">{{ L('Lower is stricter (0.0\u20130.1 for data)', '\u8D8A\u4F4E\u8D8A\u4E25\u8C28\uFF08\u6570\u636E\u6838\u5BF9\u5EFA\u8BAE 0.0\u20130.1\uFF09') }}</div>
                           </div>
@@ -637,8 +591,56 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                     </div>
                   </template>
 
-                  <!-- 6b. \u641C\u7D22\u5F15\u64CE (search) -->
+                  <!-- 6b. \u5DE5\u5177\u6743\u9650\u4E0E\u641C\u7D22\u5F15\u64CE (tools -> search) -->
                   <template v-if="showSettingsSec('search')">
+                    <div class="oc-group">
+                      <h4 class="oc-group-title">{{ L('Conversation & Tool Permissions', '\u5BF9\u8BDD\u4E0E\u5DE5\u5177\u6743\u9650') }}</h4>
+                      <div class="oc-card">
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Follow-up Behavior', '\u540E\u7EED\u6D88\u606F\u884C\u4E3A') }}</div>
+                            <div class="oc-row-desc">{{ L('Behavior when sending during generation', '\u751F\u6210\u4E2D\u53D1\u6D88\u606F\u7684\u5904\u7406\u65B9\u5F0F') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-select v-model:value="cfg.followup_mode" style="width: 190px">
+                              <a-select-option value="steer">{{ L('Steer Current Turn', '\u5F15\u5BFC\u5F53\u524D\u8F6E\u6B21') }}</a-select-option>
+                              <a-select-option value="queue">{{ L('Queue for Next Turn', '\u52A0\u5165\u7B49\u5F85\u961F\u5217') }}</a-select-option>
+                            </a-select>
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Built-in Browser', '\u5185\u7F6E\u6D4F\u89C8\u5668') }}</div>
+                            <div class="oc-row-desc">{{ L('Let AI browse live web pages', '\u5141\u8BB8 AI \u64CD\u63A7\u5171\u4EAB\u6D4F\u89C8\u5668') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <aui-switch v-model:checked="cfg.browser" />
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('Shell Terminal', '\u547D\u4EE4\u884C\u7EC8\u7AEF') }}</div>
+                            <div class="oc-row-desc">{{ L('Let AI run local shell commands', '\u5141\u8BB8 AI \u6267\u884C\u672C\u5730\u7EC8\u7AEF\u547D\u4EE4') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <aui-switch v-model:checked="cfg.shell" />
+                          </div>
+                        </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">{{ L('External API Calls', '\u5916\u90E8\u63A5\u53E3\u8C03\u7528') }}</div>
+                            <div class="oc-row-desc">{{ L('Let AI invoke registered API connectors', '\u5141\u8BB8 AI \u8C03\u7528\u5DF2\u914D\u7F6E\u7684\u5916\u90E8\u63A5\u53E3') }}</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <aui-switch v-model:checked="cfg.api_call" />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
                     <div class="oc-group">
                       <h4 class="oc-group-title">\u8054\u7F51\u641C\u7D22</h4>
                       <div class="oc-card">
@@ -1258,6 +1260,16 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                             <a-button :loading="stats.rebuilding" @click="rebuild">\u91CD\u5EFA\u7D22\u5F15</a-button>
                           </div>
                         </div>
+
+                        <div class="oc-row">
+                          <div class="oc-row-info">
+                            <div class="oc-row-title">\u6E05\u7A7A\u77E5\u8BC6\u5E93\u8BB0\u5F55</div>
+                            <div class="oc-row-desc">\u4EC5\u6E05\u7A7A\u672C\u8F6F\u4EF6\u5185\u7684\u9879\u76EE\u4E0E\u5207\u7247\u7D22\u5F15\uFF0C\u4E0D\u5220\u9664\u78C1\u76D8\u4E2D\u7684\u539F\u59CB\u6587\u4EF6</div>
+                          </div>
+                          <div class="oc-row-ctrl">
+                            <a-button danger :disabled="!stats.docs && !(facets.projects || []).length" @click="confirmClearKnowledgeBase">\u6E05\u7A7A\u77E5\u8BC6\u5E93</a-button>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </template>
@@ -1737,4 +1749,4 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
       </a-form-item>
     </a-form>
   </aui-dialog>
-`};export{o as SettingsView};
+`};export{a as SettingsView};

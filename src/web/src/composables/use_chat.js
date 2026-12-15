@@ -2115,10 +2115,12 @@ export function useChat(ctx) {
   function openHistManage() {
     if (!histGroups.value.length) return
     clearPicks()
+    if (ctx.chatSiderOpen) ctx.chatSiderOpen.value = true
     histMode.value = 'manage'
   }
 
   function openHistBrowse() {
+    if (ctx.chatSiderOpen) ctx.chatSiderOpen.value = true
     histMode.value = 'browse'
   }
 

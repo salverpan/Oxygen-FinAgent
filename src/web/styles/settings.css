@@ -2,7 +2,7 @@
 .settings {
   width: 100%; height: 100%; min-height: 0;
   display: flex; flex-direction: column;
-  background: #f9f9f8;
+  background: var(--background);
 }
 .oc-settings-wrap {
   flex: 1; min-height: 0; width: 100%;
@@ -114,6 +114,48 @@
 .oc-page-head p {
   margin: 4px 0 0; font-size: 13px; color: #71717a; line-height: 1.5;
 }
+.oc-subtabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--muted, #f4f4f5);
+  border: 1px solid var(--border, #e4e4e7);
+  align-self: flex-start;
+  margin-top: -12px;
+}
+.oc-subtab {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground, #71717a);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.oc-subtab:hover {
+  color: var(--foreground, #18181b);
+}
+.oc-subtab.on {
+  background: var(--card, #ffffff);
+  color: var(--foreground, #18181b);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+html.dark .oc-subtabs {
+  background: #141415;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+html.dark .oc-subtab.on {
+  background: #222225;
+  color: #f4f4f5;
+  box-shadow: none;
+}
 .oc-head-right {
   display: flex; align-items: center; gap: 12px; flex: none;
 }
@@ -132,11 +174,11 @@
   margin: 0; padding: 0 2px;
 }
 .oc-card {
-  background: #ffffff;
-  border: 1px solid #e7e7e5;
-  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
   padding: 0 20px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.015);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
 }
 .oc-card.oc-card-pad {
   padding: 18px 20px;

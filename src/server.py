@@ -39,6 +39,8 @@ import version as version_mod
 import web_search_tool as web_search_mod
 import widget_tool as widget_mod
 import widget_runtime as widget_rt_mod
+import terminal_bus as terminal_bus_mod
+import terminal_modules as terminal_modules_mod
 
 APP_TITLE = "O2"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -222,7 +224,17 @@ class State:
             self.config,
             news_mgr=self.news,
         )
-        self.market.start_background()
+        self.terminal_modules = terminal_modules_mod.TerminalModulesService(
+            self.market,
+            self.db_path,
+        )
+        self.bus = terminal_bus_mod.TerminalDataBus(
+            self.market,
+            self.news,
+            self.terminal_modules,
+        )
+        self.terminal_modules.bus = self.bus
+        self.bus.start_background()
         self.quant = quant_mod.QuantManager(
             self.base,
             self.db_path,
@@ -307,6 +319,10 @@ class State:
         return abs_path or ""
 
     def shutdown(self) -> None:
+        try:
+            self.bus.stop()
+        except Exception:
+            pass
         try:
             self.widget_scheduler.stop()
         except Exception:
@@ -666,6 +682,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._market_watchlist_get()
         if path == "/api/market/drawings":
             return self._market_drawings_get(qs)
+        if path == "/api/stream/terminal":
+            return self._terminal_stream()
+        if path == "/api/stream/status":
+            return self._json(STATE.bus.status_snapshot())
+        if path == "/api/market/calendar":
+            return self._market_calendar(qs)
+        if path == "/api/market/regime":
+            return self._market_regime(qs)
+        if path == "/api/market/fundamentals":
+            return self._market_fundamentals(qs)
+        if path == "/api/portfolio":
+            return self._portfolio_get(qs)
         if path == "/api/market/quant":
             return self._market_quant(qs)
         if path == "/api/data_hub/health":
@@ -818,6 +846,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._market_watchlist_post()
         if u.path == "/api/market/drawings":
             return self._market_drawings_post()
+        if u.path == "/api/portfolio":
+            return self._portfolio_post()
         if u.path == "/api/market/test_proxy":
             return self._market_test_proxy()
         if u.path == "/api/data_hub/reset_breakers":
@@ -1850,18 +1880,22 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(out)
 
     def _kb_clear(self) -> None:
+        if STATE.rebuilding:
+            return self._err("正在重建索引，请稍后再试")
         body = self._body()
         detach_external = body.get("detach_external_src", True) is not False
         clear_ocr = body.get("clear_ocr_cache", True) is not False
         try:
-            embed_mod.stop()
-            STATE.config.data["embed_running"] = False
+            embed_mod.stop(STATE.config)
             with STATE.lock:
                 res = build_mod.clear_knowledge_base(
                     STATE.db_path,
                     managed_root=STATE.managed_docs_dir,
                     clear_managed_files=True,
                 )
+                embed_mod._bump_vec_cache()
+                with _PAGE_CACHE_LOCK:
+                    _PAGE_CACHE.clear()
                 with ingest_mod._PARSED_CACHE_LOCK:
                     ingest_mod._PARSED_CACHE.clear()
                 ingest_mod._hash_backfill_done = False
@@ -1869,12 +1903,15 @@ class Handler(BaseHTTPRequestHandler):
                 _clean_paths(cp["uploads"])
                 if clear_ocr:
                     _clean_paths(cp["ocr_cache"])
-                lb = os.path.join(STATE.base, "build", "last_build.json")
-                if os.path.isfile(lb):
-                    try:
-                        os.remove(lb)
-                    except OSError:
-                        pass
+                for lb in (
+                    os.path.join(STATE.base, "build", "last_build.json"),
+                    os.path.join(STATE.base, "last_build.json"),
+                ):
+                    if os.path.isfile(lb):
+                        try:
+                            os.remove(lb)
+                        except OSError:
+                            pass
                 if detach_external:
                     os.makedirs(STATE.managed_docs_dir, exist_ok=True)
                     STATE.src_root = STATE.managed_docs_dir
@@ -2478,7 +2515,15 @@ class Handler(BaseHTTPRequestHandler):
     def _market_overview(self, qs: dict) -> None:
         force = (qs.get("force") or ["0"])[0] in ("1", "true", "yes")
         try:
-            return self._json(STATE.market.overview(force=force))
+            return self._json(
+                STATE.bus.swr.fetch(
+                    "overview",
+                    60,
+                    lambda: STATE.market.overview(force=True),
+                    force=force,
+                    on_refreshed=lambda ov: STATE.bus.publish("quotes", ov) if isinstance(ov, dict) and ov.get("ok") else None,
+                )
+            )
         except Exception as e:
             return self._err(str(e))
 
@@ -2499,14 +2544,103 @@ class Handler(BaseHTTPRequestHandler):
 
     def _market_sectors(self, qs: dict) -> None:
         force = (qs.get("force") or ["0"])[0] in ("1", "true", "yes")
+        region = (qs.get("region") or ["cn"])[0].strip().lower()
         try:
             limit = int((qs.get("limit") or ["36"])[0] or 36)
         except ValueError:
             limit = 36
         try:
-            return self._json(STATE.market.sectors(limit=limit, force=force))
+            return self._json(STATE.terminal_modules.global_sectors(region=region, limit=limit, force=force))
         except Exception as e:
             return self._err(str(e))
+
+    def _market_calendar(self, qs: dict) -> None:
+        force = (qs.get("force") or ["0"])[0] in ("1", "true", "yes")
+        try:
+            return self._json(
+                STATE.bus.swr.fetch(
+                    "global_econ_calendar_v1",
+                    300,
+                    lambda: STATE.terminal_modules.economic_calendar(force=True),
+                    force=force,
+                    on_refreshed=lambda c: STATE.bus.publish("calendar", c) if isinstance(c, dict) and c.get("ok") else None,
+                )
+            )
+        except Exception as e:
+            return self._err(str(e))
+
+    def _market_regime(self, qs: dict) -> None:
+        force = (qs.get("force") or ["0"])[0] in ("1", "true", "yes")
+        try:
+            return self._json(
+                STATE.bus.swr.fetch(
+                    "global_vol_credit_regime_v1",
+                    120,
+                    lambda: STATE.terminal_modules.vol_credit_regime(force=True),
+                    force=force,
+                    on_refreshed=lambda r: STATE.bus.publish("regime", r) if isinstance(r, dict) and r.get("ok") else None,
+                )
+            )
+        except Exception as e:
+            return self._err(str(e))
+
+    def _market_fundamentals(self, qs: dict) -> None:
+        secid = (qs.get("secid") or qs.get("symbol") or [""])[0].strip()
+        force = (qs.get("force") or ["0"])[0] in ("1", "true", "yes")
+        if not secid:
+            return self._err("缺少 secid")
+        try:
+            return self._json(
+                STATE.bus.swr.fetch(
+                    f"sec_fund_snap:{secid}",
+                    900,
+                    lambda: STATE.terminal_modules.security_fundamentals(secid, force=True),
+                    force=force,
+                )
+            )
+        except Exception as e:
+            return self._err(str(e))
+
+    def _portfolio_get(self, qs: dict) -> None:
+        base = (qs.get("base") or ["USD"])[0].strip().upper()
+        try:
+            return self._json(STATE.terminal_modules.portfolio_list(base_currency=base))
+        except Exception as e:
+            return self._err(str(e))
+
+    def _portfolio_post(self) -> None:
+        body = self._body()
+        action = str(body.get("action") or "upsert").strip().lower()
+        base = str(body.get("base") or "USD").strip().upper()
+        try:
+            if action == "delete":
+                STATE.terminal_modules.portfolio_delete(str(body.get("id") or ""))
+            else:
+                res = STATE.terminal_modules.portfolio_upsert(body)
+                if not res.get("ok"):
+                    return self._err(str(res.get("error") or "保存失败"))
+            return self._json(STATE.terminal_modules.portfolio_list(base_currency=base))
+        except Exception as e:
+            return self._err(str(e))
+
+    def _terminal_stream(self) -> None:
+        import queue as _q
+        disconnected = threading.Event()
+        emit, finish = self._sse_begin(on_disconnect=disconnected.set)
+        cid, sub_q = STATE.bus.subscribe()
+        try:
+            emit({"topic": "hello", "ts": int(time.time()), "data": STATE.bus.status_snapshot()})
+            while not disconnected.is_set():
+                try:
+                    ev = sub_q.get(timeout=20.0)
+                    emit(ev)
+                except _q.Empty:
+                    emit({"topic": "ping", "ts": int(time.time()), "data": STATE.bus.status_snapshot().get("session")})
+        except Exception:
+            pass
+        finally:
+            STATE.bus.unsubscribe(cid)
+            finish()
 
     def _market_movers(self, qs: dict) -> None:
         force = (qs.get("force") or ["0"])[0] in ("1", "true", "yes")

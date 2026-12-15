@@ -338,405 +338,149 @@ export function captureSvgElementToPng(svgEl, bg = '#ffffff') {
 }
 
 export const BUILTIN_GALLERY_CATALOG = [
+  // ── 1. Global Markets (全球盘面 · 3) ─────────────────────────────────────
   {
-    type: 'pro_kline',
-    title: '专业 K 线',
-    category: 'kline',
-    categoryLabel: '走势',
+    type: 'watchlist_slot',
+    title: '图表与自选主图',
+    category: 'markets',
+    categoryLabel: '全球盘面',
     scopes: ['dashboard', 'markets'],
-    defaultW: 16, defaultH: 14, minW: 8, minH: 9,
-    summary: 'K 线叠加均线、布林、成交量、MACD、RSI 与画线',
+    defaultW: 16, defaultH: 12, minW: 8, minH: 8,
+    summary: '全球多资产实时 K 线、自选联动、均线布林量能与快讯事件打点',
     thumbnail: makeSvgThumb('pro_kline'),
   },
   {
+    type: 'global_market_board',
+    title: '全球多市场报价',
+    category: 'markets',
+    categoryLabel: '全球盘面',
+    scopes: ['dashboard', 'markets'],
+    defaultW: 8, defaultH: 12, minW: 6, minH: 6,
+    summary: '一卡切换自选、全球股指、G10 外汇、大宗商品、债与 ETF、加密及市场异动',
+    thumbnail: makeSvgThumb('list_panel'),
+  },
+  {
+    type: 'sector_heatmap',
+    title: '全球行业与国家热力图',
+    category: 'markets',
+    categoryLabel: '全球盘面',
+    scopes: ['dashboard', 'markets'],
+    defaultW: 12, defaultH: 10, minW: 6, minH: 7,
+    summary: '支持切换美股 GICS 11 行业、全球主要国家 ETF 与 A 股行业热力结构',
+    thumbnail: makeSvgThumb('heatmap'),
+  },
+  // ── 2. Global Macro & Cross-Asset (宏观与跨资产 · 3) ─────────────────────
+  {
+    type: 'macro_curve',
+    title: '主权收益率与外汇',
+    category: 'macro',
+    categoryLabel: '宏观跨资产',
+    scopes: ['dashboard', 'markets'],
+    defaultW: 12, defaultH: 10, minW: 6, minH: 7,
+    summary: '美债收益率曲线、10Y−2Y 期限利差状态与全球核心汇率矩阵',
+    thumbnail: makeSvgThumb('rate_spread'),
+  },
+  {
     type: 'rebased_compare',
-    title: '收益对比',
-    category: 'kline',
-    categoryLabel: '走势',
+    title: '跨资产收益对比',
+    category: 'macro',
+    categoryLabel: '宏观跨资产',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 11, minW: 6, minH: 7,
-    summary: '多标的起点归零累计收益对比',
+    summary: '多资产同起点（Base=100）相对强弱对比，支持全球指数、宏观大类、科技龙头与自定义标的',
     thumbnail: makeSvgThumb('rebased'),
   },
   {
     type: 'formula_spread',
-    title: '价差比值',
+    title: '比价与价差',
     category: 'macro',
-    categoryLabel: '宏观',
+    categoryLabel: '宏观跨资产',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 11, minW: 6, minH: 7,
-    summary: '金油比、铜金比、股债比及双标的比值通道',
+    summary: '金油比、铜金比、股债性价比及双标的自定义比值/价差通道与历史分位',
     thumbnail: makeSvgThumb('formula'),
   },
   {
-    type: 'percentile_barcode',
-    title: '历史分位',
-    category: 'factor',
-    categoryLabel: '因子',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 12, defaultH: 12, minW: 6, minH: 7,
-    summary: '大类资产与自选标的 200 日价格分位矩阵',
-    thumbnail: makeSvgThumb('barcode'),
-  },
-  {
-    type: 'event_study',
-    title: '事件回测',
-    category: 'factor',
-    categoryLabel: '因子',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 12, defaultH: 12, minW: 7, minH: 8,
-    summary: '反转、突破、金叉与放量因子的事件后收益分布',
-    thumbnail: makeSvgThumb('factor'),
-  },
-  {
-    type: 'analog_finder',
-    title: '走势类比',
-    category: 'factor',
-    categoryLabel: '因子',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 12, defaultH: 11, minW: 6, minH: 7,
-    summary: '近 30 日形态历史匹配与后验路径推演',
-    thumbnail: makeSvgThumb('analog'),
-  },
-  {
-    type: 'capital_flow',
-    title: '主力资金',
-    category: 'flow',
-    categoryLabel: '资金',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 12, defaultH: 11, minW: 6, minH: 7,
-    summary: '行业板块主力资金净流入与净流出排行',
-    thumbnail: makeSvgThumb('flow'),
-  },
-  {
-    type: 'rotation_quadrant',
-    title: '板块轮动',
-    category: 'flow',
-    categoryLabel: '资金',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 12, defaultH: 11, minW: 6, minH: 7,
-    summary: '行业涨跌幅、主力净流入与体量四象限分布',
-    thumbnail: makeSvgThumb('quadrant'),
-  },
-  {
-    type: 'divergence_radar',
-    title: '背离雷达',
-    category: 'intel',
-    categoryLabel: '情报',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '跨资产分化与板块量价背离信号扫描',
-    thumbnail: makeSvgThumb('radar_alert'),
-  },
-  {
-    type: 'chokepoint_watch',
-    title: '航运咽喉',
-    category: 'shipping',
-    categoryLabel: '商品',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 12, defaultH: 10, minW: 5, minH: 6,
-    summary: '苏伊士、霍尔木兹、马六甲等航道货运日通行量',
-    thumbnail: makeSvgThumb('shipping'),
-  },
-  {
-    type: 'macro_clock',
-    title: '美林时钟',
+    type: 'style_factor',
+    title: '风格轮动雷达',
     category: 'macro',
-    categoryLabel: '宏观',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '增长、通胀与美元流动性动量象限',
-    thumbnail: makeSvgThumb('macro_clock'),
-  },
-  {
-    type: 'corr_matrix',
-    title: '相关性矩阵',
-    category: 'macro',
-    categoryLabel: '宏观',
+    categoryLabel: '宏观跨资产',
     scopes: ['dashboard', 'markets'],
     defaultW: 10, defaultH: 11, minW: 6, minH: 7,
-    summary: '跨资产与自选组合滚动相关系数热力矩阵',
-    thumbnail: makeSvgThumb('corr_matrix'),
-  },
-  {
-    type: 'risk_drawdown',
-    title: '风险回撤',
-    category: 'factor',
-    categoryLabel: '因子',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 10, defaultH: 10, minW: 5, minH: 6,
-    summary: '年化波动率、水下回撤曲线、VaR 与夏普比率',
-    thumbnail: makeSvgThumb('risk_drawdown'),
-  },
-  {
-    type: 'market_breadth',
-    title: '市场广度',
-    category: 'flow',
-    categoryLabel: '资金',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '行业涨跌比、资金净流入占比与涨跌幅分布',
-    thumbnail: makeSvgThumb('market_breadth'),
-  },
-  {
-    type: 'style_factor',
-    title: '风格轮动',
-    category: 'factor',
-    categoryLabel: '因子',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 10, defaultH: 10, minW: 5, minH: 6,
-    summary: '核心风格与大类资产 5D / 20D / 60D 动量排行',
+    summary: '核心风格与大类资产 5D / 20D / 60D 动量雷达、水平动量条与轮动排行',
     thumbnail: makeSvgThumb('style_factor'),
   },
   {
-    type: 'commodity_dashboard',
-    title: '大宗商品',
-    category: 'shipping',
-    categoryLabel: '商品',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '贵金属、能源、工业金属与航运链路实时报价',
-    thumbnail: makeSvgThumb('commodity'),
-  },
-  {
-    type: 'rate_spread_watch',
-    title: '利率利差',
+    type: 'econ_calendar',
+    title: '全球宏观与财报日历',
     category: 'macro',
-    categoryLabel: '宏观',
+    categoryLabel: '宏观跨资产',
     scopes: ['dashboard', 'markets'],
-    defaultW: 8, defaultH: 9, minW: 5, minH: 6,
-    summary: '美债期限利差、美元指数与主要汇率跟踪',
-    thumbnail: makeSvgThumb('rate_spread'),
+    defaultW: 10, defaultH: 11, minW: 6, minH: 6,
+    summary: 'Fed / ECB / BoJ 央行议息、CPI / 非农与自选财报日程、前值预期与倒计时',
+    thumbnail: makeSvgThumb('factor'),
+  },
+  // ── 3. Risk, Fundamentals & Portfolio (风险、基本面与组合 · 3) ───────────
+  {
+    type: 'vol_credit_regime',
+    title: '全球系统性风险',
+    category: 'risk',
+    categoryLabel: '风险与组合',
+    scopes: ['dashboard', 'markets'],
+    defaultW: 8, defaultH: 11, minW: 6, minH: 6,
+    summary: '双视图：VIX/MOVE/信用利差/流动性实时盘面 + 马氏湍流度、PCA 吸收率与跨市场背离预警',
+    thumbnail: makeSvgThumb('risk_drawdown'),
   },
   {
-    type: 'ust_spread_dual',
-    title: '美债利差双线',
-    category: 'macro',
-    categoryLabel: '宏观',
+    type: 'security_fundamentals',
+    title: '标的估值与财务快照',
+    category: 'risk',
+    categoryLabel: '风险与组合',
     scopes: ['dashboard', 'markets'],
-    defaultW: 12, defaultH: 10, minW: 6, minH: 7,
-    summary: '美债 10Y-2Y、10Y-3M 利差与 10Y 收益率走势',
-    thumbnail: makeSvgThumb('rate_spread'),
-  },
-  {
-    type: 'intel_catalyst',
-    title: '催化快讯',
-    category: 'intel',
-    categoryLabel: '情报',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '高冲击度快讯排序与多空情绪比例',
-    thumbnail: makeSvgThumb('catalyst'),
-  },
-  {
-    type: 'sector_heatmap',
-    title: '板块热力图',
-    category: 'flow',
-    categoryLabel: '资金',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 12, defaultH: 10, minW: 6, minH: 7,
-    summary: '申万一级行业市值面积与涨跌幅热力图',
-    thumbnail: makeSvgThumb('heatmap'),
-  },
-  {
-    type: 'watchlist_slot',
-    title: '自选 K 线',
-    category: 'kline',
-    categoryLabel: '走势',
-    scopes: ['dashboard'],
-    defaultW: 16, defaultH: 12, minW: 8, minH: 8,
-    summary: '自选实时报价与事件 K 线双栏联动',
-    thumbnail: makeSvgThumb('pro_kline'),
-  },
-  {
-    type: 'macro_curve',
-    title: '美债汇率',
-    category: 'macro',
-    categoryLabel: '宏观',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 12, defaultH: 10, minW: 6, minH: 7,
-    summary: '美债收益率曲线与核心跨境汇率牌价',
-    thumbnail: makeSvgThumb('rebased'),
-  },
-  {
-    type: 'geo_odds',
-    title: '预测赔率',
-    category: 'macro',
-    categoryLabel: '宏观',
-    scopes: ['dashboard', 'markets'],
-    defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: 'Polymarket 宏观与地缘多选项隐含概率',
+    defaultW: 8, defaultH: 11, minW: 6, minH: 6,
+    summary: '联动当前标的：市值、Forward P/E、EV/EBITDA、ROE、营收增速、52 周区间与披露',
     thumbnail: makeSvgThumb('barcode'),
   },
   {
-    type: 'entity_pulse',
-    title: '地缘实体',
-    category: 'intel',
-    categoryLabel: '情报',
-    scopes: ['dashboard'],
-    defaultW: 8, defaultH: 10, minW: 5, minH: 7,
-    summary: '多语种情报实体地缘态势与因果传导',
-    thumbnail: makeSvgThumb('quadrant'),
+    type: 'portfolio_monitor',
+    title: '多币种持仓与敞口',
+    category: 'risk',
+    categoryLabel: '风险与组合',
+    scopes: ['dashboard', 'markets'],
+    defaultW: 10, defaultH: 11, minW: 6, minH: 6,
+    summary: '跨市场多币种组合市值、当日盈亏、资产类别与币种敞口及 AI 压力测试',
+    thumbnail: makeSvgThumb('flow'),
   },
+  // ── 4. Global Intelligence & Synthesis (全球情报与决策 · 3) ──────────────
   {
     type: 'live_wire',
-    title: '实时快讯',
+    title: '全球多语种快讯',
     category: 'intel',
-    categoryLabel: '情报',
+    categoryLabel: '情报决策',
     scopes: ['dashboard', 'markets'],
-    defaultW: 16, defaultH: 11, minW: 7, minH: 6,
-    summary: '中、英、俄、日财经与地缘实时快讯流',
+    defaultW: 14, defaultH: 11, minW: 7, minH: 6,
+    summary: 'EN / ZH / JA / RU 全球宏观、央行与公司突发快讯实时推送',
     thumbnail: makeSvgThumb('radar_alert'),
   },
   {
-    type: 'sentiment_gauge',
-    title: '市场情绪',
+    type: 'geo_odds',
+    title: '全球事件预测赔率',
     category: 'intel',
-    categoryLabel: '情报',
-    scopes: ['dashboard'],
-    defaultW: 8, defaultH: 10, minW: 5, minH: 7,
-    summary: '快讯净情绪指数与语种覆盖结构',
-    thumbnail: makeSvgThumb('barcode'),
+    categoryLabel: '情报决策',
+    scopes: ['dashboard', 'markets'],
+    defaultW: 8, defaultH: 10, minW: 5, minH: 6,
+    summary: 'Polymarket 美联储路径、关税与重大地缘事件实时隐含概率',
+    thumbnail: makeSvgThumb('quadrant'),
   },
   {
     type: 'desk_note',
-    title: 'Golden Note',
+    title: 'AI 每日交易台简报',
     category: 'intel',
-    categoryLabel: '情报',
-    scopes: ['dashboard'],
-    defaultW: 8, defaultH: 11, minW: 5, minH: 6,
-    summary: '近 24 小时跨语种核心宏观与市场简报',
+    categoryLabel: '情报决策',
+    scopes: ['dashboard', 'markets'],
+    defaultW: 10, defaultH: 11, minW: 5, minH: 6,
+    summary: '融合全球盘面、快讯与自选持仓的 24H 核心交易主线与尾部风控点',
     thumbnail: makeSvgThumb('list_panel'),
-  },
-  {
-    type: 'connector_hub',
-    title: '数据源',
-    category: 'macro',
-    categoryLabel: '宏观',
-    scopes: ['dashboard'],
-    defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '外部行情、宏观与新闻接口连接状态',
-    thumbnail: makeSvgThumb('list_panel'),
-  },
-  {
-    type: 'kline_main',
-    title: 'K 线主图',
-    category: 'kline',
-    categoryLabel: '走势',
-    scopes: ['markets'],
-    defaultW: 16, defaultH: 14, minW: 8, minH: 8,
-    summary: '独立标的锁定、均线布林量能与价格水平线',
-    thumbnail: makeSvgThumb('pro_kline'),
-  },
-  {
-    type: 'watchlist',
-    title: '自选列表',
-    category: 'kline',
-    categoryLabel: '走势',
-    scopes: ['markets'],
-    defaultW: 8, defaultH: 12, minW: 5, minH: 6,
-    summary: '自选股实时报价、涨跌幅与 5 日微走势',
-    thumbnail: makeSvgThumb('list_panel'),
-  },
-  {
-    type: 'panel_indices',
-    title: '核心指数',
-    category: 'kline',
-    categoryLabel: '走势',
-    scopes: ['markets'],
-    defaultW: 8, defaultH: 12, minW: 5, minH: 6,
-    summary: '沪深、港股、美股与亚欧核心股指报价',
-    thumbnail: makeSvgThumb('list_panel'),
-  },
-  {
-    type: 'panel_cn_logistics',
-    title: 'A 股核心',
-    category: 'kline',
-    categoryLabel: '走势',
-    scopes: ['markets'],
-    defaultW: 8, defaultH: 12, minW: 5, minH: 6,
-    summary: 'A 股大盘权重与行业龙头实时行情',
-    thumbnail: makeSvgThumb('list_panel'),
-  },
-  {
-    type: 'panel_us_hk',
-    title: '美港核心',
-    category: 'kline',
-    categoryLabel: '走势',
-    scopes: ['markets'],
-    defaultW: 8, defaultH: 12, minW: 5, minH: 6,
-    summary: '美股与港股核心资产实时行情',
-    thumbnail: makeSvgThumb('list_panel'),
-  },
-  {
-    type: 'panel_forex',
-    title: '全球外汇',
-    category: 'macro',
-    categoryLabel: '宏观',
-    scopes: ['markets'],
-    defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '离岸人民币、美元指数与主要货币对行情',
-    thumbnail: makeSvgThumb('list_panel'),
-  },
-  {
-    type: 'panel_commodities',
-    title: '大宗期货',
-    category: 'macro',
-    categoryLabel: '宏观',
-    scopes: ['markets'],
-    defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '黄金、白银、原油、铜与天然气实时报价',
-    thumbnail: makeSvgThumb('list_panel'),
-  },
-  {
-    type: 'panel_etf_bonds',
-    title: 'ETF 债券',
-    category: 'macro',
-    categoryLabel: '宏观',
-    scopes: ['markets'],
-    defaultW: 8, defaultH: 10, minW: 5, minH: 6,
-    summary: '宽基 ETF 与国债 ETF 实时行情',
-    thumbnail: makeSvgThumb('list_panel'),
-  },
-  {
-    type: 'panel_crypto',
-    title: '加密资产',
-    category: 'macro',
-    categoryLabel: '宏观',
-    scopes: ['markets'],
-    defaultW: 12, defaultH: 10, minW: 5, minH: 6,
-    summary: 'BTC、ETH 等加密资产实时行情',
-    thumbnail: makeSvgThumb('list_panel'),
-  },
-  {
-    type: 'movers_gainers',
-    title: '领涨榜',
-    category: 'flow',
-    categoryLabel: '资金',
-    scopes: ['markets'],
-    defaultW: 8, defaultH: 11, minW: 5, minH: 6,
-    summary: '当日涨幅居前且成交活跃标的',
-    thumbnail: makeSvgThumb('flow'),
-  },
-  {
-    type: 'movers_losers',
-    title: '领跌榜',
-    category: 'flow',
-    categoryLabel: '资金',
-    scopes: ['markets'],
-    defaultW: 8, defaultH: 11, minW: 5, minH: 6,
-    summary: '当日跌幅居前标的实时跟踪',
-    thumbnail: makeSvgThumb('flow'),
-  },
-  {
-    type: 'movers_active',
-    title: '成交活跃',
-    category: 'flow',
-    categoryLabel: '资金',
-    scopes: ['markets'],
-    defaultW: 8, defaultH: 11, minW: 5, minH: 6,
-    summary: '当日全市场成交额居前标的',
-    thumbnail: makeSvgThumb('flow'),
   },
 ]
 
@@ -1079,10 +823,14 @@ function isNeutralHardcodedColor(col) {
 function harmonizeEchartsOption(rawOpt, dark, env = {}) {
   if (!rawOpt || typeof rawOpt !== 'object') return {}
   const opt = deepClonePreserveFns(rawOpt)
-  const fg = dark ? '#e2e8f0' : '#0f172a'
-  const muted = dark ? '#94a3b8' : '#64748b'
-  const split = dark ? 'rgba(148,163,184,0.14)' : 'rgba(15,23,42,0.08)'
-  const border = dark ? '#334155' : '#cbd5e1'
+  if ('_card' in opt) delete opt._card
+  const fg = dark ? '#ededed' : '#171717'
+  const muted = dark ? '#8f8f96' : '#66666d'
+  const split = dark ? 'rgba(237,237,237,0.06)' : 'rgba(23,23,23,0.06)'
+  const border = dark ? 'rgba(237,237,237,0.12)' : 'rgba(23,23,23,0.12)'
+  const palette = dark
+    ? ['#60a5fa', '#4cc38a', '#f59e0b', '#a78bfa', '#f472b6', '#38bdf8', '#94a3b8']
+    : ['#1d4ed8', '#16a34a', '#d97706', '#6d28d9', '#db2777', '#0284c7', '#64748b']
 
   const w = Number(env.width) || 0
   const h = Number(env.height) || 0
@@ -1094,25 +842,33 @@ function harmonizeEchartsOption(rawOpt, dark, env = {}) {
   const isCompact = isNarrow || isShort
 
   opt.backgroundColor = 'transparent'
+  if (!Array.isArray(opt.color) || !opt.color.length) {
+    opt.color = palette
+  }
   if (typeof opt.animation === 'undefined') opt.animation = true
-  opt.animationDurationUpdate = 160
+  opt.animationDuration = 320
+  opt.animationDurationUpdate = 180
   opt.textStyle = {
-    fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
+    fontFamily: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif',
     ...(opt.textStyle || {}),
     color: fg,
   }
 
+  const seriesList = Array.isArray(opt.series) ? opt.series : (opt.series ? [opt.series] : [])
+  const firstType = seriesList[0]?.type
+  const isNonCartesian = ['pie', 'radar', 'gauge', 'treemap', 'sankey', 'funnel', 'graph'].includes(firstType)
+
   if (opt.title) {
     const patchTitle = (t) => {
       if (!t || typeof t !== 'object') return t
-      // 卡片头部已展示标题，嵌入看板时精简重复内嵌 title 避免遮挡图表
-      if (inCard && (!t.subtext || isShort)) {
+      // 卡片外壳已展示标题，嵌入卡片时强制隐藏重复内嵌 title
+      if (inCard) {
         return { ...t, show: false }
       }
       return {
         ...t,
-        textStyle: { fontSize: isCompact ? 11 : 12, fontWeight: 600, color: fg, ...(t.textStyle || {}) },
-        subtextStyle: { fontSize: isCompact ? 9.5 : 10.5, color: muted, ...(t.subtextStyle || {}) },
+        textStyle: { fontSize: isCompact ? 12 : 13, fontWeight: 500, color: fg, ...(t.textStyle || {}) },
+        subtextStyle: { fontSize: 11, color: muted, ...(t.subtextStyle || {}) },
       }
     }
     opt.title = Array.isArray(opt.title) ? opt.title.map(patchTitle) : patchTitle(opt.title)
@@ -1123,19 +879,25 @@ function harmonizeEchartsOption(rawOpt, dark, env = {}) {
     const patchLeg = (l) => {
       if (!l || typeof l !== 'object') return l
       if (l.show === false) return l
+      // 单序列笛卡尔图表自动隐藏冗余图例
+      if (inCard && !isNonCartesian && seriesList.length <= 1) {
+        return { ...l, show: false }
+      }
       hasVisibleLegend = true
       const next = {
         type: 'scroll',
+        icon: 'circle',
         pageIconSize: 10,
         pageIconColor: fg,
         pageIconInactiveColor: border,
-        pageTextStyle: { color: muted, fontSize: 10 },
-        itemWidth: isCompact ? 10 : 12,
-        itemHeight: isCompact ? 6 : 8,
+        pageTextStyle: { color: muted, fontSize: 11 },
+        itemWidth: 6,
+        itemHeight: 6,
+        itemGap: 12,
         ...l,
-        textStyle: { fontSize: isCompact ? 9.5 : 10.5, color: muted, ...(l.textStyle || {}) },
+        textStyle: { fontSize: isCompact ? 11 : 11.5, color: muted, ...(l.textStyle || {}) },
       }
-      if (inCard && isNarrow && (next.orient === 'vertical' || next.right !== undefined && next.top === undefined)) {
+      if (inCard && isNarrow && (next.orient === 'vertical' || (next.right !== undefined && next.top === undefined))) {
         next.orient = 'horizontal'
         next.top = 2
         next.left = 6
@@ -1153,11 +915,16 @@ function harmonizeEchartsOption(rawOpt, dark, env = {}) {
     rawTooltip.valueFormatter = (v) => (v == null ? '-' : tpl.replace(/\{c\}|\{value\}/g, String(v)))
   }
   opt.tooltip = {
-    trigger: 'axis',
+    trigger: isNonCartesian ? 'item' : 'axis',
     confine: true,
-    backgroundColor: dark ? 'rgba(15,23,42,0.94)' : 'rgba(255,255,255,0.96)',
+    backgroundColor: dark ? 'rgba(25,25,27,0.96)' : 'rgba(255,255,255,0.98)',
     borderColor: border,
-    textStyle: { color: fg, fontSize: isTiny ? 10.5 : 11.5 },
+    borderWidth: 1,
+    padding: [8, 12],
+    extraCssText: dark
+      ? 'border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.42);font-variant-numeric:tabular-nums;'
+      : 'border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.08);font-variant-numeric:tabular-nums;',
+    textStyle: { color: fg, fontSize: isTiny ? 11 : 12 },
     ...rawTooltip,
   }
 
@@ -1173,22 +940,25 @@ function harmonizeEchartsOption(rawOpt, dark, env = {}) {
       if (rawLbl.color && isNeutralHardcodedColor(rawLbl.color)) rawLbl.color = muted
       const next = {
         ...a,
+        axisTick: { show: false, ...(a.axisTick || {}) },
         axisLabel: {
-          fontSize: isTiny ? 9 : (isCompact ? 9.5 : 10.5),
+          fontSize: isTiny ? 10 : (isCompact ? 10.5 : 11),
           color: muted,
           ...(isY ? {} : { hideOverlap: true }),
           ...rawLbl,
-          ...(isTiny && typeof rawLbl.fontSize === 'number' ? { fontSize: Math.min(rawLbl.fontSize, 9.5) } : {}),
+          ...(isTiny && typeof rawLbl.fontSize === 'number' ? { fontSize: Math.min(rawLbl.fontSize, 10) } : {}),
         },
         axisLine: {
+          show: !isY,
           ...(a.axisLine || {}),
-          lineStyle: { ...rawLineStyle, color: nextLineCol },
+          lineStyle: { width: 1, ...rawLineStyle, color: nextLineCol },
         },
         splitLine: {
+          show: isY,
           ...(a.splitLine || {}),
-          lineStyle: { ...rawSplitStyle, color: nextSplitCol },
+          lineStyle: { type: 'dashed', width: 1, ...rawSplitStyle, color: nextSplitCol },
         },
-        nameTextStyle: { color: muted, fontSize: isCompact ? 9.5 : 10, ...(a.nameTextStyle || {}) },
+        nameTextStyle: { color: muted, fontSize: 11, ...(a.nameTextStyle || {}) },
       }
       if (inCard && isTiny && next.name) {
         next.name = ''
@@ -1200,22 +970,52 @@ function harmonizeEchartsOption(rawOpt, dark, env = {}) {
   if (opt.xAxis) opt.xAxis = patchAxis(opt.xAxis, false)
   if (opt.yAxis) opt.yAxis = patchAxis(opt.yAxis, true)
 
-  const seriesList = Array.isArray(opt.series) ? opt.series : (opt.series ? [opt.series] : [])
-  const firstType = seriesList[0]?.type
-  const isNonCartesian = ['pie', 'radar', 'gauge', 'treemap', 'sankey', 'funnel', 'graph'].includes(firstType)
+  const y0Axis = Array.isArray(opt.yAxis) ? opt.yAxis[0] : opt.yAxis
+  const isHorizontalBar = !!(y0Axis && y0Axis.type === 'category')
 
-  // 修复系列中暗色/亮色下不可见的 markLine 与 label 颜色
-  for (const s of seriesList) {
+  // 统一曲线质感、柱图圆角，并修复 markLine/label 对比度
+  for (let si = 0; si < seriesList.length; si++) {
+    const s = seriesList[si]
     if (!s || typeof s !== 'object') continue
+    if (s.type === 'line') {
+      if (typeof s.showSymbol === 'undefined') s.showSymbol = false
+      if (typeof s.symbolSize === 'undefined') s.symbolSize = 5
+      if (typeof s.smooth === 'undefined') s.smooth = 0.22
+      s.lineStyle = { width: 2, ...(s.lineStyle || {}) }
+      if (inCard && seriesList.length === 1 && !s.areaStyle) {
+        const cHex = (s.lineStyle && s.lineStyle.color) || (s.itemStyle && s.itemStyle.color) || opt.color[0]
+        if (typeof cHex === 'string' && cHex.startsWith('#') && cHex.length === 7) {
+          const r = parseInt(cHex.slice(1, 3), 16)
+          const g = parseInt(cHex.slice(3, 5), 16)
+          const b = parseInt(cHex.slice(5, 7), 16)
+          s.areaStyle = {
+            color: {
+              type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+              colorStops: [
+                { offset: 0, color: `rgba(${r},${g},${b},${dark ? 0.18 : 0.13})` },
+                { offset: 1, color: `rgba(${r},${g},${b},0)` },
+              ],
+            },
+          }
+        }
+      }
+    } else if (s.type === 'bar') {
+      if (typeof s.barMaxWidth === 'undefined') s.barMaxWidth = 28
+      const rawIs = (s.itemStyle && typeof s.itemStyle === 'object') ? { ...s.itemStyle } : {}
+      if (typeof rawIs.borderRadius === 'undefined') {
+        rawIs.borderRadius = isHorizontalBar ? [0, 4, 4, 0] : [4, 4, 0, 0]
+      }
+      s.itemStyle = rawIs
+    }
     if (s.markLine) {
       if (s.markLine.lineStyle && isNeutralHardcodedColor(s.markLine.lineStyle.color)) {
-        s.markLine.lineStyle = { ...s.markLine.lineStyle, color: dark ? '#cbd5e1' : '#334155' }
+        s.markLine.lineStyle = { ...s.markLine.lineStyle, color: dark ? '#8f8f96' : '#66666d' }
       }
       if (s.markLine.label && (!s.markLine.label.color || isNeutralHardcodedColor(s.markLine.label.color))) {
         s.markLine.label = {
           ...s.markLine.label,
           color: fg,
-          fontSize: isCompact ? 9.5 : (s.markLine.label.fontSize || 10.5),
+          fontSize: isCompact ? 10 : (s.markLine.label.fontSize || 11),
         }
       }
       if (Array.isArray(s.markLine.data)) {
@@ -1223,7 +1023,7 @@ function harmonizeEchartsOption(rawOpt, dark, env = {}) {
           if (!d || typeof d !== 'object') return d
           const nd = { ...d }
           if (nd.lineStyle && isNeutralHardcodedColor(nd.lineStyle.color)) {
-            nd.lineStyle = { ...nd.lineStyle, color: dark ? '#cbd5e1' : '#334155' }
+            nd.lineStyle = { ...nd.lineStyle, color: dark ? '#8f8f96' : '#66666d' }
           }
           return nd
         })
@@ -1597,6 +1397,7 @@ export const QuantWidget = {
     movers: { type: Object, default: () => ({}) },
     newsStatus: { type: Object, default: () => ({}) },
     newsItems: { type: Array, default: () => [] },
+    headerLifted: { type: Boolean, default: false },
   },
   emits: ['pick-symbol', 'pick-marker', 'ask-ai', 'update-thumb', 'update-config', 'toggle-watchlist'],
   setup(props, { emit, expose }) {
@@ -1614,7 +1415,7 @@ export const QuantWidget = {
     const showBoll = ref(props.config?.overlays ? !!props.config.overlays.boll : !!props.config?.showBoll)
     const redlineVal = ref(props.config?.redline ?? '')
     const redlineLabel = ref(props.config?.redlineLabel || '预警线')
-    const rebasedGroup = ref((props.config && props.config.group) || (props.config && props.config.secids ? 'custom' : 'cn_bluechip'))
+    const rebasedGroup = ref((props.config && props.config.group) || (props.config && props.config.secids ? 'custom' : 'global_idx'))
     const rebasedLimit = ref(Number(props.config?.rebasedLimit) || 90)
     const customCompareList = ref(parseCustomSecidList(props.config && (props.config.customSymbols || props.config.secids)))
     const formulaPreset = ref((props.config && props.config.preset) || 'gold_oil')
@@ -1627,10 +1428,15 @@ export const QuantWidget = {
     const corrGroup = ref((props.config && props.config.corrGroup) || 'macro_core')
     const corrLimit = ref(Number(props.config?.corrLimit) || 60)
     const riskLimit = ref(Number(props.config?.riskLimit) || 240)
-    const styleView = ref((props.config && props.config.styleView) || 'rank')
+    const styleView = ref((props.config && props.config.styleView) || 'radar')
     const barcodeZoneFilter = ref('all')
     const divFilter = ref((props.config && props.config.defaultFilter) || 'all')
     const divSensitivity = ref((props.config && props.config.sensitivity) || 'standard')
+    const expandedDivId = ref('')
+    function toggleDivExpand(key) {
+      const k = String(key || '')
+      expandedDivId.value = expandedDivId.value === k ? '' : k
+    }
     const chokeMode = ref((props.config && props.config.chokeMode) || 'split')
     const catalystFilter = ref((props.config && props.config.catalystFilter) || 'all')
     const ustRange = ref((props.config && props.config.range) || '2y')
@@ -2136,7 +1942,13 @@ export const QuantWidget = {
       if (nc.range && nc.range !== ustRange.value) ustRange.value = nc.range
       if (nc.redline !== undefined && nc.redline !== redlineVal.value) redlineVal.value = nc.redline
       if (nc.redlineLabel && nc.redlineLabel !== redlineLabel.value) redlineLabel.value = nc.redlineLabel
-      if (nc.group && nc.group !== rebasedGroup.value) rebasedGroup.value = nc.group
+      if (nc.group && nc.group !== rebasedGroup.value) {
+        rebasedGroup.value = nc.group
+        if (nc.group === 'custom' && !customCompareList.value.length) {
+          const defGrp = REBASED_GROUPS.find((g) => g.id === 'global_idx') || REBASED_GROUPS[0]
+          customCompareList.value = parseCustomSecidList(defGrp.secids)
+        }
+      }
       if (nc.customSymbols || nc.secids) {
         const parsed = parseCustomSecidList(nc.customSymbols || nc.secids)
         if (parsed.length && parsed.map((x) => x.secid).join(',') !== customCompareList.value.map((x) => x.secid).join(',')) {
@@ -2380,6 +2192,11 @@ export const QuantWidget = {
       return list
     })
 
+    const divWarnCount = computed(() => {
+      const list = (rawData.value && rawData.value.alerts) || []
+      return list.filter((x) => x.level === 'high' || x.level === 'warn').length
+    })
+
     const breadthStats = computed(() => {
       const isCn = marketColorStore.isCn
       const list = props.sectors || []
@@ -2500,27 +2317,31 @@ export const QuantWidget = {
 
       if (t === 'rebased_compare') {
         if (!d || !Array.isArray(d.series) || !d.series.length) return null
-        const palette = ['#007aff', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4']
+        const isDark = props.theme === 'dark'
+        const palette = isDark
+          ? ['#5a89d1', '#30d158', '#f59e0b', '#f87171', '#38bdf8', '#94a3b8']
+          : ['#4273bd', '#16a34a', '#d97706', '#dc2626', '#0891b2', '#64748b']
         const smooth = cfg.smooth !== false
         const showZero = cfg.zeroLine !== false
         const areaFill = !!cfg.areaFill
         return {
-          legend: { type: 'scroll', top: 2, left: 6, right: 6, textStyle: { fontSize: 10 } },
-          grid: { left: 10, right: 14, top: 30, bottom: 20, containLabel: true },
-          xAxis: { type: 'category', data: d.dates || [], axisLabel: { hideOverlap: true } },
-          yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
+          legend: { type: 'scroll', top: 4, left: 8, right: 8, itemWidth: 12, itemHeight: 3, textStyle: { fontSize: 10.5 } },
+          grid: { left: 10, right: 14, top: 30, bottom: 18, containLabel: true },
+          xAxis: { type: 'category', data: d.dates || [], axisLabel: { hideOverlap: true, fontSize: 10 } },
+          yAxis: { type: 'value', axisLabel: { formatter: '{value}%', fontSize: 10 } },
           series: d.series.map((s, idx) => ({
             name: `${s.name} ${s.latest_pct >= 0 ? '+' : ''}${s.latest_pct}%`,
             type: 'line',
             smooth,
             showSymbol: false,
             connectNulls: true,
-            lineStyle: { width: 2, color: palette[idx % palette.length] },
+            lineStyle: { width: idx === 0 ? 2.1 : 1.7, color: palette[idx % palette.length] },
             itemStyle: { color: palette[idx % palette.length] },
-            areaStyle: areaFill ? { opacity: 0.08 } : undefined,
+            areaStyle: areaFill ? { opacity: 0.06 } : undefined,
             markLine: idx === 0 && showZero ? {
               symbol: 'none', silent: true,
-              lineStyle: { color: '#64748b', type: 'dashed' },
+              lineStyle: { color: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.18)', type: 'dashed', width: 1 },
+              label: { show: false },
               data: [{ yAxis: 0 }],
             } : undefined,
             data: s.values,
@@ -2589,37 +2410,48 @@ export const QuantWidget = {
 
       if (t === 'formula_spread') {
         if (!d || !d.ok || !Array.isArray(d.values) || !d.values.length) return null
+        const isDark = props.theme === 'dark'
+        const accentBlue = isDark ? '#5a89d1' : '#4273bd'
         const titleLabel = formulaPreset.value === 'custom'
           ? `${formulaNameA.value || formulaSecidA.value} ${formulaOp.value === 'ratio' ? '/' : '-'} ${formulaNameB.value || formulaSecidB.value}`
           : d.title
         const lines = []
         if (cfg.showSigma2 !== false) {
           lines.push(
-            { yAxis: d.up2, lineStyle: { color: '#ef4444', type: 'dashed' }, label: { formatter: '+2σ', color: '#ef4444', fontSize: 9.5, distance: 3 } },
-            { yAxis: d.dn2, lineStyle: { color: '#10b981', type: 'dashed' }, label: { formatter: '-2σ', color: '#10b981', fontSize: 9.5, distance: 3 } },
+            { yAxis: d.up2, lineStyle: { color: 'rgba(220,38,38,0.55)', type: 'dashed', width: 1 }, label: { formatter: '+2σ', color: isDark ? '#f87171' : '#dc2626', fontSize: 9.5, distance: 3 } },
+            { yAxis: d.dn2, lineStyle: { color: 'rgba(22,163,74,0.55)', type: 'dashed', width: 1 }, label: { formatter: '-2σ', color: isDark ? '#4ade80' : '#16a34a', fontSize: 9.5, distance: 3 } },
           )
         }
         if (cfg.showSigma1 !== false) {
           lines.push(
-            { yAxis: d.up1, lineStyle: { color: '#f59e0b', type: 'dotted' }, label: { formatter: '+1σ', color: '#f59e0b', fontSize: 9.5, distance: 3 } },
-            { yAxis: d.dn1, lineStyle: { color: '#38bdf8', type: 'dotted' }, label: { formatter: '-1σ', color: '#38bdf8', fontSize: 9.5, distance: 3 } },
+            { yAxis: d.up1, lineStyle: { color: 'rgba(217,119,6,0.45)', type: 'dotted', width: 1 }, label: { formatter: '+1σ', color: isDark ? '#fbbf24' : '#d97706', fontSize: 9.5, distance: 3 } },
+            { yAxis: d.dn1, lineStyle: { color: isDark ? 'rgba(90,137,209,0.45)' : 'rgba(66,115,189,0.45)', type: 'dotted', width: 1 }, label: { formatter: '-1σ', color: accentBlue, fontSize: 9.5, distance: 3 } },
           )
         }
         if (cfg.showMean !== false) {
-          lines.push({ yAxis: d.mean, lineStyle: { color: '#94a3b8', type: 'dashed' }, label: { formatter: L('Mean', '均值'), color: '#94a3b8', fontSize: 9.5, distance: 3 } })
+          lines.push({ yAxis: d.mean, lineStyle: { color: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.22)', type: 'dashed', width: 1 }, label: { formatter: L('Mean', '均值'), color: '#8e8e93', fontSize: 9.5, distance: 3 } })
         }
         return {
-          grid: { left: 10, right: 48, top: 18, bottom: 20, containLabel: true },
-          xAxis: { type: 'category', data: d.dates, axisLabel: { hideOverlap: true } },
-          yAxis: { type: 'value', scale: true, axisLabel: { formatter: fmtCompactAxis } },
+          grid: { left: 10, right: 44, top: 16, bottom: 18, containLabel: true },
+          xAxis: { type: 'category', data: d.dates, axisLabel: { hideOverlap: true, fontSize: 10 } },
+          yAxis: { type: 'value', scale: true, axisLabel: { formatter: fmtCompactAxis, fontSize: 10 } },
           series: [{
             name: titleLabel,
             type: 'line',
             smooth: true,
             showSymbol: false,
             data: d.values,
-            lineStyle: { width: 2.2, color: '#007aff' },
-            areaStyle: cfg.areaFill !== false ? { color: 'rgba(0,122,255,0.09)' } : undefined,
+            lineStyle: { width: 2.1, color: accentBlue },
+            itemStyle: { color: accentBlue },
+            areaStyle: cfg.areaFill !== false ? {
+              color: {
+                type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+                colorStops: [
+                  { offset: 0, color: isDark ? 'rgba(90,137,209,0.18)' : 'rgba(66,115,189,0.14)' },
+                  { offset: 1, color: isDark ? 'rgba(90,137,209,0.00)' : 'rgba(66,115,189,0.00)' },
+                ],
+              },
+            } : undefined,
             markLine: lines.length ? { symbol: 'none', silent: true, data: lines } : undefined,
           }],
         }
@@ -2945,41 +2777,148 @@ export const QuantWidget = {
       if (t === 'style_factor') {
         if (!d || !d.ok || !Array.isArray(d.items) || !d.items.length) return null
         if (styleView.value === 'rank') return null
+        const isDark = props.theme === 'dark'
+        const inkSub = isDark ? '#8f8f96' : '#66666d'
+        const inkMain = isDark ? '#ededed' : '#171717'
+        const ringCol = isDark ? 'rgba(237,237,237,0.08)' : 'rgba(23,23,23,0.08)'
+        const zeroCol = isDark ? 'rgba(237,237,237,0.22)' : 'rgba(23,23,23,0.20)'
+        const accentBlue = isDark ? '#5a89d1' : '#4273bd'
+        const accentTeal = isDark ? '#4cc38a' : '#0f9d58'
+        const accentSlate = isDark ? 'rgba(161,161,170,0.55)' : 'rgba(113,113,122,0.50)'
         const items = d.items
         if (styleView.value === 'radar') {
           const allVals = items.flatMap((x) => [x.r5, x.r20, x.r60])
-          const bound = Math.max(8, Math.ceil(Math.max(...allVals.map((v) => Math.abs(v))) / 5) * 5)
+          const bound = Math.max(6, Math.ceil(Math.max(...allVals.map((v) => Math.abs(Number(v) || 0))) / 4) * 4)
           return {
-            legend: { type: 'scroll', top: 2, left: 6, right: 6, textStyle: { fontSize: 10 } },
-            tooltip: { trigger: 'item' },
+            legend: {
+              bottom: 4,
+              left: 'center',
+              itemWidth: 12,
+              itemHeight: 3,
+              itemGap: 16,
+              icon: 'roundRect',
+              textStyle: { fontSize: 11, color: inkSub },
+              data: [L('20D Trend', '20D 主趋势'), L('5D Impulse', '5D 短期动能'), L('60D Base', '60D 中期基准')],
+            },
+            tooltip: {
+              trigger: 'item',
+              backgroundColor: isDark ? 'rgba(25,25,27,0.96)' : 'rgba(255,255,255,0.96)',
+              borderColor: isDark ? 'rgba(237,237,237,0.12)' : 'rgba(23,23,23,0.10)',
+              borderWidth: 1,
+              textStyle: { fontSize: 11.5, color: inkMain, fontFamily: 'SF Mono, JetBrains Mono, Consolas, sans-serif' },
+            },
             radar: {
-              center: ['50%', '56%'],
-              radius: boxH.value < 220 ? '54%' : '64%',
-              indicator: items.map((x) => ({ name: isEn.value ? translateTextToEn(x.style) : x.style, min: -bound, max: bound })),
-              axisName: { fontSize: 10 },
-              splitArea: { areaStyle: { color: ['transparent'] } },
+              shape: 'circle',
+              center: ['50%', '47%'],
+              radius: boxH.value < 220 ? '54%' : '65%',
+              splitNumber: 4,
+              indicator: items.map((x) => ({
+                name: isEn.value ? translateTextToEn(x.style) : x.style,
+                min: -bound,
+                max: bound,
+              })),
+              axisName: {
+                color: inkMain,
+                fontSize: 11,
+                fontWeight: 500,
+                padding: [2, 4],
+              },
+              axisNameGap: 10,
+              splitLine: { lineStyle: { color: [ringCol, zeroCol, ringCol, ringCol], width: [1, 1.1, 1, 1] } },
+              axisLine: { lineStyle: { color: ringCol, width: 1 } },
+              splitArea: { show: false },
             },
             series: [{
               type: 'radar',
-              symbolSize: 3.5,
+              symbol: 'circle',
+              symbolSize: 4,
               data: [
-                { name: L('5D', '5日'), value: items.map((x) => x.r5), lineStyle: { color: '#2563eb', width: 1.8 }, itemStyle: { color: '#2563eb' }, areaStyle: { color: 'rgba(37,99,235,0.10)' } },
-                { name: L('20D', '20日'), value: items.map((x) => x.r20), lineStyle: { color: '#0f9d58', width: 1.8 }, itemStyle: { color: '#0f9d58' }, areaStyle: { color: 'rgba(15,157,88,0.10)' } },
-                { name: L('60D', '60日'), value: items.map((x) => x.r60), lineStyle: { color: '#94a3b8', width: 1.4, type: 'dashed' }, itemStyle: { color: '#94a3b8' } },
+                {
+                  name: L('20D Trend', '20D 主趋势'),
+                  value: items.map((x) => x.r20),
+                  lineStyle: { color: accentBlue, width: 2.2 },
+                  itemStyle: { color: accentBlue, borderColor: isDark ? '#19191b' : '#ffffff', borderWidth: 1.2 },
+                  areaStyle: { color: isDark ? 'rgba(90,137,209,0.20)' : 'rgba(66,115,189,0.16)' },
+                },
+                {
+                  name: L('5D Impulse', '5D 短期动能'),
+                  value: items.map((x) => x.r5),
+                  lineStyle: { color: accentTeal, width: 1.5 },
+                  itemStyle: { color: accentTeal },
+                  areaStyle: { color: isDark ? 'rgba(76,195,138,0.08)' : 'rgba(15,157,88,0.06)' },
+                },
+                {
+                  name: L('60D Base', '60D 中期基准'),
+                  value: items.map((x) => x.r60),
+                  symbol: 'none',
+                  lineStyle: { color: accentSlate, width: 1.2, type: 'dashed' },
+                  itemStyle: { color: accentSlate },
+                  areaStyle: { color: 'transparent' },
+                },
               ],
             }],
           }
         }
+        // Horizontal sorted diverging momentum chart (20D bar + 5D dot impulse)
+        const sorted = items.slice().sort((a, b) => (Number(a.r20) || 0) - (Number(b.r20) || 0))
+        const names = sorted.map((x) => (isEn.value ? translateTextToEn(x.style) : x.style))
         return {
-          legend: { type: 'scroll', top: 2, left: 6, right: 6, textStyle: { fontSize: 10 } },
-          tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-          grid: { left: 8, right: 12, top: 28, bottom: 20, containLabel: true },
-          xAxis: { type: 'category', data: items.map((x) => (isEn.value ? translateTextToEn(x.style) : x.style)), axisLabel: { interval: 0, rotate: boxW.value < 360 ? 22 : 0, fontSize: 10 } },
-          yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
+          legend: {
+            bottom: 2,
+            left: 'center',
+            itemWidth: 10,
+            itemHeight: 6,
+            itemGap: 16,
+            textStyle: { fontSize: 11, color: inkSub },
+          },
+          tooltip: {
+            trigger: 'axis',
+            axisPointer: { type: 'shadow', shadowStyle: { color: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.025)' } },
+            backgroundColor: isDark ? 'rgba(25,25,27,0.96)' : 'rgba(255,255,255,0.96)',
+            borderColor: isDark ? 'rgba(237,237,237,0.12)' : 'rgba(23,23,23,0.10)',
+            borderWidth: 1,
+            textStyle: { fontSize: 11.5, color: inkMain },
+          },
+          grid: { left: 10, right: 20, top: 10, bottom: 28, containLabel: true },
+          xAxis: {
+            type: 'value',
+            axisLabel: { formatter: '{value}%', color: inkSub, fontSize: 10.5 },
+            splitLine: { lineStyle: { color: ringCol } },
+            axisLine: { show: false },
+          },
+          yAxis: {
+            type: 'category',
+            data: names,
+            axisLine: { lineStyle: { color: zeroCol } },
+            axisTick: { show: false },
+            axisLabel: { color: inkMain, fontSize: 11.5, fontWeight: 500 },
+          },
           series: [
-            { name: L('5D', '5日'), type: 'bar', barMaxWidth: 11, data: items.map((x) => x.r5), itemStyle: { color: '#2563eb', borderRadius: [2, 2, 0, 0] } },
-            { name: L('20D', '20日'), type: 'bar', barMaxWidth: 11, data: items.map((x) => x.r20), itemStyle: { color: '#0f9d58', borderRadius: [2, 2, 0, 0] } },
-            { name: L('60D', '60日'), type: 'bar', barMaxWidth: 11, data: items.map((x) => x.r60), itemStyle: { color: '#94a3b8', borderRadius: [2, 2, 0, 0] } },
+            {
+              name: L('20D', '20D 动量'),
+              type: 'bar',
+              barMaxWidth: 12,
+              data: sorted.map((x) => ({
+                value: x.r20,
+                itemStyle: {
+                  color: (Number(x.r20) || 0) >= 0 ? accentBlue : (isDark ? '#e5484d' : '#d92d20'),
+                  borderRadius: (Number(x.r20) || 0) >= 0 ? [0, 3, 3, 0] : [3, 0, 0, 3],
+                  opacity: 0.88,
+                },
+              })),
+            },
+            {
+              name: L('5D', '5D 动能'),
+              type: 'scatter',
+              symbolSize: 7,
+              z: 5,
+              data: sorted.map((x) => x.r5),
+              itemStyle: {
+                color: accentTeal,
+                borderColor: isDark ? '#19191b' : '#ffffff',
+                borderWidth: 1.5,
+              },
+            },
           ],
         }
       }
@@ -3080,7 +3019,7 @@ export const QuantWidget = {
       corrGroup, corrLimit, riskLimit, styleView, barcodeZoneFilter, divFilter, chokeMode, catalystFilter, ustRange,
       rawData, customRecord, customDescription, customLiveCode, customLiveStatusText, customLastError, liveRefreshing, refreshLiveCustom,
       computedOption, isCustomLightweight, watchlistSet, barcodeRows,
-      proKlineSummary, proKlineRedlines, klineOverlays, rebasedSummary, analogSummary, capitalFlowSummary, quadrantCounts, divRiskMeta, filteredDivergences,
+      proKlineSummary, proKlineRedlines, klineOverlays, rebasedSummary, analogSummary, capitalFlowSummary, quadrantCounts, divRiskMeta, filteredDivergences, divWarnCount, expandedDivId, toggleDivExpand,
       breadthStats, commodityTiles, rateSpreadMetrics, catalystData, styleRankBoard, liveWidgetThumbStore,
       SYMBOL_PRESETS, REBASED_GROUPS, FORMULA_PRESETS, FACTOR_PACKS, CORR_GROUPS,
       STAR_SVG, STAR_FILL_SVG, REFRESH_SVG, FIT_SVG, DOWNLOAD_SVG, INSIGHT_SVG, SPARKLE_SVG,
@@ -3108,7 +3047,7 @@ export const QuantWidget = {
           <span class="pk-price">{{ fmtSmallPrice(proKlineSummary.price) }}</span>
           <span class="pk-pct" :style="{ color: (proKlineSummary.pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(proKlineSummary.pct) }}</span>
         </span>
-        <span v-if="proKlineSummary && boxW >= 460" :class="['pk-rsi', 'ft-mono', proKlineSummary.stateCls]">{{ proKlineSummary.state }}</span>
+        <span v-if="proKlineSummary && boxW >= 480" :class="['pk-rsi', 'ft-mono', proKlineSummary.stateCls]">{{ proKlineSummary.state }}</span>
         <span class="o2-vsep"></span>
         <div class="o2-text-tabs">
           <button v-for="iv in ['1d','1w','1M']" :key="iv" type="button" :class="['o2-text-tab', interval === iv ? 'on' : '']" @click="onSetInterval(iv)">{{ iv.toUpperCase() }}</button>
@@ -3121,82 +3060,92 @@ export const QuantWidget = {
         </div>
       </div>
 
-      <div v-else-if="type === 'rebased_compare'" class="qw-ctrl">
-        <div class="qw-pills">
-          <button v-for="g in REBASED_GROUPS" :key="g.id" type="button" :class="['ft-chip', rebasedGroup === g.id ? 'on' : '']" @click="onSelectRebasedGroup(g.id)">{{ g.label }}</button>
-          <button type="button" :class="['ft-chip', rebasedGroup === 'custom' ? 'on' : '']" @click="onSelectRebasedGroup('custom')">自定义</button>
-        </div>
-        <div class="qw-pills" style="margin-left:auto">
-          <button v-for="lim in [30, 60, 90, 180]" :key="lim" type="button" :class="['ft-chip', rebasedLimit === lim ? 'on' : '']" @click="onSetRebasedLimit(lim)">{{ lim }}D</button>
-        </div>
-        <symbol-picker
-          v-if="rebasedGroup === 'custom'"
-          mode="add"
-          :watchlist="watchlist"
-          compact
-          width="116px"
-          placeholder="添加标的"
-          @pick="onAddCompareSymbol"
-          @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
-        />
-        <div v-if="rebasedSummary && boxW >= 330" class="qw-subbar">
-          <span>领跑 <b style="color:var(--up)">{{ rebasedSummary.leader.name }} {{ fmtPctTxt(rebasedSummary.leader.latest_pct) }}</b></span>
-          <span class="hint">·</span>
-          <span>首尾差 <b class="ft-mono">{{ rebasedSummary.spread }}%</b></span>
-        </div>
-        <div v-if="rebasedGroup === 'custom' && customCompareList.length" class="sp-tags" style="width:100%">
-          <span v-for="it in customCompareList" :key="it.secid" class="sp-tag">
-            <span>{{ it.name }}</span>
-            <button type="button" @click="onRemoveCompareSymbol(it.secid)" aria-label="移除">×</button>
+      <template v-else-if="type === 'rebased_compare'">
+        <div v-if="!headerLifted" class="qw-ctrl">
+          <select class="qw-inline-sel" :value="rebasedGroup" @change="onSelectRebasedGroup($event.target.value)">
+            <option v-for="g in REBASED_GROUPS" :key="g.id" :value="g.id">{{ g.label }}</option>
+            <option value="custom">自定义</option>
+          </select>
+          <div class="o2-text-tabs">
+            <button v-for="lim in [30, 60, 90, 180]" :key="lim" type="button" :class="['o2-text-tab', rebasedLimit === lim ? 'on' : '']" @click="onSetRebasedLimit(lim)">{{ lim }}D</button>
+          </div>
+          <span v-if="rebasedSummary && boxW >= 320" class="qw-inline-meta ft-mono">
+            <span>领跑 <b style="color:var(--up)">{{ rebasedSummary.leader.name }} {{ fmtPctTxt(rebasedSummary.leader.latest_pct) }}</b></span>
+            <span v-if="boxW >= 430" class="hint">· 差 {{ rebasedSummary.spread }}%</span>
           </span>
         </div>
-      </div>
+        <div v-else-if="rebasedSummary" class="sf-summary-strip ft-mono">
+          <span>领跑 <b style="color:var(--foreground)">{{ rebasedSummary.leader.name }}</b> <span :style="{ color: (rebasedSummary.leader.latest_pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(rebasedSummary.leader.latest_pct) }}</span></span>
+          <span v-if="rebasedSummary.laggard && rebasedSummary.laggard.name !== rebasedSummary.leader.name && boxW >= 320" class="hint">·</span>
+          <span v-if="rebasedSummary.laggard && rebasedSummary.laggard.name !== rebasedSummary.leader.name && boxW >= 320">落后 <b style="color:var(--foreground)">{{ rebasedSummary.laggard.name }}</b> <span :style="{ color: (rebasedSummary.laggard.latest_pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(rebasedSummary.laggard.latest_pct) }}</span></span>
+          <span v-if="boxW >= 260" class="hint" style="margin-left:auto">剪刀差 {{ rebasedSummary.spread }}%</span>
+        </div>
+        <div v-if="rebasedGroup === 'custom'" class="qw-ctrl qw-ctrl-custom-row">
+          <symbol-picker
+            mode="add"
+            :watchlist="watchlist"
+            compact
+            width="116px"
+            placeholder="添加标的"
+            @pick="onAddCompareSymbol"
+            @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
+          />
+          <div v-if="customCompareList.length" class="sp-tags">
+            <span v-for="it in customCompareList" :key="it.secid" class="sp-tag">
+              <span>{{ it.name }}</span>
+              <button type="button" @click="onRemoveCompareSymbol(it.secid)" aria-label="移除">×</button>
+            </span>
+          </div>
+        </div>
+      </template>
 
       <div v-else-if="type === 'ust_spread_dual'" class="qw-ctrl">
-        <div class="qw-pills">
+        <div class="o2-text-tabs">
           <button v-for="rg in ['6m','1y','2y','5y']" :key="rg" type="button"
-                  :class="['ft-chip', ustRange === rg ? 'on' : '']"
+                  :class="['o2-text-tab', ustRange === rg ? 'on' : '']"
                   @click="onSetUstRange(rg)">{{ rg.toUpperCase() }}</button>
         </div>
-        <div v-if="rawData && rawData.ok && rawData.latest" style="margin-left:auto;display:inline-flex;align-items:center;gap:8px" class="ft-mono">
-          <span v-if="rawData.latest.s10_2y != null" style="font-size:11px;font-weight:700"
-                :style="{ color: rawData.latest.s10_2y < 0 ? '#ef4444' : '#10b981' }">
-            10Y-2Y {{ rawData.latest.s10_2y >= 0 ? '+' : '' }}{{ Number(rawData.latest.s10_2y).toFixed(2) }}
+        <div v-if="rawData && rawData.ok && rawData.latest" class="qw-inline-meta ft-mono">
+          <span v-if="rawData.latest.s10_2y != null" style="font-weight:600"
+                :style="{ color: rawData.latest.s10_2y < 0 ? 'var(--down)' : 'var(--up)' }">
+            10Y−2Y {{ rawData.latest.s10_2y >= 0 ? '+' : '' }}{{ Number(rawData.latest.s10_2y).toFixed(2) }}
           </span>
-          <span v-if="rawData.latest.s10_3m != null" style="font-size:11px;font-weight:700"
-                :style="{ color: rawData.latest.s10_3m < 0 ? '#ef4444' : '#3b82f6' }">
-            10Y-3M {{ rawData.latest.s10_3m >= 0 ? '+' : '' }}{{ Number(rawData.latest.s10_3m).toFixed(2) }}
+          <span v-if="rawData.latest.s10_3m != null" style="font-weight:600"
+                :style="{ color: rawData.latest.s10_3m < 0 ? 'var(--down)' : 'var(--fin-tint)' }">
+            10Y−3M {{ rawData.latest.s10_3m >= 0 ? '+' : '' }}{{ Number(rawData.latest.s10_3m).toFixed(2) }}
           </span>
-          <span v-if="rawData.latest.y10 != null && boxW >= 360" class="hint" style="font-size:10.5px">
+          <span v-if="rawData.latest.y10 != null && boxW >= 380" class="hint">
             10Y {{ Number(rawData.latest.y10).toFixed(2) }}%
           </span>
         </div>
       </div>
 
-      <div v-else-if="type === 'formula_spread'" class="qw-ctrl">
-        <div class="qw-pills">
-          <button v-for="fp in FORMULA_PRESETS" :key="fp.id" type="button" :class="['ft-chip', formulaPreset === fp.id ? 'on' : '']" @click="onSelectFormulaPreset(fp.id)">{{ fp.label }}</button>
-          <button type="button" :class="['ft-chip', formulaPreset === 'custom' ? 'on' : '']" @click="onSelectFormulaPreset('custom')">自定义</button>
+      <template v-else-if="type === 'formula_spread'">
+        <div v-if="!headerLifted" class="qw-ctrl">
+          <select class="qw-inline-sel" :value="formulaPreset" @change="onSelectFormulaPreset($event.target.value)">
+            <option v-for="fp in FORMULA_PRESETS" :key="fp.id" :value="fp.id">{{ fp.label }}</option>
+            <option value="custom">自定义</option>
+          </select>
+          <div v-if="rawData && rawData.ok" class="qw-inline-meta ft-mono">
+            <span v-if="boxW >= 360" class="hint">现值 <b style="color:var(--foreground)">{{ rawData.latest }}</b></span>
+            <span v-if="rawData.zscore != null && boxW >= 300" class="hint">Z {{ rawData.zscore >= 0 ? '+' : '' }}{{ rawData.zscore }}σ</span>
+            <span style="font-weight:600" :style="{ color: barZoneColor(rawData.percentile) }">{{ rawData.percentile }}%分位</span>
+          </div>
         </div>
-        <div v-if="rawData && rawData.ok" style="margin-left:auto;display:inline-flex;align-items:center;gap:6px">
-          <span v-if="rawData.zscore != null && boxW >= 320" class="ft-mono hint" style="font-size:10.5px">
-            Z {{ rawData.zscore >= 0 ? '+' : '' }}{{ rawData.zscore }}σ
-          </span>
-          <span class="ft-mono" style="font-size:11px;font-weight:700" :style="{ color: barZoneColor(rawData.percentile) }">
-            {{ rawData.percentile }}% 分位
-          </span>
+        <div v-else-if="rawData && rawData.ok" class="sf-summary-strip ft-mono">
+          <span>现值 <b style="color:var(--foreground)">{{ rawData.latest }}</b></span>
+          <span v-if="rawData.mean != null && boxW >= 340" class="hint">· 均值 {{ Number(rawData.mean).toFixed(2) }}</span>
+          <span v-if="rawData.zscore != null && boxW >= 260" class="hint">· Z {{ rawData.zscore >= 0 ? '+' : '' }}{{ rawData.zscore }}σ</span>
+          <span style="margin-left:auto;font-weight:600" :style="{ color: barZoneColor(rawData.percentile) }">{{ rawData.percentile }}% 分位</span>
         </div>
-        <div v-if="rawData && rawData.ok && boxW >= 380 && formulaPreset !== 'custom'" class="qw-subbar">
-          <span class="ft-mono">现值 <b>{{ rawData.latest }}</b> · 均值 {{ rawData.mean }}</span>
-        </div>
-        <div v-if="formulaPreset === 'custom'" style="display:flex;align-items:center;gap:4px;width:100%;flex-wrap:wrap">
-          <symbol-picker v-model="formulaSecidA" :label="formulaNameA" :watchlist="watchlist" compact width="122px"
+        <div v-if="formulaPreset === 'custom'" class="qw-ctrl qw-ctrl-custom-row">
+          <symbol-picker v-model="formulaSecidA" :label="formulaNameA" :watchlist="watchlist" compact width="118px"
                          @pick="onPickFormulaA" @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
-          <button type="button" class="ft-chip on" @click="onToggleFormulaOp">{{ formulaOp === 'ratio' ? '÷ 比值' : '− 价差' }}</button>
-          <symbol-picker v-model="formulaSecidB" :label="formulaNameB" :watchlist="watchlist" compact width="122px"
+          <button type="button" class="o2-text-tab on" @click="onToggleFormulaOp">{{ formulaOp === 'ratio' ? '÷ 比值' : '− 价差' }}</button>
+          <symbol-picker v-model="formulaSecidB" :label="formulaNameB" :watchlist="watchlist" compact width="118px"
                          @pick="onPickFormulaB" @toggle-watchlist="(s) => $emit('toggle-watchlist', s)" />
         </div>
-      </div>
+      </template>
 
       <div v-else-if="type === 'analog_finder'" class="qw-ctrl">
         <symbol-picker
@@ -3204,17 +3153,16 @@ export const QuantWidget = {
           :label="(rawData && rawData.name) || secidName"
           :watchlist="watchlist"
           compact
-          width="130px"
+          width="124px"
           @pick="onPickMainSymbol"
           @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
         />
-        <span v-if="analogSummary" class="ft-mono" style="font-size:10.5px;margin-left:auto;white-space:nowrap"
-              :style="{ color: analogSummary.avg >= 0 ? 'var(--up)' : 'var(--down)', fontWeight: 700 }">
-          T+20均值 {{ fmtPctTxt(analogSummary.avg) }} · {{ analogSummary.upCnt }}/{{ analogSummary.total }}
+        <span v-if="analogSummary" class="qw-inline-meta ft-mono">
+          <span v-if="boxW >= 400" class="hint">最似 {{ analogSummary.top.period }} ({{ analogSummary.top.similarity }}%) ·</span>
+          <b :style="{ color: analogSummary.avg >= 0 ? 'var(--up)' : 'var(--down)' }">
+            T+20 {{ fmtPctTxt(analogSummary.avg) }} ({{ analogSummary.upCnt }}/{{ analogSummary.total }})
+          </b>
         </span>
-        <div v-if="analogSummary && boxW >= 360" class="qw-subbar">
-          <span class="hint">最似 {{ analogSummary.top.period }} · 相似度 {{ analogSummary.top.similarity }}%</span>
-        </div>
       </div>
 
       <div v-else-if="type === 'event_study'" class="qw-ctrl">
@@ -3223,94 +3171,99 @@ export const QuantWidget = {
           :label="(rawData && rawData.name) || secidName"
           :watchlist="watchlist"
           compact
-          width="120px"
+          width="112px"
           @pick="onPickMainSymbol"
           @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
         />
-        <div class="qw-pills">
-          <button v-for="pk in FACTOR_PACKS" :key="pk.id" type="button" :class="['ft-chip', factorPack === pk.id ? 'on' : '']" @click="onSelectFactorPack(pk.id)">{{ pk.label }}</button>
-        </div>
-        <div v-if="rawData && rawData.stats" class="qw-subbar ft-mono">
-          <span>样本 <b>{{ rawData.sample_count || 0 }}</b></span>
-          <span>T+5 <b :style="{ color: rawData.stats.t5.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ rawData.stats.t5.win_rate }}%</b></span>
-          <span>T+10 <b :style="{ color: rawData.stats.t10.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ rawData.stats.t10.win_rate }}% · {{ fmtPctTxt(rawData.stats.t10.avg) }}</b></span>
-          <span v-if="boxW >= 360">T+20 <b :style="{ color: rawData.stats.t20.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ rawData.stats.t20.win_rate }}%</b></span>
+        <select class="qw-inline-sel" :value="factorPack" @change="onSelectFactorPack($event.target.value)">
+          <option v-for="pk in FACTOR_PACKS" :key="pk.id" :value="pk.id">{{ pk.label }}</option>
+        </select>
+        <div v-if="rawData && rawData.stats" class="qw-inline-meta ft-mono">
+          <span class="hint">n={{ rawData.sample_count || 0 }}</span>
+          <span v-if="boxW >= 360">T+5 <b :style="{ color: rawData.stats.t5.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ rawData.stats.t5.win_rate }}%</b></span>
+          <span>T+10 <b :style="{ color: rawData.stats.t10.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ rawData.stats.t10.win_rate }}%</b></span>
         </div>
       </div>
 
       <div v-else-if="type === 'percentile_barcode'" class="qw-ctrl">
-        <div class="qw-pills">
+        <div class="o2-text-tabs">
           <button v-for="pm in [{id:'default',l:'全景'},{id:'watchlist',l:'自选'}]" :key="pm.id" type="button"
-                  :class="['ft-chip', ((config && config.poolMode) || 'default') === pm.id ? 'on' : '']"
+                  :class="['o2-text-tab', ((config && config.poolMode) || 'default') === pm.id ? 'on' : '']"
                   @click="emitConfig({ poolMode: pm.id })">{{ pm.l }}</button>
         </div>
-        <div class="qw-pills">
+        <span class="o2-vsep"></span>
+        <div class="o2-text-tabs">
           <button v-for="zf in [{id:'all',l:'全部'},{id:'hot',l:'高位'},{id:'ice',l:'低位'}]" :key="zf.id" type="button"
-                  :class="['ft-chip', barcodeZoneFilter === zf.id ? 'on' : '']"
+                  :class="['o2-text-tab', barcodeZoneFilter === zf.id ? 'on' : '']"
                   @click="barcodeZoneFilter = zf.id">{{ zf.l }}</button>
         </div>
-        <button type="button" class="ft-chip" style="margin-left:auto"
+        <button type="button" class="o2-text-tab" style="margin-left:auto"
                 @click="emitConfig({ sortOrder: (config && config.sortOrder) === 'asc' ? 'desc' : 'asc' })">
           {{ (config && config.sortOrder) === 'asc' ? '升序 ↑' : '降序 ↓' }}
         </button>
       </div>
 
       <div v-else-if="type === 'capital_flow'" class="qw-ctrl">
-        <div class="qw-pills">
+        <div class="o2-text-tabs">
           <button v-for="m in [{id:'both',l:'双向'},{id:'in',l:'净流入'},{id:'out',l:'净流出'}]" :key="m.id" type="button"
-                  :class="['ft-chip', ((config && config.flowMode) || 'both') === m.id ? 'on' : '']"
+                  :class="['o2-text-tab', ((config && config.flowMode) || 'both') === m.id ? 'on' : '']"
                   @click="emitConfig({ flowMode: m.id })">{{ m.l }}</button>
         </div>
-        <span v-if="capitalFlowSummary" class="ft-mono" style="margin-left:auto;font-size:10.5px;font-weight:700"
-              :style="{ color: capitalFlowSummary.net >= 0 ? 'var(--up)' : 'var(--down)' }">
+        <span v-if="capitalFlowSummary" class="qw-inline-meta ft-mono"
+              :style="{ color: capitalFlowSummary.net >= 0 ? 'var(--up)' : 'var(--down)', fontWeight: 600 }">
           合计 {{ capitalFlowSummary.net >= 0 ? '+' : '' }}{{ capitalFlowSummary.net }}亿
         </span>
       </div>
 
-      <div v-else-if="type === 'rotation_quadrant'" class="qw-ctrl">
-        <span class="ft-mono" style="font-size:10.5px;color:var(--up);font-weight:600">主线 {{ quadrantCounts.lead }}</span>
-        <span class="ft-mono" style="font-size:10.5px;color:var(--fin-tint);font-weight:600">潜伏 {{ quadrantCounts.lurk }}</span>
-        <span class="ft-mono" style="font-size:10.5px;color:#d97706;font-weight:600">背离 {{ quadrantCounts.trap }}</span>
-        <span class="ft-mono" style="font-size:10.5px;color:var(--down);font-weight:600">出清 {{ quadrantCounts.weak }}</span>
+      <div v-else-if="type === 'rotation_quadrant'" class="qw-ctrl qw-ctrl-micro">
+        <span class="ft-mono" style="color:var(--up)">主线 {{ quadrantCounts.lead }}</span>
+        <span class="ft-mono" style="color:var(--fin-tint)">潜伏 {{ quadrantCounts.lurk }}</span>
+        <span class="ft-mono" style="color:#d97706">背离 {{ quadrantCounts.trap }}</span>
+        <span class="ft-mono" style="color:var(--down)">出清 {{ quadrantCounts.weak }}</span>
       </div>
 
       <div v-else-if="type === 'chokepoint_watch'" class="qw-ctrl">
-        <div class="qw-pills">
-          <button type="button" :class="['ft-chip', chokeMode === 'split' ? 'on' : '']" @click="chokeMode = 'split'; emitConfig({ chokeMode: 'split' })">船型对比</button>
-          <button type="button" :class="['ft-chip', chokeMode === 'total' ? 'on' : '']" @click="chokeMode = 'total'; emitConfig({ chokeMode: 'total' })">总量排行</button>
+        <div class="o2-text-tabs">
+          <button type="button" :class="['o2-text-tab', chokeMode === 'split' ? 'on' : '']" @click="chokeMode = 'split'; emitConfig({ chokeMode: 'split' })">船型</button>
+          <button type="button" :class="['o2-text-tab', chokeMode === 'total' ? 'on' : '']" @click="chokeMode = 'total'; emitConfig({ chokeMode: 'total' })">总量</button>
         </div>
-        <span v-if="chokepoints && chokepoints.length" class="hint ft-mono" style="margin-left:auto;font-size:10px">
+        <span v-if="chokepoints && chokepoints.length" class="qw-inline-meta hint ft-mono">
           {{ chokepoints.length }} 要道 · {{ chokepoints.reduce((s, c) => s + (Number(c.n_total) || 0), 0) }} 艘/日
         </span>
       </div>
 
-      <div v-else-if="type === 'divergence_radar'" class="qw-ctrl qw-ctrl-thin">
+      <!-- Divergence Radar: flat telemetry header + quiet filter strip rendered cleanly inside body -->
+      <div v-else-if="type === 'divergence_radar'" class="div-filter-bar">
         <div class="o2-text-tabs">
-          <button v-for="df in [{id:'all',l:'全部'},{id:'struct',l:'结构'},{id:'intraday',l:'板块'},{id:'warn',l:'高危'}]" :key="df.id" type="button"
-                  :class="['o2-text-tab', divFilter === df.id ? 'on' : '']" @click="divFilter = df.id">{{ df.l }}</button>
-        </div>
-        <span v-if="divRiskMeta && divRiskMeta.asOf" class="hint ft-mono" style="margin-left:auto;margin-right:4px;font-size:10px"
-              :title="'数据对齐至最近开盘交易日 ' + divRiskMeta.asOf">
-          {{ divRiskMeta.asOf.slice(5) }}
-        </span>
-        <aui-tooltip title="重算跨市场风险">
-          <button type="button" class="ft-icon-btn" style="width:22px;height:22px;border-radius:5px"
-                  :disabled="loading" aria-label="刷新信号" @click="load(true)">
-            <span style="display:inline-flex;width:12px;height:12px" :style="loading ? 'animation:spin 1s linear infinite' : ''" v-html="REFRESH_SVG"></span>
+          <button v-for="df in [{id:'struct',l:'全球结构'},{id:'warn',l:'高危'},{id:'all',l:'全部'},{id:'intraday',l:'A股'}]" :key="df.id" type="button"
+                  :class="['o2-text-tab', divFilter === df.id ? 'on' : '']" @click="divFilter = df.id">
+            {{ df.l }}<span v-if="df.id === 'warn' && divWarnCount > 0" class="div-tab-cnt ft-mono">{{ divWarnCount }}</span>
           </button>
-        </aui-tooltip>
+        </div>
+        <div class="div-filter-r">
+          <span v-if="divRiskMeta && divRiskMeta.asOf" class="hint ft-mono" style="font-size:10.5px"
+                :title="'数据对齐至最近开盘交易日 ' + divRiskMeta.asOf">
+            {{ divRiskMeta.asOf.slice(5) }}
+          </span>
+          <aui-tooltip title="重算跨市场风险">
+            <button type="button" class="ft-ico-btn div-ref-btn"
+                    :disabled="loading" aria-label="刷新信号" @click="load(true)">
+              <span style="display:inline-flex;width:12px;height:12px" :style="loading ? 'animation:spin 1s linear infinite' : ''" v-html="REFRESH_SVG"></span>
+            </button>
+          </aui-tooltip>
+        </div>
       </div>
 
       <div v-else-if="type === 'corr_matrix'" class="qw-ctrl">
-        <div class="qw-pills">
-          <button v-for="cg in CORR_GROUPS" :key="cg.id" type="button" :class="['ft-chip', corrGroup === cg.id ? 'on' : '']" @click="onSelectCorrGroup(cg.id)">{{ cg.label }}</button>
+        <select class="qw-inline-sel" :value="corrGroup" @change="onSelectCorrGroup($event.target.value)">
+          <option v-for="cg in CORR_GROUPS" :key="cg.id" :value="cg.id">{{ cg.label }}</option>
+        </select>
+        <div class="o2-text-tabs">
+          <button v-for="lim in [30, 60, 120]" :key="lim" type="button" :class="['o2-text-tab', corrLimit === lim ? 'on' : '']" @click="onSetCorrLimit(lim)">{{ lim }}D</button>
         </div>
-        <div class="qw-pills" style="margin-left:auto">
-          <button v-for="lim in [30, 60, 120]" :key="lim" type="button" :class="['ft-chip', corrLimit === lim ? 'on' : '']" @click="onSetCorrLimit(lim)">{{ lim }}D</button>
-        </div>
-        <div v-if="rawData && rawData.ok && boxW >= 310" class="qw-subbar ft-mono">
-          <span>均值 |r|={{ rawData.avg_abs_corr }}</span>
-          <span v-if="rawData.best_hedge" style="color:var(--fin-tint)">· 对冲 {{ rawData.best_hedge.a }}/{{ rawData.best_hedge.b }} {{ rawData.best_hedge.corr }}</span>
+        <div v-if="rawData && rawData.ok && boxW >= 300" class="qw-inline-meta ft-mono hint">
+          <span>|r|={{ rawData.avg_abs_corr }}</span>
+          <span v-if="rawData.best_hedge && boxW >= 400" style="color:var(--fin-tint)">· {{ rawData.best_hedge.a }}/{{ rawData.best_hedge.b }} {{ rawData.best_hedge.corr }}</span>
         </div>
       </div>
 
@@ -3320,83 +3273,64 @@ export const QuantWidget = {
           :label="(rawData && rawData.name) || secidName"
           :watchlist="watchlist"
           compact
-          width="128px"
+          width="116px"
           @pick="onPickMainSymbol"
           @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
         />
-        <div class="qw-pills" style="margin-left:auto">
-          <button v-for="lim in [120, 240]" :key="lim" type="button" :class="['ft-chip', riskLimit === lim ? 'on' : '']" @click="onSetRiskLimit(lim)">{{ lim }}D</button>
-        </div>
-        <div v-if="rawData && rawData.ok" class="qw-kpi-strip">
-          <div class="qw-kpi-mini">
-            <span class="hint">年化波动</span>
-            <b class="ft-mono">{{ rawData.vol_ann }}%</b>
-          </div>
-          <div class="qw-kpi-mini">
-            <span class="hint">最大回撤</span>
-            <b class="ft-mono" style="color:var(--down)">{{ rawData.max_drawdown }}%</b>
-          </div>
-          <div class="qw-kpi-mini">
-            <span class="hint">当前回撤</span>
-            <b class="ft-mono" :style="{ color: rawData.current_drawdown < -5 ? 'var(--down)' : 'var(--foreground)' }">{{ rawData.current_drawdown }}%</b>
-          </div>
-          <div v-if="boxW >= 340" class="qw-kpi-mini">
-            <span class="hint">夏普 / VaR95</span>
-            <b class="ft-mono">{{ rawData.sharpe }} / {{ rawData.var_95 }}%</b>
-          </div>
-        </div>
-      </div>
-
-      <div v-else-if="type === 'style_factor'" class="qw-ctrl sf-ctrl">
         <div class="o2-text-tabs">
-          <button type="button" :class="['o2-text-tab', styleView === 'rank' ? 'on' : '']" @click="styleView = 'rank'; emitConfig({ styleView: 'rank' })">排行</button>
-          <button type="button" :class="['o2-text-tab', styleView === 'bar' ? 'on' : '']" @click="styleView = 'bar'; emitConfig({ styleView: 'bar' })">柱图</button>
-          <button type="button" :class="['o2-text-tab', styleView === 'radar' ? 'on' : '']" @click="styleView = 'radar'; emitConfig({ styleView: 'radar' })">雷达</button>
+          <button v-for="lim in [120, 240]" :key="lim" type="button" :class="['o2-text-tab', riskLimit === lim ? 'on' : '']" @click="onSetRiskLimit(lim)">{{ lim }}D</button>
         </div>
-        <div v-if="styleRankBoard.leader" class="sf-leader-wrap" title="近 20 个交易日领涨风格">
-          <span class="sf-leader-k">20D领跑</span>
-          <span class="sf-leader-name">{{ styleRankBoard.leader.style }}</span>
-          <span class="sf-leader-pct ft-mono" :style="{ color: styleRankBoard.leader.r20 >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(styleRankBoard.leader.r20) }}</span>
+        <div v-if="rawData && rawData.ok" class="qw-inline-meta ft-mono">
+          <span v-if="boxW >= 340" class="hint">波动 <b style="color:var(--foreground)">{{ rawData.vol_ann }}%</b></span>
+          <span>回撤 <b style="color:var(--down)">{{ rawData.max_drawdown }}%</b></span>
+          <span v-if="boxW >= 430" class="hint">夏普 <b style="color:var(--foreground)">{{ rawData.sharpe }}</b></span>
         </div>
       </div>
 
-      <div v-else-if="type === 'custom_echarts' && boxH >= 165" class="qw-ctrl qw-ctrl-thin">
+      <!-- Style Rotation Radar: controls lifted into card .ft-panel-head; only render quiet 24px summary line inside body -->
+      <div v-else-if="type === 'style_factor' && styleRankBoard.leader" class="sf-summary-strip ft-mono">
+        <span>领跑 <b style="color:var(--foreground)">{{ styleRankBoard.leader.style }}</b> <span :style="{ color: styleRankBoard.leader.r20 >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(styleRankBoard.leader.r20) }}</span></span>
+        <span class="hint">·</span>
+        <span v-if="styleRankBoard.laggard">落后 <b style="color:var(--foreground)">{{ styleRankBoard.laggard.style }}</b> <span :style="{ color: styleRankBoard.laggard.r20 >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(styleRankBoard.laggard.r20) }}</span></span>
+        <span v-if="boxW >= 340 && styleRankBoard.spread != null" class="hint" style="margin-left:auto">剪刀差 {{ styleRankBoard.spread.toFixed(1) }}%</span>
+      </div>
+
+      <!-- Custom ECharts: ZERO extra header bar at rest; hover-only subtle corner controls -->
+      <div v-if="type === 'custom_echarts'" :class="['qw-custom-float', (liveRefreshing || customLastError) ? 'is-visible' : '']">
         <span v-if="customLiveCode && (liveRefreshing || customLiveStatusText)"
               class="ft-mono"
               :title="customLastError ? ('上次刷新异常: ' + customLastError) : customLiveStatusText"
-              :style="{ fontSize: '11px', color: customLastError ? 'var(--down)' : '#16a34a', whiteSpace: 'nowrap', flex: 'none', fontWeight: 500 }">
+              :style="{ fontSize: '10.5px', color: customLastError ? 'var(--down)' : 'var(--up)', whiteSpace: 'nowrap', marginRight: '2px' }">
           {{ liveRefreshing ? '更新中…' : customLiveStatusText }}
         </span>
-        <div style="margin-left:auto;display:inline-flex;align-items:center;gap:4px;flex:none">
-          <aui-tooltip v-if="customLiveCode" title="刷新数据">
-            <button type="button" class="ft-icon-btn" style="width:22px;height:22px;border-radius:5px"
-                    :disabled="liveRefreshing" aria-label="刷新数据" @click="refreshLiveCustom(true)">
-              <span style="display:inline-flex;width:12px;height:12px"
-                    :style="liveRefreshing ? 'animation:spin 1s linear infinite' : ''"
-                    v-html="REFRESH_SVG"></span>
-            </button>
-          </aui-tooltip>
-          <aui-tooltip v-if="!isCustomLightweight" :title="(config && config.fitMode) === 'raw' ? '当前：原始尺寸（点击切为自适应）' : '当前：自适应（点击切为原始尺寸）'">
-            <button type="button" :class="['ft-icon-btn', (config && config.fitMode) !== 'raw' ? 'on' : '']"
-                    style="width:22px;height:22px;border-radius:5px"
-                    aria-label="切换自适应排版" @click="onToggleCustomFitMode">
-              <span style="display:inline-flex;width:12px;height:12px" v-html="FIT_SVG"></span>
-            </button>
-          </aui-tooltip>
-          <aui-tooltip v-if="boxW >= 240" title="下载 PNG">
-            <button type="button" class="ft-icon-btn" style="width:22px;height:22px;border-radius:5px"
-                    aria-label="下载 PNG" @click="onExportCustomPng">
-              <span style="display:inline-flex;width:12px;height:12px" v-html="DOWNLOAD_SVG"></span>
-            </button>
-          </aui-tooltip>
-          <aui-tooltip v-if="boxW >= 260" :title="L('AI Insight', 'AI 解读')">
-            <button type="button" class="ft-icon-btn" style="width:22px;height:22px;border-radius:5px"
-                    :aria-label="L('AI Insight', 'AI 解读')"
-                    @click="$emit('ask-ai', L('Provide a deep breakdown and strategy takeaway for chart: ', '请基于图表「') + ((customRecord && customRecord.title) || L('Custom Chart', '自定义图表')) + L('', '」做深度拆解与后续策略推演'))">
-              <span style="display:inline-flex;width:12px;height:12px" v-html="INSIGHT_SVG"></span>
-            </button>
-          </aui-tooltip>
-        </div>
+        <aui-tooltip v-if="customLiveCode" title="刷新数据">
+          <button type="button" class="ft-ico-btn" style="width:20px;height:20px"
+                  :disabled="liveRefreshing" aria-label="刷新数据" @click="refreshLiveCustom(true)">
+            <span style="display:inline-flex;width:12px;height:12px"
+                  :style="liveRefreshing ? 'animation:spin 1s linear infinite' : ''"
+                  v-html="REFRESH_SVG"></span>
+          </button>
+        </aui-tooltip>
+        <aui-tooltip v-if="!isCustomLightweight" :title="(config && config.fitMode) === 'raw' ? '切换自适应' : '切换原始尺寸'">
+          <button type="button" :class="['ft-ico-btn', (config && config.fitMode) !== 'raw' ? 'on' : '']"
+                  style="width:20px;height:20px"
+                  aria-label="切换自适应排版" @click="onToggleCustomFitMode">
+            <span style="display:inline-flex;width:12px;height:12px" v-html="FIT_SVG"></span>
+          </button>
+        </aui-tooltip>
+        <aui-tooltip title="下载 PNG">
+          <button type="button" class="ft-ico-btn" style="width:20px;height:20px"
+                  aria-label="下载 PNG" @click="onExportCustomPng">
+            <span style="display:inline-flex;width:12px;height:12px" v-html="DOWNLOAD_SVG"></span>
+          </button>
+        </aui-tooltip>
+        <aui-tooltip :title="L('AI Insight', 'AI 解读')">
+          <button type="button" class="ft-ico-btn" style="width:20px;height:20px"
+                  :aria-label="L('AI Insight', 'AI 解读')"
+                  @click="$emit('ask-ai', L('Provide a deep breakdown and strategy takeaway for chart: ', '请基于图表「') + ((customRecord && customRecord.title) || L('Custom Chart', '自定义图表')) + L('', '」做深度拆解与后续策略推演'))">
+            <span style="display:inline-flex;width:12px;height:12px" v-html="INSIGHT_SVG"></span>
+          </button>
+        </aui-tooltip>
       </div>
 
       <!-- 主体渲染区 -->
@@ -3426,47 +3360,65 @@ export const QuantWidget = {
         </div>
       </div>
 
-      <div v-else-if="type === 'divergence_radar'" class="qw-scroll" style="gap:7px;padding:7px 8px">
-        <div v-if="divRiskMeta && divRiskMeta.showMeter" :class="['div-meter', 'lvl-' + divRiskMeta.regimeLevel]">
-          <div class="div-meter-top">
-            <div class="div-meter-main">
-              <span class="div-meter-score ft-mono">{{ divRiskMeta.score }}</span>
-              <span :class="['div-meter-regime', divRiskMeta.regimeLevel]">{{ divRiskMeta.regime }}</span>
+      <div v-else-if="type === 'divergence_radar'" class="div-body">
+        <div v-if="divRiskMeta && divRiskMeta.showMeter" :class="['div-telemetry', 'lvl-' + divRiskMeta.regimeLevel]">
+          <div class="div-tel-top">
+            <div class="div-tel-score-wrap">
+              <span class="div-tel-score ft-mono">{{ divRiskMeta.score }}</span>
+              <span class="div-tel-denom ft-mono">/100</span>
+              <span :class="['div-tel-regime', divRiskMeta.regimeLevel]">{{ divRiskMeta.regime }}</span>
             </div>
-            <div class="div-meter-kpis ft-mono">
-              <span v-if="divRiskMeta.turbPct !== null" :title="'5D马氏湍流度 ' + divRiskMeta.turbVal + '（历史分位）'">湍流 {{ divRiskMeta.turbPct }}%</span>
-              <span v-if="divRiskMeta.turbPct !== null && divRiskMeta.arPct !== null" class="div-meter-sep">·</span>
-              <span v-if="divRiskMeta.arPct !== null" :title="'PCA前2宏观因子方差占比（跃升 ' + (divRiskMeta.arShift >= 0 ? '+' : '') + divRiskMeta.arShift.toFixed(2) + 'σ）'">耦合 {{ divRiskMeta.arPct }}%</span>
+            <div class="div-tel-metrics ft-mono">
+              <span v-if="divRiskMeta.turbPct !== null" :title="'5D马氏湍流度 ' + divRiskMeta.turbVal + '（历史分位）'">
+                湍流 <b>{{ divRiskMeta.turbPct }}%</b>
+              </span>
+              <span v-if="divRiskMeta.turbPct !== null && divRiskMeta.arPct !== null" class="div-tel-sep">·</span>
+              <span v-if="divRiskMeta.arPct !== null" :title="'PCA前2宏观因子方差占比（跃升 ' + (divRiskMeta.arShift >= 0 ? '+' : '') + divRiskMeta.arShift.toFixed(2) + 'σ）'">
+                耦合 <b>{{ divRiskMeta.arPct }}%</b>
+              </span>
             </div>
           </div>
-          <div class="div-meter-track">
-            <div class="div-meter-fill" :style="{ width: Math.max(4, Math.min(100, divRiskMeta.score)) + '%' }"></div>
+          <div class="div-tel-track">
+            <div class="div-tel-fill" :style="{ width: Math.max(3, Math.min(100, divRiskMeta.score)) + '%' }"></div>
           </div>
         </div>
-        <div v-if="!filteredDivergences.length" class="hint" style="padding:18px;text-align:center">{{ loading ? '正在计算多资产协方差与风险结构…' : '当前筛选下暂无预警信号' }}</div>
-        <div v-for="(al, idx) in filteredDivergences" :key="al.id || idx" :class="['div-sig-card', 'lvl-' + (al.level || 'info')]">
-          <div class="div-sig-head">
-            <div class="div-sig-tier1">{{ al.category || String(al.tag || '信号').split('·')[0] }}</div>
-            <div class="div-sig-head-r">
-              <span v-if="al.metric_badge" :class="['div-sig-metric', 'ft-mono', al.level || 'info']">{{ al.metric_badge }}</span>
-              <aui-tooltip title="AI 研判">
-                <button type="button" class="ft-icon-btn div-sig-ai" aria-label="AI 研判"
-                        @click.stop="$emit('ask-ai', (al.category || '') + '·' + (al.subtag || '') + '（' + (al.metric_badge || '') + ' ' + (al.horizon || '') + '）' + al.title + '：' + al.detail)">
-                  <span style="display:inline-flex;width:12px;height:12px" v-html="SPARKLE_SVG"></span>
-                </button>
-              </aui-tooltip>
+        <div class="div-list">
+          <div v-if="!filteredDivergences.length" class="hint" style="padding:24px 12px;text-align:center;font-size:11.5px">
+            {{ loading ? '正在计算多资产协方差与风险结构…' : '当前筛选下暂无预警信号' }}
+          </div>
+          <div v-for="(al, idx) in filteredDivergences"
+               :key="al.id || idx"
+               :class="['div-row', 'lvl-' + (al.level || 'info'), expandedDivId === String(al.id || idx) ? 'is-open' : '']"
+               @click="toggleDivExpand(al.id || idx)">
+            <div class="div-row-top">
+              <div class="div-row-id">
+                <span :class="['div-dot', al.level || 'info']"></span>
+                <span class="div-row-cat">{{ al.category || String(al.tag || '信号').split('·')[0] }}</span>
+                <span v-if="al.subtag || String(al.tag || '').includes('·')"
+                      :class="['div-row-subtag', al.level || 'info']">
+                  {{ al.subtag || String(al.tag || '').split('·')[1] }}
+                </span>
+              </div>
+              <div class="div-row-right">
+                <span v-if="al.metric_badge" :class="['div-row-metric', 'ft-mono', al.level || 'info']">{{ al.metric_badge }}</span>
+                <aui-tooltip title="AI 研判">
+                  <button type="button" class="ft-ico-btn div-row-ai" aria-label="AI 研判"
+                          @click.stop="$emit('ask-ai', (al.category || '') + '·' + (al.subtag || '') + '（' + (al.metric_badge || '') + ' ' + (al.horizon || '') + '）' + al.title + '：' + al.detail)">
+                    <span style="display:inline-flex;width:12px;height:12px" v-html="SPARKLE_SVG"></span>
+                  </button>
+                </aui-tooltip>
+              </div>
+            </div>
+            <div class="div-row-sub">
+              <span class="div-row-title">{{ al.title }}</span>
+              <span v-if="al.horizon || al.duration_label" class="div-row-meta ft-mono">
+                {{ [al.horizon, al.duration_label].filter(Boolean).join(' · ') }}
+              </span>
+            </div>
+            <div v-if="expandedDivId === String(al.id || idx) && al.detail" class="div-row-detail">
+              <p>{{ al.detail }}</p>
             </div>
           </div>
-          <div class="div-sig-tier2-row">
-            <span v-if="al.subtag || String(al.tag || '').includes('·')" :class="['div-sig-tier2', al.level || 'info']">
-              {{ al.subtag || String(al.tag || '').split('·')[1] }}
-            </span>
-            <span v-if="al.horizon || al.duration_label" class="div-sig-meta ft-mono">
-              {{ [al.horizon, al.duration_label].filter(Boolean).join(' · ') }}
-            </span>
-          </div>
-          <div class="div-sig-tier3">{{ al.title }}</div>
-          <div class="div-sig-tier4">{{ al.detail }}</div>
         </div>
       </div>
 
@@ -3662,26 +3614,6 @@ export const QuantWidget = {
           {{ loading ? L('Loading…', '加载中…') : L('No style rotation data', '暂无风格轮动数据') }}
         </div>
         <template v-else>
-          <div class="sf-kpi-strip">
-            <div class="sf-kpi-cell">
-              <span class="sf-kpi-lbl">最强风格</span>
-              <span class="sf-kpi-val">
-                <b>{{ styleRankBoard.leader.style }}</b>
-                <span class="ft-mono" :style="{ color: styleRankBoard.leader.r20 >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(styleRankBoard.leader.r20) }}</span>
-              </span>
-            </div>
-            <div class="sf-kpi-cell">
-              <span class="sf-kpi-lbl">最弱风格</span>
-              <span class="sf-kpi-val">
-                <b>{{ styleRankBoard.laggard.style }}</b>
-                <span class="ft-mono" :style="{ color: styleRankBoard.laggard.r20 >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(styleRankBoard.laggard.r20) }}</span>
-              </span>
-            </div>
-            <div class="sf-kpi-cell right">
-              <span class="sf-kpi-lbl">20D 剪刀差</span>
-              <span class="sf-kpi-val ft-mono"><b>{{ styleRankBoard.spread != null ? (styleRankBoard.spread.toFixed(2) + '%') : '-' }}</b></span>
-            </div>
-          </div>
           <div class="sf-table-head">
             <span class="sf-col-name">风格</span>
             <span v-if="boxW >= 340" class="sf-col-bar">20D 相对动量</span>
@@ -3692,9 +3624,8 @@ export const QuantWidget = {
           <div class="sf-rows">
             <div v-for="row in styleRankBoard.rows" :key="row.style" class="sf-row" @click="$emit('pick-symbol', row)">
               <div class="sf-col-name">
-                <span class="sf-rank ft-mono">{{ row.rank }}</span>
+                <span :class="['sf-dot', row.cueCls]"></span>
                 <span class="sf-style-name" :title="row.name || row.style">{{ row.style }}</span>
-                <span :class="['sf-cue', row.cueCls]">{{ row.cue }}</span>
               </div>
               <div v-if="boxW >= 340" class="sf-col-bar">
                 <div class="sf-div-track">
@@ -4726,6 +4657,7 @@ export const LazyChatVisual = {
     movers: { type: Object, default: () => ({}) },
     newsStatus: { type: Object, default: () => ({}) },
     newsItems: { type: Array, default: () => [] },
+    headerLifted: { type: Boolean, default: false },
   },
   emits: ['save-library', 'unsave-library', 'pin-dashboard', 'unpin-dashboard', 'open-settings', 'create-topic-board', 'pick-symbol', 'toggle-watchlist', 'edit-with-ai', 'visual-updated'],
   setup(props, { emit }) {
@@ -4821,7 +4753,7 @@ export const LazyChatVisual = {
       if (!props.visual || props.visual.mode !== 'echarts' || refreshing.value) return
       const code = String((overrideSpec ? overrideSpec.code : props.visual.code) || '').trim()
       if (!code) {
-        if (manual) message.info('当前图表未配置活数据脚本，可点击「⚙」设置或「✨」升级为实时图')
+        if (manual) message.info('当前图表未配置活数据脚本，可在菜单中打开「模块设置」或「用 AI 改造」升级为实时图')
         return
       }
       const params = overrideSpec ? (overrideSpec.params || {}) : (props.visual.params || {})
@@ -4994,57 +4926,62 @@ export const LazyChatVisual = {
       return fmtShortRunTime(props.visual && props.visual.lastRunAt)
     })
 
+    const cardMeta = computed(() => {
+      const m = props.visual && props.visual.option && props.visual.option._card
+      return (m && typeof m === 'object') ? m : null
+    })
+
+    const MORE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>'
+
+    const chatCardMenuItems = computed(() => {
+      const items = []
+      if (props.visual && props.visual.mode === 'echarts' && isLive.value) {
+        items.push({ key: 'refresh', label: refreshing.value ? '刷新中…' : '立即刷新' })
+      }
+      if (props.visual && props.visual.mode === 'echarts') {
+        items.push({ key: 'edit_ai', label: 'AI 原地改造' })
+      }
+      items.push({ key: 'settings', label: '模块设置' })
+      if (props.visual && props.visual.mode === 'echarts') {
+        items.push({ key: 'save', label: saved.value ? '取消收藏' : '收藏至模块库' })
+        items.push({ key: 'copy', label: copied.value ? '已复制图片' : '复制图表图片' })
+        items.push({ key: 'export', label: '下载 PNG' })
+      }
+      return items
+    })
+
+    function onChatCardMenu(ev) {
+      const k = ev && ev.key
+      if (k === 'refresh') refreshInChat(true)
+      else if (k === 'edit_ai') onEditWithAi()
+      else if (k === 'settings') onOpenSettings()
+      else if (k === 'save') onSaveLib()
+      else if (k === 'copy') onCopyPng()
+      else if (k === 'export') onExportPng()
+    }
+
     return {
-      wrapRef, innerRef, inView, snapshotUrl, bodyHeight, displayTitle, liveTimeText,
+      wrapRef, innerRef, inView, snapshotUrl, bodyHeight, displayTitle, liveTimeText, cardMeta,
       copied, saved, pinned, isLive, isLightweight, refreshing,
       onSaveLib, onPinBoard, onCopyPng, onExportPng,
       refreshInChat, onOpenSettings, onEditWithAi,
+      chatCardMenuItems, onChatCardMenu,
       STAR_SVG, STAR_FILL_SVG, COPY_SVG, CHECK_SVG, BOARD_ADD_SVG, DOWNLOAD_SVG,
-      REFRESH_SVG, SETTINGS_SVG, SPARKLE_SVG,
+      REFRESH_SVG, SETTINGS_SVG, SPARKLE_SVG, MORE_SVG,
     }
   },
   template: `
     <div ref="wrapRef" class="chat-vis-card">
       <div class="chat-vis-head">
-        <div style="display:flex;align-items:baseline;gap:8px;min-width:0;flex:1">
+        <div class="chat-vis-head-left">
           <b class="chat-vis-title" :title="visual.title">{{ displayTitle }}</b>
-          <span v-if="liveTimeText" class="ft-mono" style="flex:none;font-size:11px;font-weight:500;color:#16a34a">{{ liveTimeText }}</span>
+          <span v-if="cardMeta && cardMeta.kpi" class="chat-vis-kpi ft-mono">{{ cardMeta.kpi }}</span>
+          <span v-if="cardMeta && cardMeta.delta" class="chat-vis-delta ft-mono"
+                :style="{ color: String(cardMeta.delta).startsWith('-') ? 'var(--down)' : 'var(--up)' }">{{ cardMeta.delta }}</span>
+          <span v-if="cardMeta && cardMeta.note" class="chat-vis-note">{{ cardMeta.note }}</span>
+          <span v-else-if="liveTimeText" class="chat-vis-note ft-mono">{{ liveTimeText }}</span>
         </div>
         <div v-if="visual.mode !== 'topic_board'" class="chat-vis-actions">
-          <aui-tooltip v-if="visual.mode === 'echarts' && isLive" title="立即刷新">
-            <button type="button"
-                    :class="['chat-vis-ico-btn', refreshing ? 'is-active' : '']"
-                    :disabled="refreshing"
-                    aria-label="立即刷新"
-                    @click="refreshInChat(true)">
-              <span class="chat-vis-btn-ico" :style="refreshing ? 'animation:spin 1s linear infinite' : ''" v-html="REFRESH_SVG" aria-hidden="true"></span>
-            </button>
-          </aui-tooltip>
-          <aui-tooltip v-if="visual.mode === 'echarts'" title="用 AI 原地改造">
-            <button type="button"
-                    class="chat-vis-ico-btn"
-                    aria-label="用 AI 改造"
-                    @click="onEditWithAi">
-              <span class="chat-vis-btn-ico" v-html="SPARKLE_SVG" aria-hidden="true"></span>
-            </button>
-          </aui-tooltip>
-          <aui-tooltip title="模块设置">
-            <button type="button"
-                    class="chat-vis-ico-btn"
-                    aria-label="模块设置"
-                    @click="onOpenSettings">
-              <span class="chat-vis-btn-ico" v-html="SETTINGS_SVG" aria-hidden="true"></span>
-            </button>
-          </aui-tooltip>
-          <aui-tooltip v-if="visual.mode === 'echarts'" :title="saved ? '取消收藏' : '收藏至模块库'">
-            <button type="button"
-                    :class="['chat-vis-ico-btn', saved ? 'is-active' : '']"
-                    :aria-label="saved ? '取消收藏' : '收藏至模块库'"
-                    :aria-pressed="saved"
-                    @click="onSaveLib">
-              <span class="chat-vis-btn-ico" v-html="saved ? STAR_FILL_SVG : STAR_SVG" aria-hidden="true"></span>
-            </button>
-          </aui-tooltip>
           <aui-tooltip :title="pinned ? '取消添加到看板' : '添加至看板'">
             <button type="button"
                     :class="['chat-vis-ico-btn', pinned ? 'is-done' : '']"
@@ -5054,23 +4991,11 @@ export const LazyChatVisual = {
               <span class="chat-vis-btn-ico" v-html="pinned ? CHECK_SVG : BOARD_ADD_SVG" aria-hidden="true"></span>
             </button>
           </aui-tooltip>
-          <aui-tooltip v-if="visual.mode === 'echarts'" title="下载 PNG">
-            <button type="button"
-                    class="chat-vis-ico-btn"
-                    aria-label="下载 PNG"
-                    @click="onExportPng">
-              <span class="chat-vis-btn-ico" v-html="DOWNLOAD_SVG" aria-hidden="true"></span>
+          <aui-dropdown :items="chatCardMenuItems" @select="onChatCardMenu">
+            <button type="button" class="chat-vis-ico-btn" aria-label="更多操作" title="更多操作">
+              <span class="chat-vis-btn-ico" v-html="MORE_SVG" aria-hidden="true"></span>
             </button>
-          </aui-tooltip>
-          <button v-if="visual.mode === 'echarts'"
-                  type="button"
-                  :class="['chat-vis-copy-pill', copied ? 'is-done' : '']"
-                  :title="copied ? '已复制到剪贴板' : '复制图表到剪贴板'"
-                  aria-label="复制图表到剪贴板"
-                  @click="onCopyPng">
-            <span class="chat-vis-btn-ico" v-html="copied ? CHECK_SVG : COPY_SVG" aria-hidden="true"></span>
-            <span>{{ copied ? 'Copied' : 'Copy' }}</span>
-          </button>
+          </aui-dropdown>
         </div>
       </div>
 
@@ -5172,13 +5097,11 @@ export const WidgetGalleryModal = {
     })
 
     const CATEGORIES = [
-      { id: 'all', label: '全部' },
-      { id: 'kline', label: '走势与叠加' },
-      { id: 'macro', label: '宏观与固收' },
-      { id: 'flow', label: '资金与盘面' },
-      { id: 'factor', label: '因子与风控' },
-      { id: 'shipping', label: '商品与航运' },
-      { id: 'intel', label: '情报与催化' },
+      { id: 'all', label: '全部底座' },
+      { id: 'markets', label: '全球盘面' },
+      { id: 'macro', label: '宏观跨资产' },
+      { id: 'risk', label: '风险与组合' },
+      { id: 'intel', label: '情报决策' },
       { id: 'custom', label: '我的模块' },
       { id: 'studio', label: '新建 / 编辑' },
     ]

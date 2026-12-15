@@ -2458,7 +2458,7 @@ class NewsManager:
             self.store.record_feed_result(feed["id"], ok=False, error=err_msg[:300])
             return {"id": feed["id"], "ok": False, "error": err_msg[:300], "inserted": 0, "canonical_ids": [], "demoted_ids": [], "l1_deduped": 0}
 
-    def fetch_all(self, feed_id: str = "") -> dict:
+    def fetch_all(self, feed_id: str = "", tier: str = "all") -> dict:
         if not self._op_lock.acquire(blocking=False):
             return {"ok": True, "busy": True, "message": "正在抓取中"}
         self.fetching = True
@@ -2469,6 +2469,12 @@ class NewsManager:
                 targets = [f for f in feeds if f["id"] == feed_id]
             else:
                 now_ts = int(time.time())
+                wire_kws = (
+                    "reuters", "bloomberg", "cnbc", "wsj", "ft.com", "marketwatch",
+                    "jin10", "cls", "wallstreetcn", "eastmoney", "caixin", "tass",
+                    "nikkei", "forexlive", "zerohedge", "yahoo", "wire", "breaking",
+                    "快讯", "电报", "财经", "宏观", "央行",
+                )
                 targets = []
                 for f in feeds:
                     if not f.get("enabled"):
@@ -2479,7 +2485,26 @@ class NewsManager:
                         cooldown = min(6 * 3600, 900 * (2 ** min(fc - 3, 5)))
                         if (now_ts - last_f) < cooldown:
                             continue
+                    if tier == "wire":
+                        if last_f > 0 and (now_ts - last_f) < 95:
+                            continue
+                        hay = f"{f.get('name', '')} {f.get('url', '')} {f.get('category', '')}".lower()
+                        if not any(k in hay for k in wire_kws):
+                            continue
                     targets.append(f)
+                if tier == "wire" and not targets:
+                    # Fallback to up to 6 healthy enabled feeds if none match wire keywords
+                    for f in feeds:
+                        if not f.get("enabled"):
+                            continue
+                        last_f = int(f.get("last_fetch_at") or 0)
+                        if last_f > 0 and (now_ts - last_f) < 110:
+                            continue
+                        targets.append(f)
+                        if len(targets) >= 6:
+                            break
+                elif tier == "wire":
+                    targets = targets[:10]
             if not targets:
                 return {"ok": True, "feeds": 0, "inserted": 0, "errors": 0, "l1_deduped": 0, "l2_deduped": 0}
             results: list[dict] = []

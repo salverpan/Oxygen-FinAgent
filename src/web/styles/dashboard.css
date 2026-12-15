@@ -170,12 +170,12 @@
 .ft-panel.span-8 { grid-column: span 8; }
 .ft-panel.span-12 { grid-column: span 12; }
 .ft-panel-head {
-  flex: none; height: 28px; display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--muted);
+  flex: none; height: 36px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 12px; border-bottom: 1px solid var(--border); background: transparent;
 }
 .ft-panel-title {
   display: flex; align-items: center; gap: 6px; min-width: 0;
-  font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--foreground);
+  font-size: 13px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--foreground);
 }
 .ft-badge-sq {
   width: 14px; height: 14px; border-radius: 2px; flex: none;
@@ -372,7 +372,7 @@
 }
 .fg-item {
   position: absolute; left: 0; top: 0; display: flex; flex-direction: column;
-  background: var(--card); border: 1px solid var(--border); border-radius: 5px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px;
   overflow: hidden; container-type: inline-size;
   transition: transform .18s cubic-bezier(.22, 1, .36, 1),
               width .18s cubic-bezier(.22, 1, .36, 1),
@@ -524,30 +524,29 @@ body.is-splitting-h, body.is-splitting-h * { cursor: row-resize !important; user
 /* ============== 网格右上角『+』模块库入口、量化模块与对话内嵌可视化 ============== */
 .ft-dash-main, .mk-main { position: relative; }
 .fg-add-fab {
-  position: sticky; top: 6px; float: right; margin-right: 4px; margin-bottom: -34px;
-  z-index: 38; width: 32px; height: 32px; border-radius: 7px;
+  position: sticky; top: 8px; float: right; margin-right: 4px; margin-bottom: -34px;
+  z-index: 38; width: 32px; height: 32px; border-radius: 8px;
   border: 1px solid var(--primary); background: var(--primary); color: #fff;
   display: inline-grid; place-items: center; cursor: pointer;
-  box-shadow: 0 6px 18px rgba(59, 130, 246, 0.36);
-  transition: transform var(--aui-spring-press), box-shadow var(--aui-color), filter var(--aui-color), opacity var(--aui-fade);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+  transition: background-color 150ms ease, opacity 150ms ease;
 }
 @media (hover: hover) and (pointer: fine) {
   .fg-add-fab:hover {
-    filter: brightness(1.08);
-    box-shadow: 0 8px 24px rgba(59, 130, 246, 0.5);
+    opacity: 0.92;
   }
 }
-.fg-add-fab svg { width: 17px; height: 17px; }
+.fg-add-fab svg { width: 16px; height: 16px; }
 
 .qw-wrap { flex: 1; min-height: 0; width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 .qw-ctrl {
-  flex: none; display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
-  padding: 4px 8px; border-bottom: 1px solid var(--border); background: var(--background);
+  flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 4px 12px 6px; border-bottom: 0; background: transparent;
 }
-.qw-ctrl-thin { padding: 3px 8px; min-height: 24px; }
+.qw-ctrl-thin { padding: 4px 12px; min-height: 28px; }
 .qw-subbar {
-  width: 100%; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-  font-size: 10.5px; color: var(--muted-foreground); padding-top: 2px;
+  width: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 12px; color: var(--muted-foreground); padding-top: 2px;
 }
 .qw-kpi-strip {
   width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 5px;
@@ -756,12 +755,8 @@ body.is-splitting-h, body.is-splitting-h * { cursor: row-resize !important; user
 }
 @media (hover: hover) and (pointer: fine) {
   .wg-card:hover {
-    border-color: var(--primary);
-    transform: translateY(-2px);
-    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
-  }
-  .wg-card:hover .wg-thumb img {
-    transform: scale(1.05);
+    border-color: var(--input);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
   }
 }
 .wg-thumb img {
@@ -788,22 +783,41 @@ body.is-splitting-h, body.is-splitting-h * { cursor: row-resize !important; user
 .wg-studio-form { display: flex; flex-direction: column; gap: 10px; }
 .wg-studio-preview { display: flex; flex-direction: column; min-width: 0; }
 
-.chat-vis-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.chat-vis-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .chat-vis-card {
-  border: 1px solid var(--border); border-radius: 8px; background: var(--card);
+  border: 1px solid var(--border); border-radius: 12px; background: var(--card);
   overflow: hidden; display: flex; flex-direction: column;
 }
 .chat-vis-head {
-  padding: 7px 12px; border-bottom: 1px solid var(--border); background: var(--muted);
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: nowrap;
-  min-height: 38px;
+  padding: 8px 12px 4px; border-bottom: 0; background: transparent;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: nowrap;
+  min-height: 36px;
+}
+.chat-vis-head-left {
+  display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1; overflow: hidden;
 }
 .chat-vis-title {
-  flex: 0 1 auto; min-width: 0; font-size: 13px; font-weight: 600; color: var(--foreground);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: 0.01em;
+  flex: 0 1 auto; min-width: 0; font-size: 13px; font-weight: 500; color: var(--foreground);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chat-vis-kpi {
+  flex: none; font-size: 14px; font-weight: 600; color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+.chat-vis-delta {
+  flex: none; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums;
+}
+.chat-vis-note {
+  flex: 0 1 auto; font-size: 12px; color: var(--muted-foreground);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .chat-vis-actions {
-  display: inline-flex; align-items: center; gap: 2px; flex: none;
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  opacity: 0.42; transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.chat-vis-card:hover .chat-vis-actions,
+.chat-vis-card:focus-within .chat-vis-actions {
+  opacity: 1;
 }
 .chat-vis-copy-pill {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;

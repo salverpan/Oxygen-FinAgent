@@ -595,10 +595,11 @@ def start(cfg, db_path: str) -> dict:
     return {"ok": True, "running": True}
 
 
-def stop(cfg) -> dict:
-    cfg.data["embed_running"] = False
-    cfg.save()
+def stop(cfg=None) -> dict:
     _job_stop.set()
+    if cfg is not None:
+        cfg.data["embed_running"] = False
+        cfg.save()
     return {"ok": True, "running": False}
 
 
@@ -635,6 +636,8 @@ def _run_job(cfg, db_path: str) -> None:
             batch = pending[i:i + BATCH]
             try:
                 vecs = embed_texts(ch, [r[1] for r in batch], query=False)
+                if _job_stop.is_set() or not cfg.data.get("embed_running"):
+                    break
                 upsert_vecs(con, batch, vecs, ch["id"], ch["model"])
                 con.commit()
             except Exception as e:  # noqa: BLE001

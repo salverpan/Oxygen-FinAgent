@@ -32,7 +32,26 @@ export function useCoreShell(ctx) {
 
   const navTab = ref('ask')
 
+  const railHovered = ref(false)
+
+  const CHAT_SIDER_KEY = 'o2-chat-sider-open'
+  const chatSiderOpen = ref((() => {
+    try {
+      const raw = localStorage.getItem(CHAT_SIDER_KEY)
+      return raw == null ? true : raw !== '0'
+    } catch {
+      return true
+    }
+  })())
+
+  function toggleChatSider() {
+    chatSiderOpen.value = !chatSiderOpen.value
+    try { localStorage.setItem(CHAT_SIDER_KEY, chatSiderOpen.value ? '1' : '0') } catch {}
+  }
+
   const dashMarketsMode = ref(false)
+
+  const catalogViewMode = ref('files') // 'files' | 'search'
 
   const antdLocale = computed(() => (i18nStore.lang === 'zh' ? zhCN : enUS))
 
@@ -52,6 +71,10 @@ export function useCoreShell(ctx) {
       dashMarketsMode.value = true
       ctx.marketsAlive.value = true
       next = 'dashboard'
+    } else if (next === 'search') {
+      catalogViewMode.value = 'search'
+      if (ctx.catalogAlive) ctx.catalogAlive.value = true
+      next = 'catalog'
     }
     navTab.value = next
     if (tab.value === next) {
@@ -66,6 +89,12 @@ export function useCoreShell(ctx) {
       dashMarketsMode.value = true
       ctx.marketsAlive.value = true
       tab.value = 'dashboard'
+      return
+    }
+    if (v === 'search') {
+      catalogViewMode.value = 'search'
+      if (ctx.catalogAlive) ctx.catalogAlive.value = true
+      tab.value = 'catalog'
       return
     }
     if (navTab.value !== v) navTab.value = v
@@ -151,24 +180,24 @@ export function useCoreShell(ctx) {
     return {
       algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
       token: dark ? {
-        colorPrimary: '#3b82f6',
-        colorText: '#e5e7eb',
-        colorTextSecondary: '#94a3b8',
-        colorBorder: '#1e293b',
-        colorBgContainer: '#111827',
-        colorBgLayout: '#0b0f17',
-        borderRadius: 6,
+        colorPrimary: '#5a89d1',
+        colorText: '#ededed',
+        colorTextSecondary: '#8f8f96',
+        colorBorder: '#2a2a2e',
+        colorBgContainer: '#19191b',
+        colorBgLayout: '#141415',
+        borderRadius: 8,
         fontFamily: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", Inter, sans-serif',
         controlHeight: 36,
         controlHeightLG: 40,
       } : {
-        colorPrimary: '#1d4ed8',
-        colorText: '#020617',
-        colorTextSecondary: '#64748b',
-        colorBorder: '#e2e8f0',
+        colorPrimary: '#4273bd',
+        colorText: '#171717',
+        colorTextSecondary: '#66666d',
+        colorBorder: '#e5e5e7',
         colorBgContainer: '#ffffff',
         colorBgLayout: '#fafafa',
-        borderRadius: 6,
+        borderRadius: 8,
         fontFamily: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", Inter, sans-serif',
         controlHeight: 36,
         controlHeightLG: 40,
@@ -178,21 +207,34 @@ export function useCoreShell(ctx) {
 
   const navs = computed(() => {
     const list = [
-      { key: 'ask', label: L('Ask', '问答'), icon: ICO.ask },
+      { key: 'ask', label: L('Ask', '问答'), icon: ICO.ask, group: 'ai' },
     ]
     if (ctx.cfg.news_enabled) {
-      list.push({ key: 'dashboard', label: L('Dashboard', '看板'), icon: ICO.dashboard })
-      list.push({ key: 'backtest', label: L('Backtest', '回测'), icon: ICO.backtest })
-      list.push({ key: 'news', label: L('News', '新闻流'), icon: ICO.rss })
+      list.push({ key: 'dashboard', label: L('Dashboard', '看板'), icon: ICO.dashboard, group: 'research' })
+      list.push({ key: 'backtest', label: L('Backtest', '回测'), icon: ICO.backtest, group: 'research' })
+      list.push({ key: 'news', label: L('News', '新闻流'), icon: ICO.rss, group: 'research' })
     } else {
-      list.push({ key: 'backtest', label: L('Backtest', '回测'), icon: ICO.backtest })
+      list.push({ key: 'backtest', label: L('Backtest', '回测'), icon: ICO.backtest, group: 'research' })
     }
     list.push(
-      { key: 'browser', label: L('Browser', '浏览器'), icon: ICO.globe },
-      { key: 'search', label: L('Search', '检索'), icon: ICO.search },
-      { key: 'catalog', label: L('Library', '文件'), icon: ICO.catalog },
+      { key: 'browser', label: L('Browser', '浏览器'), icon: ICO.globe, group: 'workspace' },
+      { key: 'catalog', label: L('Library', '知识库'), icon: ICO.catalog, group: 'workspace' },
     )
     return list
+  })
+
+  const navGroups = computed(() => {
+    const order = ['ai', 'research', 'workspace']
+    return order
+      .map((g) => ({ key: g, items: navs.value.filter((n) => n.group === g) }))
+      .filter((g) => g.items.length)
+  })
+
+  const activeChatTitle = computed(() => {
+    const list = (ctx.allSessionChats && ctx.allSessionChats.value) || []
+    const curId = ctx.chatId && ctx.chatId.value
+    const found = list.find((c) => c && c.id === curId)
+    return (found && found.title) || L('New Chat', '新对话')
   })
 
   const RECENT_KEY = 'o2-recent-q'
@@ -231,7 +273,7 @@ export function useCoreShell(ctx) {
       backtest: L('Backtest', '回测'),
       news: L('News', '新闻流'),
       browser: L('Browser', '浏览器'),
-      catalog: L('Library', '文件'),
+      catalog: L('Library', '知识库'),
       settings: L('Settings', '设置'),
     }
     return map[tab.value] || 'O2'
@@ -405,7 +447,7 @@ export function useCoreShell(ctx) {
   }
 
   function focusActiveInput() {
-    if (tab.value === 'search') {
+    if (tab.value === 'catalog' && catalogViewMode.value === 'search') {
       searchInputEl.value && searchInputEl.value.focus && searchInputEl.value.focus()
       return
     }
@@ -495,8 +537,12 @@ export function useCoreShell(ctx) {
     }
     if (combo === getShortcutCombo('toggle_history')) {
       e.preventDefault()
-      if (ctx.histMode.value) ctx.closeHistManage()
-      else ctx.openHistBrowse()
+      if (tab.value !== 'ask') {
+        tab.value = 'ask'
+        chatSiderOpen.value = true
+      } else {
+        toggleChatSider()
+      }
     }
   }
 
@@ -512,7 +558,12 @@ export function useCoreShell(ctx) {
     pulseChunks,
     stats,
     dashMarketsMode,
+    catalogViewMode,
     navTab,
+    railHovered,
+    chatSiderOpen,
+    toggleChatSider,
+    activeChatTitle,
     switchNavTab,
     q,
     loading,
@@ -521,6 +572,7 @@ export function useCoreShell(ctx) {
     filters,
     theme,
     navs,
+    navGroups,
     recent,
     askExamples,
     pageTitle,

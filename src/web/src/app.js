@@ -31,7 +31,6 @@ import { SplitResizer } from './components/split_resizer.js'
 import { FreeGrid } from './components/free_grid.js'
 
 import { AppShellNav } from './views/app_shell_nav.js'
-import { SearchView } from './views/search_view.js'
 import { ChatView } from './views/chat_view.js'
 import { BrowserView } from './views/browser_view.js'
 import { DocsModals } from './views/docs_modals.js'
@@ -49,6 +48,7 @@ import { useAppBoot } from './composables/use_app_boot.js'
 
 // Lazy-loaded heavy domain views & visualization components (ESM code-split chunks)
 const DashboardView = defineAsyncComponent(() => import('./views/dashboard_view.js').then((m) => m.DashboardView))
+const GlobalCardBody = defineAsyncComponent(() => import('./views/global_cards.js').then((m) => m.GlobalCardBody))
 const NewsView = defineAsyncComponent(() => import('./views/news_view.js').then((m) => m.NewsView))
 const DocsView = defineAsyncComponent(() => import('./views/docs_view.js').then((m) => m.DocsView))
 const SettingsView = defineAsyncComponent(() => import('./views/settings_view.js').then((m) => m.SettingsView))
@@ -73,7 +73,6 @@ const App = {
   <div class="main">
     <div class="content" :class="['pane-' + tab, paneOn ? 'switching' : '']">
       <div class="pane-stage">
-        <search-view v-if="tab === 'search'" />
         <chat-view v-show="tab === 'ask'" />
         <browser-view v-if="tab === 'browser'" />
         <dashboard-view v-if="dashboardAlive" v-show="tab === 'dashboard'" />
@@ -148,10 +147,10 @@ registerAuiComponents(app)
 
 // Domain views & overlays
 app.component('app-shell-nav', AppShellNav)
-app.component('search-view', SearchView)
 app.component('chat-view', ChatView)
 app.component('browser-view', BrowserView)
 app.component('dashboard-view', DashboardView)
+app.component('global-card-body', GlobalCardBody)
 app.component('news-view', NewsView)
 app.component('docs-view', DocsView)
 app.component('settings-view', SettingsView)

@@ -26,9 +26,6 @@ export const DocsView = {
                         @click="refreshCatalogTree" v-html="ICO.reload"></button>
                 <button type="button" class="tree-tool-btn" title="全部展开 / 全部收起"
                         @click="toggleExpandCollapseAll" v-html="ICO.collapseAll"></button>
-                <button type="button" class="tree-tool-btn" style="color:var(--down)" title="清空知识库（仅清本软件内记录，不删外部原文件）"
-                        :disabled="!stats.docs && !(facets.projects || []).length"
-                        @click="confirmClearKnowledgeBase" v-html="ICO.trash"></button>
               </div>
             </div>
             <div class="cat-tree-scroll">
@@ -104,9 +101,17 @@ export const DocsView = {
             </div>
           </aside>
 
-          <!-- 右侧：主视图（顶部路径工具栏 + 文件性质透视胶囊 + 多态/动态分列表格） -->
+          <!-- 右侧：主视图（统一路径工具栏 + 文件列表 / 全文切片检索双视图） -->
           <div class="cat-main-pane">
             <div class="cat-toolbar">
+              <div class="cat-mode-seg" role="tablist" aria-label="知识库视图">
+                <button type="button" role="tab" :aria-selected="catalogViewMode !== 'search'"
+                        :class="['cat-mode-btn', catalogViewMode !== 'search' ? 'on' : '']"
+                        @click="catalogViewMode = 'files'">文件列表</button>
+                <button type="button" role="tab" :aria-selected="catalogViewMode === 'search'"
+                        :class="['cat-mode-btn', catalogViewMode === 'search' ? 'on' : '']"
+                        @click="catalogViewMode = 'search'; filters.project = catProject || undefined; if ((q || '').trim()) doSearch()">全文检索</button>
+              </div>
               <div class="cat-breadcrumb">
                 <span :class="catProject ? 'cat-bc-crumb' : 'cat-bc-cur'" @click="selectTreeScope('', '')">全部项目</span>
                 <template v-if="catProject">
@@ -118,19 +123,28 @@ export const DocsView = {
                   <span class="cat-bc-cur">{{ catFolder }}</span>
                 </template>
               </div>
-              <span class="hint">{{ filteredDocs.length }} 份文件</span>
+              <span v-if="catalogViewMode !== 'search'" class="hint">{{ filteredDocs.length }} 份文件</span>
               <span class="spacer"></span>
-              <a-input v-model:value="catQuery" allow-clear placeholder="筛选标题、文号、属性或摘要…"
-                       class="cat-search-input" />
-              <aui-tooltip v-if="catProject" title="按主题与性质自动归入子文件夹">
-                <a-button :loading="organizing" @click="organizeCurrentProject">
-                  智能归档
-                </a-button>
-              </aui-tooltip>
-              <input ref="folderUploadInput" type="file" webkitdirectory directory multiple
-                     style="display:none" @change="onFolderInputPicked" />
-              <a-button class="cat-action-btn" @click="triggerFolderUpload">导入文件夹</a-button>
-              <a-button class="cat-action-btn" type="primary" @click="openIngest()">导入文件</a-button>
+              <template v-if="catalogViewMode === 'search'">
+                <a-input ref="searchInputEl" v-model:value="q" allow-clear
+                         placeholder="搜索条文、标题、文号、表格或图纸…"
+                         class="cat-search-input cat-fulltext-input"
+                         @keydown="onSearchKeydown" />
+                <a-button type="primary" :loading="loading" @click="doSearch">搜索</a-button>
+              </template>
+              <template v-else>
+                <a-input v-model:value="catQuery" allow-clear placeholder="筛选标题、文号、属性或摘要…"
+                         class="cat-search-input" />
+                <aui-tooltip v-if="catProject" title="按主题与性质自动归入子文件夹">
+                  <a-button :loading="organizing" @click="organizeCurrentProject">
+                    按主题归档
+                  </a-button>
+                </aui-tooltip>
+                <input ref="folderUploadInput" type="file" webkitdirectory directory multiple
+                       style="display:none" @change="onFolderInputPicked" />
+                <a-button class="cat-action-btn" @click="triggerFolderUpload">导入文件夹</a-button>
+                <a-button class="cat-action-btn" type="primary" @click="openIngest()">导入文件</a-button>
+              </template>
             </div>
 
             <!-- 批量导入紧凑状态条（<a-alert> 风格，支持随时停止 / 断点续传） -->
@@ -174,6 +188,73 @@ export const DocsView = {
               </template>
             </a-alert>
 
+            <!-- 全文切片检索视图（左侧目录树直接作为项目检索作用域） -->
+            <template v-if="catalogViewMode === 'search'">
+              <div class="cat-search-filters">
+                <a-select v-model:value="filters.doc_type" placeholder="文件性质" allow-clear
+                          size="small" style="width:124px" @change="doSearch">
+                  <a-select-option v-for="t in DOC_TYPE_SPECS" :key="t.id" :value="t.id">{{ t.label }}</a-select-option>
+                </a-select>
+                <a-select v-model:value="filters.chunk_type" placeholder="内容块" allow-clear
+                          size="small" style="width:112px" @change="doSearch">
+                  <a-select-option value="text">正文条文</a-select-option>
+                  <a-select-option value="table">数据表格</a-select-option>
+                  <a-select-option value="image">图表索引</a-select-option>
+                </a-select>
+                <a-select v-model:value="filters.dept" placeholder="全部部门" allow-clear
+                          size="small" style="width:132px" @change="doSearch">
+                  <a-select-option v-for="d in facets.depts" :key="d" :value="d">{{ d }}</a-select-option>
+                </a-select>
+                <a-select v-model:value="filters.status" placeholder="效力状态" allow-clear
+                          size="small" style="width:108px" @change="doSearch">
+                  <a-select-option v-for="s in facets.statuses" :key="s" :value="s">{{ s }}</a-select-option>
+                </a-select>
+                <span class="spacer"></span>
+                <span class="hint ft-mono" v-if="results.length">{{ results.length }} 条匹配切片</span>
+                <span class="hint" v-else-if="searched && !loading">无匹配结果</span>
+              </div>
+
+              <div class="cat-search-scroll">
+                <div class="chips" v-if="recent.length && !(q || '').trim()" style="margin-bottom:12px">
+                  <button type="button" class="chip" v-for="ex in recent" :key="ex" @click="pickExample(ex)">{{ ex }}</button>
+                </div>
+                <a-spin :spinning="loading">
+                  <div class="results">
+                    <div v-for="(r, i) in results" :key="r.chunk_id" class="hit" role="button" tabindex="0"
+                         :style="blockDelay(i)" @click="openDoc(r.doc_id, r.chunk_id)" @keydown.enter.prevent="openDoc(r.doc_id, r.chunk_id)">
+                      <div class="hit-head">
+                        <div class="hit-tags">
+                          <a-tag :color="docTypeColor(r.doc_type)">{{ docTypeLabel(r.doc_type) }}</a-tag>
+                          <a-tag>{{ r.project }}{{ r.folder ? ' / ' + r.folder : (r.dept ? ' / ' + r.dept : '') }}</a-tag>
+                          <span v-if="r.chunk_type === 'table'" class="chunk-type-badge table">表格切片</span>
+                          <span v-else-if="r.chunk_type === 'image'" class="chunk-type-badge image">视觉索引</span>
+                          <span class="docno" v-if="r.doc_no">{{ r.doc_no }}</span>
+                          <a-tag v-if="r.status && r.status !== '现行'" color="orange">{{ r.status }}</a-tag>
+                        </div>
+                        <span class="loc">
+                          <span v-if="r.article">{{ r.article }}</span>
+                          <span v-if="r.page_start"> · 第 {{ r.page_start }} 页</span>
+                        </span>
+                      </div>
+                      <div class="hit-title">{{ r.title }}</div>
+                      <div class="poly-pills" v-if="recordPills(r).length">
+                        <span v-for="(p, pi) in recordPills(r)" :key="pi" class="poly-pill">
+                          <span class="poly-pill-k">{{ p.k }}:</span>
+                          <span class="poly-pill-v">{{ p.v }}</span>
+                        </span>
+                      </div>
+                      <div class="hit-body" v-html="r.snippet"></div>
+                      <div class="hit-open">打开原文定位</div>
+                    </div>
+                    <o2-empty v-if="!loading && searched && !results.length" description="没有找到匹配内容" />
+                    <o2-empty v-else-if="!loading && !searched && !results.length" description="输入关键词检索条文、表格表头或图纸索引" />
+                  </div>
+                </a-spin>
+              </div>
+            </template>
+
+            <!-- 文件列表视图（文件性质透视胶囊 + 多态分列表格） -->
+            <template v-else>
             <!-- 文件性质透视胶囊：混合视图使用多态属性列，选中单一性质时展开专属分列 -->
             <aui-highlight class="aui-hl-cap-surface" mode="parent" container-class-name="type-capsules"
                            :model-value="catDocType || '__all__'" :controlled-items="true" :click="false">
@@ -263,6 +344,7 @@ export const DocsView = {
                 </template>
               </a-table>
             </div>
+            </template>
           </div>
         </div>
 `,
