@@ -558,15 +558,18 @@ export const ChatView = {
                         <input v-model="modelQuery" :placeholder="L('Search models…', '搜索模型')" />
                       </div>
                       <div class="model-sub-scroll">
-                        <template v-for="g in groupedModels" :key="g.id">
-                          <div class="mp-group">{{ g.name }}</div>
+                        <div v-for="g in groupedModels" :key="g.id" class="mp-group-block">
+                          <div class="mp-group">
+                            <span class="mp-group-name">{{ g.name }}</span>
+                            <span class="mp-group-cnt">{{ g.models.length }}</span>
+                          </div>
                           <button type="button" v-for="m in g.models" :key="g.id + ':' + m.id"
-                                  :class="['mp-item', cfg.provider_id === g.id && cfg.model === m.id ? 'picked' : '']"
+                                  :class="['mp-item', 'mp-model-item', cfg.provider_id === g.id && cfg.model === m.id ? 'picked' : '']"
                                   @click="setChatModel(g.id, m.id)">
-                            <span>{{ m.label }}</span>
+                            <span class="mp-item-lbl">{{ m.label }}</span>
                             <span v-if="cfg.provider_id === g.id && cfg.model === m.id" class="mp-check" v-html="ICO.check"></span>
                           </button>
-                        </template>
+                        </div>
                       </div>
                     </aui-menu-pop>
                   </aui-menu-pop>

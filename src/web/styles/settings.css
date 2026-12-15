@@ -460,9 +460,6 @@ html[data-theme="dark"] .oc-kbd-recording {
   border: 0; background: transparent; color: var(--muted-foreground); cursor: pointer; font-size: 13px;
 }
 .model-row-del:hover { color: #b91c1c; }
-.mp-group {
-  font-size: 11px; color: #94a3b8; padding: 8px 12px 4px; letter-spacing: .02em;
-}
 .provider-modal .ant-form-item:last-child { margin-bottom: 4px; }
 .settings-card {
   background: var(--card); border: 1px solid var(--border);

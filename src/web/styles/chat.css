@@ -614,10 +614,61 @@ html[data-theme="dark"] .chat-tb-btn.bw-toggle-btn.waiting-human {
 .mp-search-ico svg { width: 14px; height: 14px; display: block; }
 .mp-search input {
   border: 0; outline: 0; flex: 1; min-width: 0; font-size: 13px; background: transparent;
+  color: #0f172a;
 }
-.mp-item.picked { background: #f1f5f9; }
-.mp-check { width: 16px; height: 16px; color: #0f172a; flex: none; }
-.mp-check svg { width: 16px; height: 16px; display: block; }
+.mp-group-block {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.mp-group-block + .mp-group-block {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #f1f5f9;
+}
+.mp-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+  padding: 4px 10px 4px;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+.mp-group-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mp-group-cnt {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.mp-model-item {
+  padding: 7px 10px 7px 18px;
+  font-size: 13px;
+  line-height: 1.35;
+  border-radius: 7px;
+}
+.mp-item-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.mp-item.picked {
+  background: rgba(66, 115, 189, 0.09);
+  color: #4273bd;
+  font-weight: 500;
+}
+.mp-check { width: 15px; height: 15px; color: currentColor; flex: none; }
+.mp-check svg { width: 15px; height: 15px; display: block; }
 .msg-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .msg-file {
   display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis;
