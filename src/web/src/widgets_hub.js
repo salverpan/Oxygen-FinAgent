@@ -4959,8 +4959,6 @@ export const LazyChatVisual = {
       }
       items.push({ key: 'settings', label: '模块设置' })
       if (props.visual && props.visual.mode === 'echarts') {
-        items.push({ key: 'save', label: saved.value ? '取消收藏' : '收藏至模块库' })
-        items.push({ key: 'copy', label: copied.value ? '已复制图片' : '复制图表图片' })
         items.push({ key: 'export', label: '下载 PNG' })
       }
       return items
@@ -4998,6 +4996,23 @@ export const LazyChatVisual = {
           <span v-else-if="liveTimeText" class="chat-vis-note ft-mono">{{ liveTimeText }}</span>
         </div>
         <div v-if="visual.mode !== 'topic_board'" class="chat-vis-actions">
+          <aui-tooltip v-if="visual.mode === 'echarts'" :title="copied ? '已复制图片' : '复制图片'">
+            <button type="button"
+                    :class="['chat-vis-ico-btn', copied ? 'is-done' : '']"
+                    :aria-label="copied ? '已复制图片' : '复制图片'"
+                    @click="onCopyPng">
+              <span class="chat-vis-btn-ico" v-html="copied ? CHECK_SVG : COPY_SVG" aria-hidden="true"></span>
+            </button>
+          </aui-tooltip>
+          <aui-tooltip v-if="visual.mode === 'echarts'" :title="saved ? '取消收藏' : '收藏至模块库'">
+            <button type="button"
+                    :class="['chat-vis-ico-btn', saved ? 'is-active' : '']"
+                    :aria-label="saved ? '取消收藏' : '收藏至模块库'"
+                    :aria-pressed="saved"
+                    @click="onSaveLib">
+              <span class="chat-vis-btn-ico" v-html="saved ? STAR_FILL_SVG : STAR_SVG" aria-hidden="true"></span>
+            </button>
+          </aui-tooltip>
           <aui-tooltip :title="pinned ? '取消添加到看板' : '添加至看板'">
             <button type="button"
                     :class="['chat-vis-ico-btn', pinned ? 'is-done' : '']"
