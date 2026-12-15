@@ -13,12 +13,14 @@ from __future__ import annotations
 import concurrent.futures
 import csv
 import datetime
+import http.cookiejar
 import io
 import json
 import math
 import sqlite3
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -50,6 +52,97 @@ def _http_get_text(url: str, *, proxy_url: str = "", timeout: float = 8.0) -> st
 def _http_get_json(url: str, *, proxy_url: str = "", timeout: float = 8.0) -> Any:
     txt = _http_get_text(url, proxy_url=proxy_url, timeout=timeout)
     return json.loads(txt)
+
+
+# ── Yahoo Finance Cookie + Crumb Session (required for v10/quoteSummary) ─────
+_YAHOO_CRUMB_LOCK = threading.Lock()
+_YAHOO_CRUMB_SESSIONS: dict[str, tuple[urllib.request.OpenerDirector, str, float]] = {}
+
+
+def _get_yahoo_crumb_session(
+    proxy_url: str = "",
+    *,
+    force_refresh: bool = False,
+    timeout: float = 7.0,
+) -> tuple[urllib.request.OpenerDirector, str] | tuple[None, None]:
+    key = proxy_url or "__direct__"
+    now = time.time()
+    if not force_refresh:
+        with _YAHOO_CRUMB_LOCK:
+            cached = _YAHOO_CRUMB_SESSIONS.get(key)
+            if cached and now < cached[2]:
+                return cached[0], cached[1]
+
+    with _YAHOO_CRUMB_LOCK:
+        if not force_refresh:
+            cached = _YAHOO_CRUMB_SESSIONS.get(key)
+            if cached and time.time() < cached[2]:
+                return cached[0], cached[1]
+
+        handlers: list[Any] = [urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())]
+        if proxy_url:
+            handlers.append(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+        opener = urllib.request.build_opener(*handlers)
+        opener.addheaders = [
+            ("User-Agent", _UA),
+            ("Accept", "application/json,text/plain,*/*"),
+            ("Accept-Language", "en-US,en;q=0.9"),
+        ]
+        # Step 1: seed Yahoo A3 consent cookie (fc.yahoo.com intentionally returns 404 with Set-Cookie)
+        try:
+            opener.open("https://fc.yahoo.com", timeout=timeout).read()
+        except urllib.error.HTTPError:
+            pass
+        except Exception:
+            pass
+
+        # Step 2: fetch crumb token bound to the cookie jar
+        crumb = ""
+        for host in ("query2.finance.yahoo.com", "query1.finance.yahoo.com"):
+            try:
+                with opener.open(f"https://{host}/v1/test/getcrumb", timeout=timeout) as resp:
+                    cand = resp.read().decode("utf-8", "replace").strip()
+                    if cand and "<html" not in cand.lower():
+                        crumb = cand
+                        break
+            except Exception:
+                continue
+
+        if not crumb:
+            return None, None
+        _YAHOO_CRUMB_SESSIONS[key] = (opener, crumb, time.time() + 2700.0)
+        return opener, crumb
+
+
+def _yahoo_quote_summary(
+    symbol: str,
+    modules: str,
+    *,
+    proxy_url: str = "",
+    timeout: float = 7.5,
+) -> dict[str, Any] | None:
+    sym_q = urllib.parse.quote(symbol)
+    for attempt in range(2):
+        opener, crumb = _get_yahoo_crumb_session(proxy_url, force_refresh=(attempt == 1), timeout=timeout)
+        if not opener or not crumb:
+            return None
+        crumb_q = urllib.parse.quote(crumb)
+        need_refresh = False
+        for host in ("query2.finance.yahoo.com", "query1.finance.yahoo.com"):
+            u = f"https://{host}/v10/finance/quoteSummary/{sym_q}?modules={modules}&crumb={crumb_q}"
+            try:
+                with opener.open(u, timeout=timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8", "replace"))
+            except urllib.error.HTTPError as he:
+                if he.code in (401, 403):
+                    need_refresh = True
+                    break
+                continue
+            except Exception:
+                continue
+        if not need_refresh:
+            break
+    return None
 
 
 def _fnum(v: Any) -> float | None:
@@ -182,7 +275,12 @@ def _to_yahoo_symbol(secid: str) -> str:
     if s.startswith("105.") or s.startswith("106.") or s.startswith("107."):
         return s.split(".", 1)[1]
     if s.startswith("116."):
-        code = s.split(".", 1)[1].zfill(4)
+        raw_code = s.split(".", 1)[1].strip()
+        code = (raw_code.lstrip("0") or "0").zfill(4) if raw_code.isdigit() else raw_code
+        return f"{code}.HK"
+    if s.upper().endswith(".HK"):
+        raw_code = s[:-3].strip()
+        code = (raw_code.lstrip("0") or "0").zfill(4) if raw_code.isdigit() else raw_code
         return f"{code}.HK"
     if s.startswith("1.") and len(s.split(".", 1)[1]) == 6 and s.split(".", 1)[1].isdigit():
         return f"{s.split('.', 1)[1]}.SS"
@@ -370,8 +468,7 @@ class TerminalModulesService:
                     us_syms.append((ys, str(it.get("name") or ys), str(it.get("secid") or "")))
             for ys, nm, sid in us_syms[:6]:
                 try:
-                    u = f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(ys)}?modules=calendarEvents"
-                    j = _http_get_json(u, proxy_url=px, timeout=4.5)
+                    j = _yahoo_quote_summary(ys, "calendarEvents", proxy_url=px, timeout=5.0)
                     res0 = ((j or {}).get("quoteSummary") or {}).get("result") or []
                     ce = (res0[0] or {}).get("calendarEvents") if res0 else None
                     earn = (ce or {}).get("earnings") or {}
@@ -612,7 +709,7 @@ class TerminalModulesService:
         sid = str(secid or "").strip()
         if not sid:
             return {"ok": False, "error": "Missing secid"}
-        ckey = f"sec_fund_snap:{sid}"
+        ckey = f"sec_fund_snap_v2:{sid}"
         if not force:
             cached = self.market.store.cache_get(ckey)
             if cached:
@@ -652,16 +749,13 @@ class TerminalModulesService:
             "source": "",
         }
 
-        # Path 1: Yahoo Finance quoteSummary (works globally for US / EU / JP / HK / CN / ETFs)
+        # Path 1: Yahoo Finance quoteSummary with Cookie+Crumb auth (works globally for US / EU / JP / HK / CN / ETFs)
         if ys and not ys.startswith("^"):
             mods = "price,summaryDetail,defaultKeyStatistics,financialData,assetProfile,calendarEvents"
-            for host in ("query2.finance.yahoo.com", "query1.finance.yahoo.com"):
-                try:
-                    u = f"https://{host}/v10/finance/quoteSummary/{urllib.parse.quote(ys)}?modules={mods}"
-                    j = _http_get_json(u, proxy_url=px, timeout=6.5)
-                    res_list = ((j or {}).get("quoteSummary") or {}).get("result") or []
-                    if not res_list:
-                        continue
+            try:
+                j = _yahoo_quote_summary(ys, mods, proxy_url=px, timeout=7.5)
+                res_list = ((j or {}).get("quoteSummary") or {}).get("result") or []
+                if res_list:
                     r0 = res_list[0] or {}
                     pr = r0.get("price") or {}
                     sd = r0.get("summaryDetail") or {}
@@ -704,9 +798,8 @@ class TerminalModulesService:
                     if ed and isinstance(ed[0], dict) and ed[0].get("fmt"):
                         snap["next_earnings"] = str(ed[0]["fmt"])
                     snap["source"] = "Yahoo Finance"
-                    break
-                except Exception:
-                    continue
+            except Exception:
+                pass
 
         # Path 2: Enrich / fallback via existing O2 data_hub fundamentals & announcements
         try:
@@ -766,7 +859,8 @@ class TerminalModulesService:
         now_ts = int(time.time())
         snap["updated_at"] = now_ts
         snap["_meta"] = {"updated_at": now_ts, "source": snap["source"] or "DataHub", "stale": False}
-        self.market.store.cache_set(ckey, snap, ttl=900)
+        has_fund = any(snap.get(k) is not None for k in ("market_cap", "pe_ttm", "pe_fwd", "pb", "roe"))
+        self.market.store.cache_set(ckey, snap, ttl=900 if has_fund else 45)
         return snap
 
     # ── 5. Multi-Currency Portfolio & Exposure Monitor ────────────────────────

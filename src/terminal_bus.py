@@ -365,7 +365,11 @@ class TerminalDataBus:
         _ingest(ov.get("ribbon"))
         _ingest(ov.get("watchlist"))
         panels = ov.get("panels")
-        if isinstance(panels, dict):
+        if isinstance(panels, list):
+            for p in panels:
+                if isinstance(p, dict):
+                    _ingest(p.get("items"))
+        elif isinstance(panels, dict):
             for plist in panels.values():
                 _ingest(plist)
         return ticks

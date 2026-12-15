@@ -207,7 +207,7 @@ import{a as Mt,b as Rt}from"./chunk-RQAPBMUR.js";import{A as Me,b as Ae,c as Ce,
         <span v-if="proKlineSummary && boxW >= 480" :class="['pk-rsi', 'ft-mono', proKlineSummary.stateCls]">{{ proKlineSummary.state }}</span>
         <span class="o2-vsep"></span>
         <div class="o2-text-tabs">
-          <button v-for="iv in ['1d','1w','1M']" :key="iv" type="button" :class="['o2-text-tab', interval === iv ? 'on' : '']" @click="onSetInterval(iv)">{{ iv.toUpperCase() }}</button>
+          <button v-for="iv in ['5m','15m','60m','1d','1w','1M']" :key="iv" type="button" :class="['o2-text-tab', interval === iv ? 'on' : '']" @click="onSetInterval(iv)">{{ iv === '1M' ? '1M' : iv.toUpperCase() }}</button>
         </div>
         <div class="o2-text-tabs" style="margin-left:auto">
           <button type="button" :class="['o2-text-tab', klineOverlays.boll ? 'on' : '']" @click="onToggleBoll">BOLL</button>

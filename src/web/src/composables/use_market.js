@@ -68,6 +68,12 @@ export function useMarket(ctx) {
   })
   let _sseSource = null
   let _sseReconnectTimer = 0
+  let _intradayKlineTimer = 0
+  let _intradaySyncRunning = false
+
+  function isIntradayInterval(iv) {
+    return iv === '5m' || iv === '15m' || iv === '30m' || iv === '60m'
+  }
 
   const geoExpandedIds = reactive({})
 
@@ -456,6 +462,7 @@ export function useMarket(ctx) {
   }
 
   function connectTerminalStream() {
+    startIntradayKlineLoop()
     if (typeof EventSource === 'undefined') return
     if (_sseSource) return
     clearTimeout(_sseReconnectTimer)
@@ -532,8 +539,103 @@ export function useMarket(ctx) {
     } catch (_e) { /* ignore */ }
   }
 
+  async function syncVisibleIntradayKlines() {
+    if (_intradaySyncRunning) return
+    if (typeof document !== 'undefined' && document.hidden) return
+    if (!ctx.tab || ctx.tab.value !== 'dashboard') return
+
+    // Collect ONLY intraday (5m/15m/30m/60m) K-line targets currently visible on screen, deduplicated by secid|interval
+    const groups = new Map()
+    const addTarget = (secid, iv, name, applyFn) => {
+      if (!secid || !isIntradayInterval(iv)) return
+      const key = `${secid}|${iv}`
+      let g = groups.get(key)
+      if (!g) {
+        g = { secid, iv, name: name || '', appliers: [] }
+        groups.set(key, g)
+      }
+      g.appliers.push(applyFn)
+    }
+
+    const inMarkets = Boolean(ctx.dashMarketsMode && ctx.dashMarketsMode.value)
+    if (!inMarkets) {
+      const list = (ctx.activeDashboardWidgets && ctx.activeDashboardWidgets.value) || []
+      for (const w of list) {
+        if (!w || w.type !== 'watchlist_slot') continue
+        const iv = getDashWlInterval(w)
+        const sel = getDashWlSelected(w)
+        if (!sel || !sel.secid || !isIntradayInterval(iv)) continue
+        const isWidgetSpecific = Boolean(w.config && (w.config.secid || w.config.interval))
+        addTarget(sel.secid, iv, sel.name, (res) => {
+          if (isWidgetSpecific) widgetKlineMap[w.id] = res
+          else dashKlineData.value = res
+        })
+      }
+    } else {
+      const list = (ctx.activeMarketWidgets && ctx.activeMarketWidgets.value) || []
+      for (const w of list) {
+        if (!w || w.type !== 'kline_main') continue
+        const iv = getMktWidgetInterval(w)
+        const sid = (w.config && w.config.secid) || mktSelectedSecid.value
+        const nm = (w.config && w.config.secidName) || mktSelectedName.value
+        if (!sid || !isIntradayInterval(iv)) continue
+        const isWidgetSpecific = Boolean(w.config && (w.config.secid || w.config.interval))
+        addTarget(sid, iv, nm, (res) => {
+          if (isWidgetSpecific) widgetKlineMap[w.id] = res
+          else mktKlineData.value = res
+        })
+      }
+      if (mktDetailOpen.value && mktSelectedSecid.value && isIntradayInterval(mktInterval.value)) {
+        addTarget(mktSelectedSecid.value, mktInterval.value, mktSelectedName.value, (res) => {
+          mktKlineData.value = res
+        })
+      }
+    }
+
+    if (!groups.size) return
+    _intradaySyncRunning = true
+    try {
+      // Anti-rate-limit: cap at 6 unique visible intraday charts per cycle and stagger requests 350ms apart
+      const targets = Array.from(groups.values()).slice(0, 6)
+      for (let i = 0; i < targets.length; i++) {
+        if (typeof document !== 'undefined' && document.hidden) break
+        const t = targets[i]
+        try {
+          const qs = new URLSearchParams({
+            secid: t.secid,
+            interval: t.iv,
+            limit: '140',
+            name: t.name || '',
+          })
+          const res = await api.get('/api/market/kline?' + qs.toString())
+          if (res && res.ok) {
+            for (const apply of t.appliers) apply(res)
+          }
+        } catch (_e) { /* ignore single symbol error */ }
+        if (i < targets.length - 1) {
+          await new Promise((r) => setTimeout(r, 350))
+        }
+      }
+    } finally {
+      _intradaySyncRunning = false
+    }
+  }
+
+  function startIntradayKlineLoop() {
+    if (_intradayKlineTimer) return
+    _intradayKlineTimer = setInterval(syncVisibleIntradayKlines, 50000)
+  }
+
+  function stopIntradayKlineLoop() {
+    if (_intradayKlineTimer) {
+      clearInterval(_intradayKlineTimer)
+      _intradayKlineTimer = 0
+    }
+  }
+
   function disconnectTerminalStream() {
     clearTimeout(_sseReconnectTimer)
+    stopIntradayKlineLoop()
     if (_sseSource) {
       try { _sseSource.close() } catch (_e) { /* ignore */ }
       _sseSource = null
@@ -579,6 +681,7 @@ export function useMarket(ctx) {
   function ensureMarketBoot() {
     marketBooted = true
     connectTerminalStream()
+    startIntradayKlineLoop()
     ctx.runWithTtl('mkt_overview', 30000, () => loadMarketOverview(false))
     ctx.runWithTtl('mkt_sectors', 60000, () => loadMarketSectors(false))
     ctx.runWithTtl('mkt_movers', 60000, () => loadMarketMovers(false))
