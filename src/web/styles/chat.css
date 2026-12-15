@@ -486,6 +486,30 @@ html[data-theme="dark"] .chat-tb-btn.bw-toggle-btn.waiting-human {
 }
 .attach-btn:hover:not(:disabled) { background: #ececee; color: #52525b; }
 .attach-btn:disabled { opacity: .45; cursor: default; }
+html[data-theme="dark"] .attach-btn {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.11);
+  color: var(--muted-foreground);
+}
+html[data-theme="dark"] .attach-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: var(--foreground);
+}
+html[data-theme="dark"] .model-pill { color: var(--muted-foreground); }
+html[data-theme="dark"] .model-pill:hover { color: var(--foreground); }
+html[data-theme="dark"] .model-pill-chan { color: var(--muted-foreground); opacity: 0.75; }
+html[data-theme="dark"] .model-pill-sep { background: var(--border); }
+html[data-theme="dark"] .model-pill-text::after {
+  background-image: linear-gradient(
+    90deg,
+    #71717a 0%,
+    #71717a 40%,
+    #f4f4f5 50%,
+    #71717a 60%,
+    #71717a 100%
+  );
+}
 .attach-btn .icon-svg, .attach-btn svg { width: 16px; height: 16px; display: block; }
 .attach-input { display: none; }
 .model-wrap {
@@ -932,9 +956,14 @@ html[data-theme="dark"] .web-src-badge { background: rgba(59, 130, 246, 0.18); c
   color: #d97706;
 }
 html[data-theme="dark"] .ws-toggle-btn.on {
-  background: rgba(59, 130, 246, 0.18);
-  border-color: rgba(96, 165, 250, 0.5);
-  color: #93c5fd;
+  background: rgba(90, 137, 209, 0.18);
+  border-color: rgba(90, 137, 209, 0.48);
+  color: #7ca8ea;
+}
+html[data-theme="dark"] .ws-toggle-btn.on:hover:not(:disabled) {
+  background: rgba(90, 137, 209, 0.26);
+  border-color: rgba(90, 137, 209, 0.62);
+  color: #9ec0f4;
 }
 html[data-theme="dark"] .ws-toggle-btn.on.warn {
   background: rgba(245, 158, 11, 0.16);

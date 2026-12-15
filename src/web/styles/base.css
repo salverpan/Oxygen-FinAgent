@@ -671,6 +671,7 @@ html[data-theme="dark"] .chat-scroll-bottom-btn:hover {
   color: #93c5fd;
 }
 html[data-theme="dark"] .composer-box .ant-input { background: transparent; color: var(--foreground); }
+html[data-theme="dark"] .composer-box .ant-input::placeholder { color: #71717a; }
 html[data-theme="dark"] .msg.assistant .bubble { background: transparent; border: none; box-shadow: none; color: var(--foreground); }
 html[data-theme="dark"] .msg.user .bubble { background: #4273bd; border: 1px solid rgba(90, 137, 209, 0.35); color: #ffffff; }
 html[data-theme="dark"] .hit { background: var(--card); border-color: var(--border); }
