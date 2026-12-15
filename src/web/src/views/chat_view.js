@@ -39,8 +39,8 @@ export const ChatView = {
               <div v-if="cfg.ui_density === 'compact'" class="hist-scroll inbox-scroll">
                 <div v-if="!filteredSessionChats.length" class="hist-empty">暂无匹配会话</div>
                 <aui-pinned-list v-else class="aui-pinned-list" @pinned-change="togglePinSessionById">
-                  <aui-pinned-group v-if="pinnedFilteredChats.length">
-                    <aui-pinned-label class="aui-pinned-label">已置顶</aui-pinned-label>
+                  <aui-pinned-group>
+                    <aui-pinned-label :show="pinnedFilteredChats.length > 0" class="aui-pinned-label">已置顶</aui-pinned-label>
                     <aui-pinned-items class="aui-pinned-items">
                       <aui-pinned-item v-for="c in pinnedFilteredChats" :key="c.id" :id="c.id" custom-trigger>
                         <div role="button" tabindex="0" :class="['inbox-item', c.id === chatId ? 'on' : '']"
@@ -63,8 +63,8 @@ export const ChatView = {
                       </aui-pinned-item>
                     </aui-pinned-items>
                   </aui-pinned-group>
-                  <aui-unpinned-group v-if="unpinnedFilteredChats.length">
-                    <aui-pinned-label v-if="pinnedFilteredChats.length" class="aui-pinned-label">最近</aui-pinned-label>
+                  <aui-unpinned-group>
+                    <aui-pinned-label :show="pinnedFilteredChats.length > 0 && unpinnedFilteredChats.length > 0" class="aui-pinned-label">最近</aui-pinned-label>
                     <aui-pinned-items class="aui-pinned-items">
                       <aui-pinned-item v-for="c in unpinnedFilteredChats" :key="c.id" :id="c.id" custom-trigger>
                         <div role="button" tabindex="0" :class="['inbox-item', c.id === chatId ? 'on' : '']"
@@ -94,8 +94,8 @@ export const ChatView = {
               <div v-else class="hist-scroll">
                 <div v-if="!allSessionChats.length" class="hist-empty">暂无历史对话</div>
                 <aui-pinned-list v-else class="aui-pinned-list" @pinned-change="togglePinSessionById">
-                  <aui-pinned-group v-if="pinnedSessionChats.length">
-                    <aui-pinned-label class="aui-pinned-label">已置顶</aui-pinned-label>
+                  <aui-pinned-group>
+                    <aui-pinned-label :show="pinnedSessionChats.length > 0" class="aui-pinned-label">已置顶</aui-pinned-label>
                     <aui-pinned-items class="aui-pinned-items">
                       <aui-pinned-item v-for="c in pinnedSessionChats" :key="c.id" :id="c.id" custom-trigger>
                         <div role="button" tabindex="0" :class="['hist-item', c.id === chatId ? 'on' : '']"
@@ -112,8 +112,8 @@ export const ChatView = {
                       </aui-pinned-item>
                     </aui-pinned-items>
                   </aui-pinned-group>
-                  <aui-unpinned-group v-if="unpinnedSessionChats.length">
-                    <aui-pinned-label v-if="pinnedSessionChats.length" class="aui-pinned-label">全部会话</aui-pinned-label>
+                  <aui-unpinned-group>
+                    <aui-pinned-label :show="pinnedSessionChats.length > 0 && unpinnedSessionChats.length > 0" class="aui-pinned-label">全部会话</aui-pinned-label>
                     <aui-pinned-items class="aui-pinned-items">
                       <aui-pinned-item v-for="c in unpinnedSessionChats" :key="c.id" :id="c.id" custom-trigger>
                         <div role="button" tabindex="0" :class="['hist-item', c.id === chatId ? 'on' : '']"

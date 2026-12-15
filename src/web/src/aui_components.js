@@ -1252,13 +1252,27 @@ export const PinnedList = defineComponent({
       const root = rootRef.value
       const before = new Map()
       if (root) {
+        const rootRect = root.getBoundingClientRect()
         root.querySelectorAll('[data-aui-pin-id]').forEach((el) => {
           before.set(el.getAttribute('data-aui-pin-id'), el.getBoundingClientRect())
+        })
+        root.querySelectorAll('[data-aui-pin-label]').forEach((el) => {
+          const r = el.getBoundingClientRect()
+          el._auiPinLeaveRect = {
+            top: r.top - rootRect.top + root.scrollTop,
+            left: r.left - rootRect.left + root.scrollLeft,
+            width: r.width,
+          }
         })
       }
       emit('pinned-change', id)
       nextTick(() => {
         if (!root || !before.size) return
+        const reduced =
+          typeof window !== 'undefined' &&
+          window.matchMedia &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        if (reduced) return
         root.querySelectorAll('[data-aui-pin-id]').forEach((el) => {
           const prev = before.get(el.getAttribute('data-aui-pin-id'))
           if (!prev) return
@@ -1266,31 +1280,91 @@ export const PinnedList = defineComponent({
           const dy = prev.top - cur.top
           const dx = prev.left - cur.left
           if (Math.abs(dy) < 1 && Math.abs(dx) < 1) return
+          if (el._auiFlipTimer) clearTimeout(el._auiFlipTimer)
           el.style.transition = 'none'
+          el.style.position = 'relative'
+          el.style.zIndex = '2'
           el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`
           void el.offsetHeight
           el.style.transition = 'transform var(--aui-spring-selection)'
           el.style.transform = ''
-          setTimeout(() => { el.style.transition = '' }, 520)
+          el._auiFlipTimer = setTimeout(() => {
+            el.style.transition = ''
+            el.style.zIndex = ''
+            el.style.position = ''
+            el._auiFlipTimer = 0
+          }, 520)
         })
       })
     }
-    provide(PIN_LIST_KEY, { toggleItem })
+    provide(PIN_LIST_KEY, { toggleItem, getRootEl: () => rootRef.value })
     return () => h('div', { ref: rootRef }, slots.default?.())
   },
 })
 
 export const PinnedListPinned = defineComponent({
   name: 'PinnedListPinned',
-  setup(_p, { slots }) { return () => h('div', null, slots.default?.()) },
+  setup(_p, { slots }) { return () => h('div', { class: 'aui-pinned-section' }, slots.default?.()) },
 })
 export const PinnedListUnpinned = defineComponent({
   name: 'PinnedListUnpinned',
-  setup(_p, { slots }) { return () => h('div', null, slots.default?.()) },
+  setup(_p, { slots }) { return () => h('div', { class: 'aui-pinned-section' }, slots.default?.()) },
 })
 export const PinnedListLabel = defineComponent({
   name: 'PinnedListLabel',
-  setup(_p, { slots }) { return () => h('div', null, slots.default?.()) },
+  inheritAttrs: false,
+  props: {
+    show: { type: Boolean, default: true },
+  },
+  setup(props, { slots, attrs }) {
+    const listCtx = inject(PIN_LIST_KEY, null)
+    const onBeforeLeave = (el) => {
+      // popLayout: lift leaving label out of document flow immediately at its exact pre-change
+      // coordinates so FLIP measures the true final positions of sibling rows with zero snap.
+      const saved = el._auiPinLeaveRect
+      let top = saved ? saved.top : el.offsetTop
+      let left = saved ? saved.left : el.offsetLeft
+      let width = saved ? saved.width : el.offsetWidth
+      if (!saved && listCtx && listCtx.getRootEl) {
+        const root = listCtx.getRootEl()
+        if (root) {
+          const rr = root.getBoundingClientRect()
+          const er = el.getBoundingClientRect()
+          top = er.top - rr.top + root.scrollTop
+          left = er.left - rr.left + root.scrollLeft
+          width = er.width
+        }
+      }
+      el.style.position = 'absolute'
+      el.style.top = `${top}px`
+      el.style.left = `${left}px`
+      el.style.width = `${width}px`
+      el.style.pointerEvents = 'none'
+      el.style.zIndex = '1'
+      el._auiPinLeaveRect = null
+    }
+    const onAfterLeave = (el) => {
+      el.style.position = ''
+      el.style.top = ''
+      el.style.left = ''
+      el.style.width = ''
+      el.style.pointerEvents = ''
+      el.style.zIndex = ''
+    }
+    return () =>
+      h(
+        Transition,
+        {
+          name: 'aui-pin-lbl',
+          onBeforeLeave,
+          onAfterLeave,
+        },
+        () =>
+          props.show
+            ? h('div', { ...attrs, 'data-aui-pin-label': '1' }, slots.default?.())
+            : null,
+      )
+  },
 })
 export const PinnedListItems = defineComponent({
   name: 'PinnedListItems',
