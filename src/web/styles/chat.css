@@ -808,6 +808,56 @@ html[data-theme="dark"] .model-pill-text::after {
   flex: none; font-size: 11px; padding: 1px 6px; border-radius: 4px;
   background: #eff6ff; color: var(--primary); font-weight: 500;
 }
+
+/* ==================== ChatView Dark-Mode Markdown & Component Overrides ==================== */
+html[data-theme="dark"] .answer-text .md-pre {
+  background: #1b1b1e;
+  border: 1px solid var(--border);
+  color: #e4e4e7;
+}
+html[data-theme="dark"] .answer-text .md-pre code {
+  color: #e4e4e7;
+}
+html[data-theme="dark"] .answer-text code.md-run,
+html[data-theme="dark"] .answer-text .md-code {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e4e4e7;
+}
+html[data-theme="dark"] .md-pre-copy {
+  background: #26262a;
+  border-color: var(--border);
+  color: var(--muted-foreground);
+}
+html[data-theme="dark"] .md-pre-copy:hover {
+  background: #303036;
+  color: var(--foreground);
+}
+html[data-theme="dark"] .msg.assistant .msg-file {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--foreground);
+}
+html[data-theme="dark"] .src:hover {
+  border-color: var(--input);
+  background: rgba(255, 255, 255, 0.04);
+}
+html[data-theme="dark"] .web-src-badge,
+html[data-theme="dark"] .web-src-cited-pill {
+  background: rgba(90, 137, 209, 0.18);
+  color: #7ca8ea;
+}
+html[data-theme="dark"] .chat-error,
+html[data-theme="dark"] .attach-chip.error {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.28);
+}
+html[data-theme="dark"] .ask-opt.on {
+  background: rgba(90, 137, 209, 0.18);
+  border-color: #5a89d1;
+}
+html[data-theme="dark"] .mp-hr {
+  background: var(--border);
+}
 .web-src-meta {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
   font-size: 11.5px; color: var(--muted-foreground); margin-top: 3px;
