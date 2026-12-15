@@ -3383,8 +3383,17 @@ export const QuantWidget = {
           </div>
         </div>
         <div class="div-list">
-          <div v-if="!filteredDivergences.length" class="hint" style="padding:24px 12px;text-align:center;font-size:11.5px">
-            {{ loading ? '正在计算多资产协方差与风险结构…' : '当前筛选下暂无预警信号' }}
+          <div v-if="loading && !filteredDivergences.length" class="o2-skel-list">
+            <div v-for="i in 5" :key="'divsk-' + i" class="o2-skel-row">
+              <div style="display:flex;flex-direction:column;gap:6px;flex:1">
+                <span class="o2-skel" :style="{ width: (40 + (i % 3) * 14) + '%', height: '11px' }"></span>
+                <span class="o2-skel" :style="{ width: (66 + (i % 2) * 18) + '%', height: '9px' }"></span>
+              </div>
+              <span class="o2-skel" style="width:48px;height:11px;flex:none"></span>
+            </div>
+          </div>
+          <div v-else-if="!filteredDivergences.length" class="hint" style="padding:24px 12px;text-align:center;font-size:11.5px">
+            当前筛选下暂无预警信号
           </div>
           <div v-for="(al, idx) in filteredDivergences"
                :key="al.id || idx"
@@ -3670,8 +3679,15 @@ export const QuantWidget = {
                     :want-snapshot="type === 'custom_echarts' ? !!(customRecord && (!customRecord.thumbnail || String(customRecord.thumbnail).startsWith('data:image/svg+xml'))) : !liveWidgetThumbStore[type]"
                     @snapshot="onAutoSnapshot"
                     @chart-click="onChartClick" />
+        <div v-else-if="loading" class="o2-skel-chart-inline" aria-hidden="true">
+          <div class="o2-skel-bars">
+            <span v-for="(h, bi) in [30,46,38,58,52,70,62,80,66,54,74,84]" :key="'qws-' + bi"
+                  class="o2-skel" :style="{ height: h + '%' }"></span>
+          </div>
+          <span class="o2-skel" style="width:100%;height:8px"></span>
+        </div>
         <div v-else class="hint" style="display:flex;align-items:center;justify-content:center;flex:1;font-size:12px">
-          {{ loading ? '加载中…' : (rawData && rawData.error ? rawData.error : '暂无数据') }}
+          {{ rawData && rawData.error ? rawData.error : '暂无数据' }}
         </div>
       </div>
     </div>

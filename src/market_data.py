@@ -2476,6 +2476,32 @@ class MarketManager:
         adj_norm = (adj or "qfq").strip().lower()
         ck = f"kline:{sid}:{iv}:{adj_norm}:{lim}"
         data = None if force else self.store.cache_get(ck)
+        if not data and not force:
+            # Instant Stale-While-Revalidate: return stale cached K-line immediately (<2ms)
+            # and refresh asynchronously in single-flight background thread so symbol switching never blocks.
+            stale_hit = self.store.cache_get(ck, allow_stale=True)
+            if isinstance(stale_hit, dict) and stale_hit.get("bars"):
+                data = dict(stale_hit)
+                data["_stale"] = True
+                if not hasattr(self, "_kline_swr_lock"):
+                    self._kline_swr_lock = threading.Lock()
+                    self._kline_swr_inflight: set[str] = set()
+                with self._kline_swr_lock:
+                    if ck not in self._kline_swr_inflight:
+                        self._kline_swr_inflight.add(ck)
+
+                        def _bg_refresh_kline(
+                            _sid=raw_sid, _iv=iv, _lim=lim, _nm=name, _adj=adj_norm, _ck=ck
+                        ):
+                            try:
+                                self.kline(_sid, interval=_iv, limit=_lim, name=_nm, force=True, include_news=False, adj=_adj)
+                            except Exception:
+                                pass
+                            finally:
+                                with self._kline_swr_lock:
+                                    self._kline_swr_inflight.discard(_ck)
+
+                        threading.Thread(target=_bg_refresh_kline, daemon=True, name=f"o2-kl-swr-{sid[:12]}").start()
         if not data:
             bars: list[dict] = []
             resolved_name = name or (self._meta_map.get(sid) or {}).get("name") or csym or sid

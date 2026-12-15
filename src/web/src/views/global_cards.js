@@ -49,9 +49,20 @@ export const GlobalCardBody = {
         />
       </div>
       <div class="gcb-scroll">
-        <div v-if="!globalBoardItems(widget).length" class="gcb-empty">暂无行情数据</div>
+        <div v-if="marketLoading && !globalBoardItems(widget).length" class="o2-skel-list">
+          <div v-for="i in 7" :key="'gbsk-' + i" class="o2-skel-row">
+            <div style="display:flex;flex-direction:column;gap:5px;flex:1">
+              <span class="o2-skel" :style="{ width: (42 + (i % 3) * 14) + '%', height: '11px' }"></span>
+              <span class="o2-skel" style="width:28%;height:8px"></span>
+            </div>
+            <span class="o2-skel" style="width:52px;height:11px"></span>
+            <span class="o2-skel" style="width:44px;height:11px"></span>
+          </div>
+        </div>
+        <div v-else-if="!globalBoardItems(widget).length" class="gcb-empty">暂无行情数据</div>
         <div v-for="row in globalBoardItems(widget)" :key="widget.id + '-' + row.secid"
              :class="['gcb-quote-row', mktSelectedSecid === row.secid ? 'on' : '']"
+             @mouseenter="prefetchKlineSymbol(row)"
              @click="scope === 'markets' ? selectMarketSymbol(row) : onDashboardQuickPickSymbol(row)">
           <div class="gcb-q-name">
             <span class="gcb-q-title">{{ row.name || row.symbol }}</span>
@@ -97,7 +108,13 @@ export const GlobalCardBody = {
     <!-- 3. Global Economic, Central Bank & Earnings Calendar -->
     <div v-else-if="widget.type === 'econ_calendar'" class="ft-panel-body gcb-body-flush">
       <div class="gcb-scroll">
-        <div v-if="econCalendar.loading && !econCalendar.events.length" class="gcb-empty">加载全球日程…</div>
+        <div v-if="econCalendar.loading && !econCalendar.events.length" class="o2-skel-list">
+          <div v-for="i in 6" :key="'ecsk-' + i" class="o2-skel-row">
+            <span class="o2-skel" style="width:58px;height:10px;flex:none"></span>
+            <span class="o2-skel" :style="{ width: (46 + (i % 3) * 12) + '%', height: '11px' }"></span>
+            <span class="o2-skel" style="width:40px;height:10px;flex:none"></span>
+          </div>
+        </div>
         <div v-else-if="!econCalendarFiltered(widget).length" class="gcb-empty">暂无匹配的宏观或财报事件</div>
         <div v-for="ev in econCalendarFiltered(widget)" :key="ev.id"
              :class="['gcb-cal-row', 'imp-' + (ev.impact || 'low')]"
@@ -158,7 +175,13 @@ export const GlobalCardBody = {
       </div>
 
       <div class="gcb-scroll gcb-regime-list">
-        <div v-if="volRegime.loading && !volRegime.metrics.length" class="gcb-empty">获取波动率与信用利差…</div>
+        <div v-if="volRegime.loading && !volRegime.metrics.length" class="o2-skel-list" style="padding:2px 0">
+          <div v-for="i in 6" :key="'vrsk-' + i" class="o2-skel-row">
+            <span class="o2-skel" :style="{ width: (36 + (i % 3) * 10) + '%', height: '11px' }"></span>
+            <span class="o2-skel" style="width:46px;height:11px"></span>
+            <span class="o2-skel" style="width:42px;height:11px"></span>
+          </div>
+        </div>
         <div v-else-if="!volRegime.metrics.length" class="gcb-empty">暂无波动率与信用数据</div>
         <div v-for="m in volRegime.metrics" :key="m.key"
              :class="['gcb-reg-row', m.secid ? 'is-clickable' : '']"
@@ -181,7 +204,22 @@ export const GlobalCardBody = {
 
     <!-- 5. Security Fundamentals & Filings Snapshot -->
     <div v-else-if="widget.type === 'security_fundamentals'" class="ft-panel-body gcb-body-pad">
-      <div v-if="secFundamentalsLoading && !secFundamentals" class="gcb-empty">加载估值与财务数据…</div>
+      <div v-if="secFundamentalsLoading" class="o2-skel-kv-wrap">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+          <div style="display:flex;flex-direction:column;gap:6px;flex:1">
+            <span class="o2-skel" style="width:48%;height:15px"></span>
+            <span class="o2-skel" style="width:32%;height:10px"></span>
+          </div>
+          <span class="o2-skel" style="width:74px;height:16px"></span>
+        </div>
+        <span class="o2-skel" style="width:100%;height:6px;border-radius:999px"></span>
+        <div class="o2-skel-kv-grid">
+          <div v-for="i in 10" :key="'sfsk-' + i" class="o2-skel-kv-cell">
+            <span class="o2-skel" style="width:44%;height:10px"></span>
+            <span class="o2-skel" style="width:30%;height:11px"></span>
+          </div>
+        </div>
+      </div>
       <div v-else-if="!secFundamentals" class="gcb-empty">选择任意标的查看全球基本面快照</div>
       <div v-else class="gcb-scroll gcb-fund-wrap">
         <div class="gcb-fund-hero">

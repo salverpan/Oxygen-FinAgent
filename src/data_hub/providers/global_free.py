@@ -894,3 +894,284 @@ class CbrProvider(BaseDataProvider):
         if limit and len(out) > limit:
             out = out[-limit:]
         return out
+
+
+# ---------------------------------------------------------------------------
+# 7. Binance Public Spot API (Zero-Key Real 5m/1d OHLCV + Sub-100ms Crypto Quotes)
+# ---------------------------------------------------------------------------
+class BinanceProvider(BaseDataProvider):
+    name = "binance"
+    label = "Binance 现货公开源 (内置免费 · 5m/日线/实时)"
+    is_builtin = True
+    priority = 24
+    min_interval_sec = 0.05
+    markets = {"GLOBAL"}
+    capabilities = {"bars_1d", "bars_5m", "realtime_quote"}
+
+    _SYM_TO_PAIR = {
+        "BTC-USD": ("BTCUSDT", "CG.bitcoin", "Bitcoin"),
+        "ETH-USD": ("ETHUSDT", "CG.ethereum", "Ethereum"),
+        "SOL-USD": ("SOLUSDT", "CG.solana", "Solana"),
+        "BNB-USD": ("BNBUSDT", "CG.binancecoin", "BNB"),
+        "XRP-USD": ("XRPUSDT", "CG.ripple", "XRP"),
+        "DOGE-USD": ("DOGEUSDT", "CG.dogecoin", "Dogecoin"),
+        "ADA-USD": ("ADAUSDT", "CG.cardano", "Cardano"),
+        "AVAX-USD": ("AVAXUSDT", "CG.avalanche-2", "Avalanche"),
+    }
+
+    def _resolve_pair(self, symbol: str) -> tuple[str, str, str, str] | None:
+        sym, _, _ = canonicalize(symbol)
+        if sym in self._SYM_TO_PAIR:
+            pair, secid, nm = self._SYM_TO_PAIR[sym]
+            return sym, pair, secid, nm
+        up = str(symbol or "").upper()
+        if up.startswith("CG."):
+            m = {
+                "CG.BITCOIN": "BTC-USD",
+                "CG.ETHEREUM": "ETH-USD",
+                "CG.SOLANA": "SOL-USD",
+                "CG.BINANCECOIN": "BNB-USD",
+                "CG.RIPPLE": "XRP-USD",
+                "CG.DOGECOIN": "DOGE-USD",
+            }.get(up)
+            if m and m in self._SYM_TO_PAIR:
+                pair, secid, nm = self._SYM_TO_PAIR[m]
+                return m, pair, secid, nm
+        return None
+
+    def _fetch_klines(self, symbol: str, interval: str, limit: int = 200) -> list[UnifiedBar]:
+        hit = self._resolve_pair(symbol)
+        if not hit:
+            return []
+        sym, pair, secid, nm = hit
+        lim = max(10, min(1000, int(limit or 200)))
+        url = f"https://api.binance.com/api/v3/klines?symbol={pair}&interval={interval}&limit={lim}"
+        rows = http_get_json(url, timeout=6.0, proxy_url=self.proxy_url)
+        if not isinstance(rows, list):
+            return []
+        out: list[UnifiedBar] = []
+        prev_c: float | None = None
+        for r in rows:
+            if not isinstance(r, list) or len(r) < 6:
+                continue
+            ts_ms = safe_float(r[0], None)
+            o = safe_float(r[1], None)
+            h = safe_float(r[2], None)
+            l = safe_float(r[3], None)
+            c = safe_float(r[4], None)
+            v = safe_float(r[5], 0.0) or 0.0
+            amt = safe_float(r[7], 0.0) if len(r) > 7 else (c or 0.0) * v
+            if ts_ms is None or c is None or c <= 0:
+                continue
+            t_str = epoch_to_local_date(ts_ms / 1000.0) if interval == "1d" else epoch_to_local_datetime(ts_ms / 1000.0)
+            pct = round((c / prev_c - 1.0) * 100.0, 4) if (prev_c and prev_c > 0) else 0.0
+            prev_c = c
+            out.append(
+                UnifiedBar(
+                    symbol=sym,
+                    secid=secid,
+                    trade_time=t_str,
+                    interval=interval,
+                    open=round(o if o is not None else c, 4),
+                    high=round(h if h is not None else c, 4),
+                    low=round(l if l is not None else c, 4),
+                    close=round(c, 4),
+                    volume=round(v, 4),
+                    amount=round(amt or 0.0, 2),
+                    adj_factor=1.0,
+                    pct_chg=pct,
+                    market="GLOBAL",
+                    name=nm,
+                    source="binance",
+                    is_raw=False,
+                    currency="USD",
+                )
+            )
+        return out
+
+    def fetch_daily_bars(
+        self, symbol: str, start_date: datetime.date, end_date: datetime.date, *, limit: int = 0, **kwargs: Any
+    ) -> list[UnifiedBar]:
+        days = max(60, min(1000, ((end_date - start_date).days + 5) if (start_date and end_date) else 365))
+        return self._fetch_klines(symbol, "1d", limit=limit or days)
+
+    def fetch_5m_bars(
+        self, symbol: str, start_date: datetime.date, end_date: datetime.date, *, limit: int = 0, **kwargs: Any
+    ) -> list[UnifiedBar]:
+        return self._fetch_klines(symbol, "5m", limit=limit or 300)
+
+    def fetch_realtime_quotes(self, symbols: list[str], **kwargs: Any) -> dict[str, UnifiedQuote]:
+        wanted: dict[str, tuple[str, str, str]] = {}
+        for s in symbols:
+            hit = self._resolve_pair(s)
+            if hit:
+                sym, pair, secid, nm = hit
+                wanted[pair] = (sym, secid, nm)
+        if not wanted:
+            return {}
+        pairs_json = urllib.parse.quote("[" + ",".join(f'"{p}"' for p in wanted.keys()) + "]")
+        rows = http_get_json(f"https://api.binance.com/api/v3/ticker/24hr?symbols={pairs_json}", timeout=6.0, proxy_url=self.proxy_url)
+        if not isinstance(rows, list):
+            return {}
+        out: dict[str, UnifiedQuote] = {}
+        now_s = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for it in rows:
+            pair = str(it.get("symbol") or "")
+            if pair not in wanted:
+                continue
+            sym, secid, nm = wanted[pair]
+            px = safe_float(it.get("lastPrice"), None)
+            if px is None or px <= 0:
+                continue
+            out[sym] = UnifiedQuote(
+                symbol=sym,
+                secid=secid,
+                name=nm,
+                market="GLOBAL",
+                price=round(px, 4),
+                chg=round(safe_float(it.get("priceChange"), 0.0) or 0.0, 4),
+                pct=round(safe_float(it.get("priceChangePercent"), 0.0) or 0.0, 2),
+                open=safe_float(it.get("openPrice"), None),
+                high=safe_float(it.get("highPrice"), None),
+                low=safe_float(it.get("lowPrice"), None),
+                volume=safe_float(it.get("volume"), 0.0) or 0.0,
+                amount=safe_float(it.get("quoteVolume"), 0.0) or 0.0,
+                quote_time=now_s,
+                source="binance",
+                currency="USD",
+            )
+        return out
+
+
+# ---------------------------------------------------------------------------
+# 8. OKX Public Market API (Zero-Key Global + China-Friendly Crypto Failover)
+# ---------------------------------------------------------------------------
+class OkxProvider(BaseDataProvider):
+    name = "okx"
+    label = "OKX 公开市场源 (内置免费 · 5m/日线/实时)"
+    is_builtin = True
+    priority = 26
+    min_interval_sec = 0.06
+    markets = {"GLOBAL"}
+    capabilities = {"bars_1d", "bars_5m", "realtime_quote"}
+
+    _SYM_TO_INST = {
+        "BTC-USD": ("BTC-USDT", "CG.bitcoin", "Bitcoin"),
+        "ETH-USD": ("ETH-USDT", "CG.ethereum", "Ethereum"),
+        "SOL-USD": ("SOL-USDT", "CG.solana", "Solana"),
+        "BNB-USD": ("BNB-USDT", "CG.binancecoin", "BNB"),
+        "XRP-USD": ("XRP-USDT", "CG.ripple", "XRP"),
+        "DOGE-USD": ("DOGE-USDT", "CG.dogecoin", "Dogecoin"),
+        "ADA-USD": ("ADA-USDT", "CG.cardano", "Cardano"),
+        "AVAX-USD": ("AVAX-USDT", "CG.avalanche-2", "Avalanche"),
+    }
+
+    def _resolve_inst(self, symbol: str) -> tuple[str, str, str, str] | None:
+        sym, _, _ = canonicalize(symbol)
+        if sym in self._SYM_TO_INST:
+            inst, secid, nm = self._SYM_TO_INST[sym]
+            return sym, inst, secid, nm
+        return None
+
+    def _fetch_candles(self, symbol: str, bar: str, limit: int = 200) -> list[UnifiedBar]:
+        hit = self._resolve_inst(symbol)
+        if not hit:
+            return []
+        sym, inst, secid, nm = hit
+        lim = max(10, min(300, int(limit or 200)))
+        url = f"https://www.okx.com/api/v5/market/candles?instId={urllib.parse.quote(inst)}&bar={bar}&limit={lim}"
+        res = http_get_json(url, timeout=6.0, proxy_url=self.proxy_url)
+        rows = (res or {}).get("data") or []
+        if not isinstance(rows, list):
+            return []
+        out: list[UnifiedBar] = []
+        iv = "1d" if bar == "1D" else "5m"
+        prev_c: float | None = None
+        for r in reversed(rows):
+            if not isinstance(r, list) or len(r) < 6:
+                continue
+            ts_ms = safe_float(r[0], None)
+            o = safe_float(r[1], None)
+            h = safe_float(r[2], None)
+            l = safe_float(r[3], None)
+            c = safe_float(r[4], None)
+            v = safe_float(r[5], 0.0) or 0.0
+            amt = safe_float(r[7], 0.0) if len(r) > 7 else (c or 0.0) * v
+            if ts_ms is None or c is None or c <= 0:
+                continue
+            t_str = epoch_to_local_date(ts_ms / 1000.0) if iv == "1d" else epoch_to_local_datetime(ts_ms / 1000.0)
+            pct = round((c / prev_c - 1.0) * 100.0, 4) if (prev_c and prev_c > 0) else 0.0
+            prev_c = c
+            out.append(
+                UnifiedBar(
+                    symbol=sym,
+                    secid=secid,
+                    trade_time=t_str,
+                    interval=iv,
+                    open=round(o if o is not None else c, 4),
+                    high=round(h if h is not None else c, 4),
+                    low=round(l if l is not None else c, 4),
+                    close=round(c, 4),
+                    volume=round(v, 4),
+                    amount=round(amt or 0.0, 2),
+                    adj_factor=1.0,
+                    pct_chg=pct,
+                    market="GLOBAL",
+                    name=nm,
+                    source="okx",
+                    is_raw=False,
+                    currency="USD",
+                )
+            )
+        return out
+
+    def fetch_daily_bars(
+        self, symbol: str, start_date: datetime.date, end_date: datetime.date, *, limit: int = 0, **kwargs: Any
+    ) -> list[UnifiedBar]:
+        return self._fetch_candles(symbol, "1D", limit=limit or 300)
+
+    def fetch_5m_bars(
+        self, symbol: str, start_date: datetime.date, end_date: datetime.date, *, limit: int = 0, **kwargs: Any
+    ) -> list[UnifiedBar]:
+        return self._fetch_candles(symbol, "5m", limit=limit or 300)
+
+    def fetch_realtime_quotes(self, symbols: list[str], **kwargs: Any) -> dict[str, UnifiedQuote]:
+        out: dict[str, UnifiedQuote] = {}
+        now_s = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for s in symbols:
+            hit = self._resolve_inst(s)
+            if not hit:
+                continue
+            sym, inst, secid, nm = hit
+            try:
+                res = http_get_json(f"https://www.okx.com/api/v5/market/ticker?instId={urllib.parse.quote(inst)}", timeout=5.0, proxy_url=self.proxy_url)
+                arr = (res or {}).get("data") or []
+                if not arr:
+                    continue
+                it = arr[0]
+                px = safe_float(it.get("last"), None)
+                op = safe_float(it.get("open24h"), None)
+                if px is None or px <= 0:
+                    continue
+                chg = (px - op) if (op and op > 0) else 0.0
+                pct = (chg / op * 100.0) if (op and op > 0) else 0.0
+                out[sym] = UnifiedQuote(
+                    symbol=sym,
+                    secid=secid,
+                    name=nm,
+                    market="GLOBAL",
+                    price=round(px, 4),
+                    chg=round(chg, 4),
+                    pct=round(pct, 2),
+                    open=op,
+                    high=safe_float(it.get("high24h"), None),
+                    low=safe_float(it.get("low24h"), None),
+                    volume=safe_float(it.get("vol24h"), 0.0) or 0.0,
+                    amount=safe_float(it.get("volCcy24h"), 0.0) or 0.0,
+                    quote_time=now_s,
+                    source="okx",
+                    currency="USD",
+                )
+            except Exception:
+                continue
+        return out

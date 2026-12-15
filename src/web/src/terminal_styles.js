@@ -4616,6 +4616,110 @@ html.dark .anf-float-v2 {
 }
 .sf-dot.up { background: var(--up); opacity: 0.9; }
 .sf-dot.down { background: var(--down); opacity: 0.9; }
+
+/* ==================== Unified Minimalist Graphite Shimmer Skeletons ==================== */
+@keyframes o2Shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.o2-skel {
+  display: block;
+  border-radius: 4px;
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.05) 25%, rgba(15, 23, 42, 0.105) 50%, rgba(15, 23, 42, 0.05) 75%);
+  background-size: 200% 100%;
+  animation: o2Shimmer 1.35s ease-in-out infinite;
+}
+:root[data-theme="dark"] .o2-skel,
+html.dark .o2-skel {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.045) 25%, rgba(255, 255, 255, 0.095) 50%, rgba(255, 255, 255, 0.045) 75%);
+  background-size: 200% 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .o2-skel { animation: none; }
+}
+.o2-skel-list {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 12px;
+  gap: 0;
+  width: 100%;
+}
+.o2-skel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--fin-hairline);
+}
+.o2-skel-row:last-child { border-bottom: 0; }
+.o2-skel-chart-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  background: var(--fin-card, var(--card));
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 14px 16px 16px;
+  gap: 10px;
+}
+.o2-skel-chart-inline {
+  flex: 1;
+  width: 100%;
+  min-height: 110px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 14px 16px 16px;
+  gap: 10px;
+}
+.o2-skel-bars {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding-top: 8px;
+}
+.o2-skel-bars > span {
+  flex: 1;
+  border-radius: 3px 3px 0 0;
+}
+.o2-skel-heat {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 0.9fr;
+  grid-template-rows: 1.15fr 0.85fr;
+  gap: 5px;
+  padding: 2px;
+  width: 100%;
+  min-height: 120px;
+}
+.o2-skel-heat > span {
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+}
+.o2-skel-kv-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 2px;
+  width: 100%;
+}
+.o2-skel-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+.o2-skel-kv-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--fin-hairline);
+}
 `
 
 let _injected = false

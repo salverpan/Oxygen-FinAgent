@@ -88,6 +88,108 @@ export function useMarket(ctx) {
   const dashWlInterval = ref('1d')
 
   const dashKlineData = ref(null)
+  const dashKlineLoading = ref(false)
+  const mktKlineLoading = ref(false)
+  const widgetKlineLoading = reactive({})
+
+  // Client-side LRU K-line cache for instant 0ms symbol switching + inflight deduplication
+  const _klineClientCache = new Map()
+  const _klineInflight = new Map()
+  const _KLINE_CACHE_MAX = 64
+  let _dashKlineReqSeq = 0
+  let _mktKlineReqSeq = 0
+  let _hoverPrefetchTimer = 0
+  let _watchlistWarmed = false
+
+  function _klineCacheKey(secid, interval) {
+    return `${String(secid || '').trim()}|${String(interval || '1d').trim()}`
+  }
+
+  function _getKlineCache(secid, interval) {
+    const k = _klineCacheKey(secid, interval)
+    const entry = _klineClientCache.get(k)
+    if (!entry) return null
+    // Refresh LRU order
+    _klineClientCache.delete(k)
+    _klineClientCache.set(k, entry)
+    return entry
+  }
+
+  function _putKlineCache(secid, interval, data) {
+    if (!secid || !data || !data.ok) return
+    const k = _klineCacheKey(secid, interval || data.interval || '1d')
+    _klineClientCache.delete(k)
+    _klineClientCache.set(k, { data, fetchedAt: Date.now() })
+    if (_klineClientCache.size > _KLINE_CACHE_MAX) {
+      const oldest = _klineClientCache.keys().next().value
+      if (oldest) _klineClientCache.delete(oldest)
+    }
+  }
+
+  function _isKlineCacheFresh(entry, interval) {
+    if (!entry) return false
+    const ttlMs = isIntradayInterval(interval) ? 45000 : 120000
+    return (Date.now() - entry.fetchedAt) < ttlMs && !(entry.data && entry.data._stale)
+  }
+
+  async function _fetchKlineDedup(secid, interval, limit, name, force, includeNews = true) {
+    const iv = interval || '1d'
+    const key = _klineCacheKey(secid, iv)
+    if (!force && _klineInflight.has(key)) {
+      return _klineInflight.get(key)
+    }
+    const qs = new URLSearchParams({
+      secid,
+      interval: iv,
+      limit: String(limit || 140),
+      name: name || '',
+    })
+    if (force) qs.set('force', '1')
+    if (!includeNews) qs.set('include_news', '0')
+    const p = api.get('/api/market/kline?' + qs.toString())
+      .then((res) => {
+        if (res && res.ok) _putKlineCache(secid, iv, res)
+        return res
+      })
+      .finally(() => {
+        if (_klineInflight.get(key) === p) _klineInflight.delete(key)
+      })
+    _klineInflight.set(key, p)
+    return p
+  }
+
+  function prefetchKlineSymbol(it, intervalOverride) {
+    if (!it || !it.secid) return
+    const iv = intervalOverride || (ctx.dashMarketsMode && ctx.dashMarketsMode.value ? mktInterval.value : dashWlInterval.value) || '1d'
+    const cached = _getKlineCache(it.secid, iv)
+    if (cached && _isKlineCacheFresh(cached, iv)) return
+    clearTimeout(_hoverPrefetchTimer)
+    _hoverPrefetchTimer = setTimeout(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      _fetchKlineDedup(it.secid, iv, 140, it.name || '', false, false).catch(() => {})
+    }, 140)
+  }
+
+  async function _warmTopWatchlistKlines(list) {
+    if (_watchlistWarmed || !Array.isArray(list) || !list.length) return
+    _watchlistWarmed = true
+    const iv = dashWlInterval.value || '1d'
+    const top = list.slice(0, 5)
+    for (let i = 0; i < top.length; i++) {
+      if (typeof document !== 'undefined' && document.hidden) break
+      const it = top[i]
+      if (!it || !it.secid) continue
+      const cached = _getKlineCache(it.secid, iv)
+      if (!cached || !_isKlineCacheFresh(cached, iv)) {
+        try {
+          await _fetchKlineDedup(it.secid, iv, 140, it.name || '', false, false)
+        } catch (_e) { /* ignore */ }
+        if (i < top.length - 1) {
+          await new Promise((r) => setTimeout(r, 450))
+        }
+      }
+    }
+  }
 
   const mktView = ref('panels')
 
@@ -225,6 +327,9 @@ export function useMarket(ctx) {
           dashWlSelected.value = marketOverview.watchlist[0]
           loadDashKline(false)
         }
+        if (marketOverview.watchlist.length > 1 && !_watchlistWarmed) {
+          setTimeout(() => _warmTopWatchlistKlines(marketOverview.watchlist), 900)
+        }
       }
     } catch (e) { /* ignore */ } finally {
       marketLoading.value = false
@@ -234,33 +339,47 @@ export function useMarket(ctx) {
   async function loadDashKline(force) {
     const sel = dashWlSelected.value
     if (!sel || !sel.secid) return
+    const iv = dashWlInterval.value || '1d'
+    const seq = ++_dashKlineReqSeq
+    const cached = !force ? _getKlineCache(sel.secid, iv) : null
+    if (cached) {
+      dashKlineData.value = cached.data
+      dashKlineLoading.value = false
+      if (_isKlineCacheFresh(cached, iv)) return
+    } else {
+      dashKlineLoading.value = true
+    }
     try {
-      const qs = new URLSearchParams({
-        secid: sel.secid,
-        interval: dashWlInterval.value || '1d',
-        limit: '120',
-        name: sel.name || '',
-      })
-      if (force) qs.set('force', '1')
-      const res = await api.get('/api/market/kline?' + qs.toString())
-      if (res && res.ok) dashKlineData.value = res
-    } catch (e) { /* ignore */ }
+      const res = await _fetchKlineDedup(sel.secid, iv, 120, sel.name || '', !!force, true)
+      if (res && res.ok && seq === _dashKlineReqSeq) {
+        dashKlineData.value = res
+      }
+    } catch (e) { /* ignore */ } finally {
+      if (seq === _dashKlineReqSeq) dashKlineLoading.value = false
+    }
   }
 
   async function loadMarketKline(secid, force) {
     const sid = secid || mktSelectedSecid.value
     if (!sid) return
+    const iv = mktInterval.value || '1d'
+    const seq = ++_mktKlineReqSeq
+    const cached = !force ? _getKlineCache(sid, iv) : null
+    if (cached) {
+      mktKlineData.value = cached.data
+      mktKlineLoading.value = false
+      if (_isKlineCacheFresh(cached, iv)) return
+    } else {
+      mktKlineLoading.value = true
+    }
     try {
-      const qs = new URLSearchParams({
-        secid: sid,
-        interval: mktInterval.value || '1d',
-        limit: '160',
-        name: mktSelectedName.value || '',
-      })
-      if (force) qs.set('force', '1')
-      const res = await api.get('/api/market/kline?' + qs.toString())
-      if (res && res.ok) mktKlineData.value = res
-    } catch (e) { /* ignore */ }
+      const res = await _fetchKlineDedup(sid, iv, 160, mktSelectedName.value || '', !!force, true)
+      if (res && res.ok && seq === _mktKlineReqSeq) {
+        mktKlineData.value = res
+      }
+    } catch (e) { /* ignore */ } finally {
+      if (seq === _mktKlineReqSeq) mktKlineLoading.value = false
+    }
   }
 
   async function loadMarketSectors(force, regionOverride) {
@@ -457,6 +576,12 @@ export function useMarket(ctx) {
       const kd = widgetKlineMap[wid]
       if (kd && kd.secid && ticks[kd.secid]) {
         widgetKlineMap[wid] = _patchKlineWithTick(kd, ticks[kd.secid])
+      }
+    }
+    for (const [ck, entry] of _klineClientCache.entries()) {
+      const kd = entry && entry.data
+      if (kd && kd.secid && ticks[kd.secid]) {
+        entry.data = _patchKlineWithTick(kd, ticks[kd.secid])
       }
     }
   }
@@ -723,26 +848,36 @@ export function useMarket(ctx) {
 
   async function loadWidgetKlineById(wid, secid, interval, name, force) {
     if (!wid || !secid) return
-    const reqKey = `${secid}|${interval || '1d'}`
-    if (!force && widgetKlineReqMap[wid] === reqKey) return
+    const iv = interval || '1d'
+    const reqKey = `${secid}|${iv}`
+    if (!force && widgetKlineReqMap[wid] === reqKey && widgetKlineMap[wid]) return
     widgetKlineReqMap[wid] = reqKey
+    const cached = !force ? _getKlineCache(secid, iv) : null
+    if (cached) {
+      widgetKlineMap[wid] = cached.data
+      widgetKlineLoading[wid] = false
+      if (_isKlineCacheFresh(cached, iv)) return
+    } else {
+      widgetKlineLoading[wid] = true
+    }
     try {
-      const qs = new URLSearchParams({
-        secid,
-        interval: interval || '1d',
-        limit: '140',
-        name: name || '',
-      })
-      if (force) qs.set('force', '1')
-      const res = await api.get('/api/market/kline?' + qs.toString())
+      const res = await _fetchKlineDedup(secid, iv, 140, name || '', !!force, true)
       if (res && res.ok && widgetKlineReqMap[wid] === reqKey) {
         widgetKlineMap[wid] = res
-      } else if (widgetKlineReqMap[wid] === reqKey) {
+      } else if (widgetKlineReqMap[wid] === reqKey && !cached) {
         delete widgetKlineReqMap[wid]
       }
     } catch (e) {
-      if (widgetKlineReqMap[wid] === reqKey) delete widgetKlineReqMap[wid]
+      if (widgetKlineReqMap[wid] === reqKey && !cached) delete widgetKlineReqMap[wid]
+    } finally {
+      if (widgetKlineReqMap[wid] === reqKey) widgetKlineLoading[wid] = false
     }
+  }
+
+  function isWidgetKlineLoading(w, scope) {
+    if (w && w.id && widgetKlineLoading[w.id]) return true
+    if (scope === 'markets') return mktKlineLoading.value && !mktKlineData.value
+    return dashKlineLoading.value && !dashKlineData.value
   }
 
   function getDashWlSelected(w) {
@@ -801,10 +936,10 @@ export function useMarket(ctx) {
     if (w && w.id) {
       ctx.onUpdateWidgetConfig('dashboard', w.id, { interval: iv })
       const sel = getDashWlSelected(w)
-      if (sel && sel.secid) loadWidgetKlineById(w.id, sel.secid, iv, sel.name, true)
+      if (sel && sel.secid) loadWidgetKlineById(w.id, sel.secid, iv, sel.name, false)
     } else {
       dashWlInterval.value = iv
-      loadDashKline(true)
+      loadDashKline(false)
     }
   }
 
@@ -831,7 +966,7 @@ export function useMarket(ctx) {
   function setMktWidgetSymbol(w, it) {
     if (!w || !it || !it.secid) return
     ctx.onUpdateWidgetConfig('markets', w.id, { secid: it.secid, symbol: it.symbol || it.secid, secidName: it.name || it.symbol || it.secid })
-    loadWidgetKlineById(w.id, it.secid, getMktWidgetInterval(w), it.name, true)
+    loadWidgetKlineById(w.id, it.secid, getMktWidgetInterval(w), it.name, false)
   }
 
   function clearMktWidgetSymbol(w) {
@@ -846,10 +981,10 @@ export function useMarket(ctx) {
       ctx.onUpdateWidgetConfig('markets', w.id, { interval: iv })
       const sid = (w.config && w.config.secid) || mktSelectedSecid.value
       const nm = (w.config && w.config.secidName) || mktSelectedName.value
-      if (sid) loadWidgetKlineById(w.id, sid, iv, nm, true)
+      if (sid) loadWidgetKlineById(w.id, sid, iv, nm, false)
     } else {
       mktInterval.value = iv
-      loadMarketKline(mktSelectedSecid.value, true)
+      loadMarketKline(mktSelectedSecid.value, false)
     }
   }
 
@@ -1125,6 +1260,11 @@ export function useMarket(ctx) {
     dashWlSelected,
     dashWlInterval,
     dashKlineData,
+    dashKlineLoading,
+    mktKlineLoading,
+    widgetKlineLoading,
+    isWidgetKlineLoading,
+    prefetchKlineSymbol,
     getDashWlSelected,
     getDashWlInterval,
     getDashKlineData,

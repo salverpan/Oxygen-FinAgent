@@ -1,4 +1,4 @@
-import{b as a}from"./chunk-5DD6MXUE.js";import{e}from"./chunk-D4K3IWQY.js";import"./chunk-VC46IEJQ.js";var r={name:"GlobalCardBody",props:{widget:{type:Object,required:!0},scope:{type:String,default:"dashboard"}},setup(){let t=a(),c=e("asset"),i=["#4273bd","#0f9d58","#d97706","#7c3aed","#64748b","#0891b2"],o={equity:"\u80A1\u7968",etf:"ETF",bond:"\u503A\u5238",commodity:"\u5546\u54C1",crypto:"\u52A0\u5BC6",cash:"\u73B0\u91D1",fx:"\u5916\u6C47"};function n(s){return o[String(s||"").toLowerCase()]||String(s||"").toUpperCase()}return{...t,exposureTab:c,EXP_COLORS:i,assetLabel:n}},template:`
+import{b as a}from"./chunk-5DD6MXUE.js";import{e}from"./chunk-D4K3IWQY.js";import"./chunk-VC46IEJQ.js";var p={name:"GlobalCardBody",props:{widget:{type:Object,required:!0},scope:{type:String,default:"dashboard"}},setup(){let t=a(),i=e("asset"),l=["#4273bd","#0f9d58","#d97706","#7c3aed","#64748b","#0891b2"],n={equity:"\u80A1\u7968",etf:"ETF",bond:"\u503A\u5238",commodity:"\u5546\u54C1",crypto:"\u52A0\u5BC6",cash:"\u73B0\u91D1",fx:"\u5916\u6C47"};function o(s){return n[String(s||"").toLowerCase()]||String(s||"").toUpperCase()}return{...t,exposureTab:i,EXP_COLORS:l,assetLabel:o}},template:`
     <!-- 1. Global Market Board (Unified Watchlist / Indices / US-HK / FX / Commodities / Bonds / Crypto / Movers) -->
     <div v-if="widget.type === 'global_market_board'" class="ft-panel-body gcb-body-flush">
       <div v-if="(widget.config && widget.config.board) === 'watchlist'" class="gcb-sub-input">
@@ -12,9 +12,20 @@ import{b as a}from"./chunk-5DD6MXUE.js";import{e}from"./chunk-D4K3IWQY.js";impor
         />
       </div>
       <div class="gcb-scroll">
-        <div v-if="!globalBoardItems(widget).length" class="gcb-empty">\u6682\u65E0\u884C\u60C5\u6570\u636E</div>
+        <div v-if="marketLoading && !globalBoardItems(widget).length" class="o2-skel-list">
+          <div v-for="i in 7" :key="'gbsk-' + i" class="o2-skel-row">
+            <div style="display:flex;flex-direction:column;gap:5px;flex:1">
+              <span class="o2-skel" :style="{ width: (42 + (i % 3) * 14) + '%', height: '11px' }"></span>
+              <span class="o2-skel" style="width:28%;height:8px"></span>
+            </div>
+            <span class="o2-skel" style="width:52px;height:11px"></span>
+            <span class="o2-skel" style="width:44px;height:11px"></span>
+          </div>
+        </div>
+        <div v-else-if="!globalBoardItems(widget).length" class="gcb-empty">\u6682\u65E0\u884C\u60C5\u6570\u636E</div>
         <div v-for="row in globalBoardItems(widget)" :key="widget.id + '-' + row.secid"
              :class="['gcb-quote-row', mktSelectedSecid === row.secid ? 'on' : '']"
+             @mouseenter="prefetchKlineSymbol(row)"
              @click="scope === 'markets' ? selectMarketSymbol(row) : onDashboardQuickPickSymbol(row)">
           <div class="gcb-q-name">
             <span class="gcb-q-title">{{ row.name || row.symbol }}</span>
@@ -60,7 +71,13 @@ import{b as a}from"./chunk-5DD6MXUE.js";import{e}from"./chunk-D4K3IWQY.js";impor
     <!-- 3. Global Economic, Central Bank & Earnings Calendar -->
     <div v-else-if="widget.type === 'econ_calendar'" class="ft-panel-body gcb-body-flush">
       <div class="gcb-scroll">
-        <div v-if="econCalendar.loading && !econCalendar.events.length" class="gcb-empty">\u52A0\u8F7D\u5168\u7403\u65E5\u7A0B\u2026</div>
+        <div v-if="econCalendar.loading && !econCalendar.events.length" class="o2-skel-list">
+          <div v-for="i in 6" :key="'ecsk-' + i" class="o2-skel-row">
+            <span class="o2-skel" style="width:58px;height:10px;flex:none"></span>
+            <span class="o2-skel" :style="{ width: (46 + (i % 3) * 12) + '%', height: '11px' }"></span>
+            <span class="o2-skel" style="width:40px;height:10px;flex:none"></span>
+          </div>
+        </div>
         <div v-else-if="!econCalendarFiltered(widget).length" class="gcb-empty">\u6682\u65E0\u5339\u914D\u7684\u5B8F\u89C2\u6216\u8D22\u62A5\u4E8B\u4EF6</div>
         <div v-for="ev in econCalendarFiltered(widget)" :key="ev.id"
              :class="['gcb-cal-row', 'imp-' + (ev.impact || 'low')]"
@@ -121,7 +138,13 @@ import{b as a}from"./chunk-5DD6MXUE.js";import{e}from"./chunk-D4K3IWQY.js";impor
       </div>
 
       <div class="gcb-scroll gcb-regime-list">
-        <div v-if="volRegime.loading && !volRegime.metrics.length" class="gcb-empty">\u83B7\u53D6\u6CE2\u52A8\u7387\u4E0E\u4FE1\u7528\u5229\u5DEE\u2026</div>
+        <div v-if="volRegime.loading && !volRegime.metrics.length" class="o2-skel-list" style="padding:2px 0">
+          <div v-for="i in 6" :key="'vrsk-' + i" class="o2-skel-row">
+            <span class="o2-skel" :style="{ width: (36 + (i % 3) * 10) + '%', height: '11px' }"></span>
+            <span class="o2-skel" style="width:46px;height:11px"></span>
+            <span class="o2-skel" style="width:42px;height:11px"></span>
+          </div>
+        </div>
         <div v-else-if="!volRegime.metrics.length" class="gcb-empty">\u6682\u65E0\u6CE2\u52A8\u7387\u4E0E\u4FE1\u7528\u6570\u636E</div>
         <div v-for="m in volRegime.metrics" :key="m.key"
              :class="['gcb-reg-row', m.secid ? 'is-clickable' : '']"
@@ -144,7 +167,22 @@ import{b as a}from"./chunk-5DD6MXUE.js";import{e}from"./chunk-D4K3IWQY.js";impor
 
     <!-- 5. Security Fundamentals & Filings Snapshot -->
     <div v-else-if="widget.type === 'security_fundamentals'" class="ft-panel-body gcb-body-pad">
-      <div v-if="secFundamentalsLoading && !secFundamentals" class="gcb-empty">\u52A0\u8F7D\u4F30\u503C\u4E0E\u8D22\u52A1\u6570\u636E\u2026</div>
+      <div v-if="secFundamentalsLoading" class="o2-skel-kv-wrap">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+          <div style="display:flex;flex-direction:column;gap:6px;flex:1">
+            <span class="o2-skel" style="width:48%;height:15px"></span>
+            <span class="o2-skel" style="width:32%;height:10px"></span>
+          </div>
+          <span class="o2-skel" style="width:74px;height:16px"></span>
+        </div>
+        <span class="o2-skel" style="width:100%;height:6px;border-radius:999px"></span>
+        <div class="o2-skel-kv-grid">
+          <div v-for="i in 10" :key="'sfsk-' + i" class="o2-skel-kv-cell">
+            <span class="o2-skel" style="width:44%;height:10px"></span>
+            <span class="o2-skel" style="width:30%;height:11px"></span>
+          </div>
+        </div>
+      </div>
       <div v-else-if="!secFundamentals" class="gcb-empty">\u9009\u62E9\u4EFB\u610F\u6807\u7684\u67E5\u770B\u5168\u7403\u57FA\u672C\u9762\u5FEB\u7167</div>
       <div v-else class="gcb-scroll gcb-fund-wrap">
         <div class="gcb-fund-hero">
@@ -266,4 +304,4 @@ import{b as a}from"./chunk-5DD6MXUE.js";import{e}from"./chunk-D4K3IWQY.js";impor
         </div>
       </template>
     </div>
-  `};export{r as GlobalCardBody};
+  `};export{p as GlobalCardBody};

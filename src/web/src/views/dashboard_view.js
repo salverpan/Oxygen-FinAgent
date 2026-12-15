@@ -376,6 +376,7 @@ export const DashboardView = {
                         </div>
                         <div v-for="item in (marketOverview.watchlist || [])" :key="'dwl-' + w.id + '-' + item.secid"
                              :class="['wl-row', getDashWlSelected(w) && getDashWlSelected(w).secid === item.secid ? 'on' : '']"
+                             @mouseenter="prefetchKlineSymbol(item, getDashWlInterval(w))"
                              @click="selectDashWatchItemFor(w, item)">
                           <div style="min-width:0;overflow:hidden">
                             <div style="font-weight:600;color:var(--foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ item.name }}</div>
@@ -411,6 +412,13 @@ export const DashboardView = {
                                        :show-markers="!(w.config && w.config.showMarkers === false)"
                                        :redlines="(w.config && w.config.redlines) || []"
                                        @pick-marker="onPickKlineNewsMarker" />
+                          <div v-if="isWidgetKlineLoading(w, 'dashboard')" class="o2-skel-chart-overlay" aria-hidden="true">
+                            <div class="o2-skel-bars">
+                              <span v-for="(h, bi) in [32,48,42,60,55,72,64,82,68,54,76,88,70,62]" :key="'dks-' + bi"
+                                    class="o2-skel" :style="{ height: h + '%' }"></span>
+                            </div>
+                            <span class="o2-skel" style="width:100%;height:8px"></span>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -421,7 +429,9 @@ export const DashboardView = {
                     <div v-if="marketSectors.length" style="flex:1;min-height:0;display:flex;position:relative">
                       <sector-treemap :items="marketSectors" :config="w.config || {}" :theme="cfg.ui_theme" height="100%" @pick="onPickSector" />
                     </div>
-                    <div v-else class="hint" style="padding:18px;text-align:center">加载中…</div>
+                    <div v-else class="o2-skel-heat" aria-hidden="true">
+                      <span v-for="i in 6" :key="'dsh-' + i" class="o2-skel"></span>
+                    </div>
                   </div>
 
                   <!-- Macro Yields & FX Matrix (Single-header card: .mc-spread-bar lifted to header) -->
@@ -429,6 +439,13 @@ export const DashboardView = {
                     <div v-if="macroData.treasury && macroData.treasury.rates && macroData.treasury.rates.length"
                          style="flex:1 1 110px;min-height:96px;display:flex;position:relative">
                       <yield-chart :rates="macroData.treasury.rates" :theme="cfg.ui_theme" height="100%" />
+                    </div>
+                    <div v-else class="o2-skel-chart-inline" aria-hidden="true">
+                      <div class="o2-skel-bars">
+                        <span v-for="(h, bi) in [38,52,64,74,80,72,66,70]" :key="'dmc-' + bi"
+                              class="o2-skel" :style="{ height: h + '%' }"></span>
+                      </div>
+                      <span class="o2-skel" style="width:100%;height:7px"></span>
                     </div>
                     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:5px;flex:none">
                       <div v-for="fx in macroFxGrid" :key="fx.pair"
@@ -948,6 +965,13 @@ export const DashboardView = {
                                    :show-markers="!(w.config && w.config.showMarkers === false)"
                                    :redlines="(w.config && w.config.redlines) || []"
                                    @pick-marker="onPickKlineNewsMarker" />
+                      <div v-if="isWidgetKlineLoading(w, 'markets')" class="o2-skel-chart-overlay" aria-hidden="true">
+                        <div class="o2-skel-bars">
+                          <span v-for="(h, bi) in [35,50,44,62,58,74,66,84,70,56,78,90,72,64]" :key="'mks-' + bi"
+                                class="o2-skel" :style="{ height: h + '%' }"></span>
+                        </div>
+                        <span class="o2-skel" style="width:100%;height:8px"></span>
+                      </div>
                     </div>
                   </div>
 
@@ -956,7 +980,9 @@ export const DashboardView = {
                     <div v-if="marketSectors.length" style="flex:1;min-height:0;display:flex;position:relative">
                       <sector-treemap :items="marketSectors" :config="w.config || {}" :theme="cfg.ui_theme" height="100%" @pick="onPickSector" />
                     </div>
-                    <div v-else class="hint" style="padding:18px;text-align:center">加载中…</div>
+                    <div v-else class="o2-skel-heat" aria-hidden="true">
+                      <span v-for="i in 6" :key="'msh-' + i" class="o2-skel"></span>
+                    </div>
                   </div>
 
                   <!-- Macro Curve (Single-header card) -->
@@ -1048,6 +1074,7 @@ export const DashboardView = {
                        class="ft-panel-body" style="padding:0;gap:0">
                     <div v-for="it in marketMoverItems(w.type)" :key="w.id + '-' + it.secid"
                          :class="['mk-row', 'mk-row-mover', mktSelectedSecid === it.secid ? 'on' : '']"
+                         @mouseenter="prefetchKlineSymbol(it)"
                          @click="selectMarketSymbol(it)">
                       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500">
                         {{ it.name }} <span class="hint ft-mono" style="font-size:10.5px">{{ it.symbol }}</span>
@@ -1073,6 +1100,7 @@ export const DashboardView = {
                     <div style="flex:1;min-height:0;overflow-y:auto">
                       <div v-for="row in (marketOverview.watchlist || [])" :key="w.id + '-' + row.secid"
                            :class="['mk-row', 'mk-row-wl', mktSelectedSecid === row.secid ? 'on' : '', (w.config && w.config.hideChg) ? 'no-chg' : '', (w.config && w.config.hideSpark) ? 'no-spark' : '']"
+                           @mouseenter="prefetchKlineSymbol(row)"
                            @click="selectMarketSymbol(row)">
                         <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500" :title="row.symbol">
                           {{ row.name }}
@@ -1133,6 +1161,7 @@ export const DashboardView = {
                   <div v-else class="ft-panel-body" style="padding:0;gap:0">
                     <div v-for="row in marketPanelItems(w)" :key="w.id + '-' + row.secid"
                          :class="['mk-row', mktSelectedSecid === row.secid ? 'on' : '', (w.config && w.config.hideChg) ? 'no-chg' : '', (w.config && w.config.hideSpark) ? 'no-spark' : '']"
+                         @mouseenter="prefetchKlineSymbol(row)"
                          @click="selectMarketSymbol(row)">
                       <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500" :title="row.symbol">
                         {{ row.name }}
@@ -1189,7 +1218,7 @@ export const DashboardView = {
                 <div class="o2-text-tabs">
                   <button v-for="iv in ['5m','15m','60m','1d','1w','1M']" :key="'dk-' + iv" type="button"
                           :class="['o2-text-tab', mktInterval === iv ? 'on' : '']"
-                          @click="mktInterval = iv; loadMarketKline(mktSelectedSecid, true)">{{ iv === '1M' ? '1M' : iv.toUpperCase() }}</button>
+                          @click="mktInterval = iv; loadMarketKline(mktSelectedSecid, false)">{{ iv === '1M' ? '1M' : iv.toUpperCase() }}</button>
                 </div>
                 <div class="o2-text-tabs" style="margin-left:auto">
                   <button type="button" :class="['o2-text-tab', chartOpts.ma ? 'on' : '']" :aria-pressed="chartOpts.ma" @click="chartOpts.ma = !chartOpts.ma">均线</button>
@@ -1198,10 +1227,17 @@ export const DashboardView = {
                 </div>
               </div>
 
-              <div class="mk-chart-box" :style="{ height: mktDetailChartHeight + 'px' }">
+              <div class="mk-chart-box" style="position:relative" :style="{ height: mktDetailChartHeight + 'px' }">
                 <kline-chart :data="mktKlineData" :theme="cfg.ui_theme"
                              :show-ma="chartOpts.ma" :show-vol="chartOpts.vol" :show-markers="chartOpts.markers"
                              @pick-marker="onPickKlineNewsMarker" />
+                <div v-if="mktKlineLoading" class="o2-skel-chart-overlay" aria-hidden="true">
+                  <div class="o2-skel-bars">
+                    <span v-for="(h, bi) in [34,48,42,60,54,72,64,82,68,52,74,86]" :key="'ins-' + bi"
+                          class="o2-skel" :style="{ height: h + '%' }"></span>
+                  </div>
+                  <span class="o2-skel" style="width:100%;height:7px"></span>
+                </div>
               </div>
 
               <split-resizer direction="h" v-model="mktDetailChartHeight" :min="150" :max="540"

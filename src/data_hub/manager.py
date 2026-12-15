@@ -23,11 +23,13 @@ from .base import BaseDataProvider
 from .circuit_breaker import CircuitBreaker
 from .providers import (
     BaostockProvider,
+    BinanceProvider,
     CbrProvider,
     CninfoProvider,
     CoinGeckoProvider,
     EastMoneyProvider,
     NasdaqProvider,
+    OkxProvider,
     PytdxProvider,
     SecEdgarProvider,
     SinaProvider,
@@ -78,10 +80,10 @@ _ROUTE_ORDER: dict[tuple[str, str], list[str]] = {
     ("US", "fundamentals"): ["ext:fmp", "sec_edgar", "ext:bind:"],
     ("US", "announcements"): ["sec_edgar", "ext:bind:"],
     # --- Global / FX / Commodities / Crypto ---
-    ("GLOBAL", "bars_1d"): ["cbr", "eastmoney", "yahoo", "stooq", "coingecko", "ext:tushare", "ext:bind:"],
-    ("GLOBAL", "bars_5m_deep"): ["eastmoney", "yahoo", "ext:bind:"],
-    ("GLOBAL", "bars_5m_recent"): ["eastmoney", "yahoo", "ext:bind:"],
-    ("GLOBAL", "realtime_quote"): ["eastmoney", "sina", "coingecko", "cbr", "yahoo", "ext:bind:"],
+    ("GLOBAL", "bars_1d"): ["cbr", "binance", "okx", "eastmoney", "yahoo", "stooq", "coingecko", "ext:tushare", "ext:bind:"],
+    ("GLOBAL", "bars_5m_deep"): ["binance", "okx", "eastmoney", "yahoo", "ext:bind:"],
+    ("GLOBAL", "bars_5m_recent"): ["binance", "okx", "eastmoney", "yahoo", "ext:bind:"],
+    ("GLOBAL", "realtime_quote"): ["binance", "okx", "eastmoney", "sina", "coingecko", "cbr", "yahoo", "ext:bind:"],
 }
 
 
@@ -202,6 +204,8 @@ class DataProviderManager:
             CninfoProvider(proxy_url=self.proxy_url),
             SecEdgarProvider(proxy_url=self.proxy_url),
             CoinGeckoProvider(proxy_url=self.proxy_url),
+            BinanceProvider(proxy_url=self.proxy_url),
+            OkxProvider(proxy_url=self.proxy_url),
             CbrProvider(proxy_url=self.proxy_url),
         ]
         for p in builtins:
@@ -333,7 +337,7 @@ class DataProviderManager:
         min_bars: int = 1,
         exclude: set[str] | None = None,
     ) -> tuple[list[UnifiedBar], str]:
-        sym, mkt, _ = canonicalize(symbol)
+        sym, mkt, ac = canonicalize(symbol)
         cands = self._ordered_candidates("bars_1d", mkt, mode=mode, exclude=exclude)
         best: list[UnifiedBar] = []
         best_src = ""
@@ -358,7 +362,7 @@ class DataProviderManager:
         mode: str = "auto",
         exclude: set[str] | None = None,
     ) -> tuple[list[UnifiedBar], str]:
-        sym, mkt, _ = canonicalize(symbol)
+        sym, mkt, ac = canonicalize(symbol)
         span_days = (end_date - start_date).days if (start_date and end_date) else 30
         rkey = "bars_5m_deep" if span_days > 45 else "bars_5m_recent"
         cands = self._ordered_candidates("bars_5m", mkt, mode=mode, route_key_override=rkey, exclude=exclude)
@@ -439,7 +443,7 @@ class DataProviderManager:
         limit: int = 24,
         mode: str = "auto",
     ) -> tuple[list[UnifiedFundamental], str]:
-        sym, mkt, _ = canonicalize(symbol)
+        sym, mkt, ac = canonicalize(symbol)
         cands = self._ordered_candidates("fundamentals", mkt, mode=mode)
         for p in cands:
             rows, _err = self._exec_with_breaker(
@@ -450,7 +454,7 @@ class DataProviderManager:
         return [], ""
 
     def fetch_moneyflow(self, symbol: str, *, limit: int = 60, mode: str = "auto") -> tuple[list[UnifiedMoneyFlow], str]:
-        sym, mkt, _ = canonicalize(symbol)
+        sym, mkt, ac = canonicalize(symbol)
         cands = self._ordered_candidates("moneyflow", mkt, mode=mode)
         for p in cands:
             rows, _err = self._exec_with_breaker(p, p.fetch_moneyflow, sym, limit=limit)
@@ -459,7 +463,7 @@ class DataProviderManager:
         return [], ""
 
     def fetch_announcements(self, symbol: str, *, limit: int = 20, mode: str = "auto") -> tuple[list[UnifiedAnnouncement], str]:
-        sym, mkt, _ = canonicalize(symbol)
+        sym, mkt, ac = canonicalize(symbol)
         cands = self._ordered_candidates("announcements", mkt, mode=mode)
         for p in cands:
             rows, _err = self._exec_with_breaker(p, p.fetch_announcements, sym, limit=limit)
@@ -681,7 +685,7 @@ class DataHub:
         persist: bool = False,
         mode: str = "auto",
     ) -> dict[str, Any]:
-        sym, mkt, _ = canonicalize(symbol)
+        sym, mkt, ac = canonicalize(symbol)
         iv = (interval or "1d").strip()
         meta = resolve_symbol_from_db(self.db_path, sym)
         name = meta.get("name") or sym
@@ -835,7 +839,7 @@ class DataHub:
         }
 
     def get_fundamentals(self, symbol: str, *, limit: int = 12, prefer_local: bool = True, persist: bool = True) -> dict[str, Any]:
-        sym, mkt, _ = canonicalize(symbol)
+        sym, mkt, ac = canonicalize(symbol)
         qs = self._qstore()
         if prefer_local and qs is not None and hasattr(qs, "query_fundamentals"):
             try:
@@ -854,7 +858,7 @@ class DataHub:
         return {"ok": bool(dicts), "symbol": sym, "source": src, "items": dicts}
 
     def get_moneyflow(self, symbol: str, *, limit: int = 30, prefer_local: bool = True, persist: bool = True) -> dict[str, Any]:
-        sym, mkt, _ = canonicalize(symbol)
+        sym, mkt, ac = canonicalize(symbol)
         qs = self._qstore()
         if prefer_local and qs is not None and hasattr(qs, "query_moneyflow"):
             try:
@@ -875,7 +879,7 @@ class DataHub:
         return {"ok": bool(dicts), "symbol": sym, "source": src, "items": dicts}
 
     def get_announcements(self, symbol: str, *, limit: int = 15, prefer_local: bool = False, persist: bool = True) -> dict[str, Any]:
-        sym, mkt, _ = canonicalize(symbol)
+        sym, mkt, ac = canonicalize(symbol)
         qs = self._qstore()
         if prefer_local and qs is not None and hasattr(qs, "query_announcements"):
             try:
