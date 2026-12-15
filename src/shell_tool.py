@@ -13,50 +13,34 @@ ENCODING_PREAMBLE = (
     "$OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
 )
 
-PROMPT = """
-8. 需要查看本机文件、目录、环境或运行命令时，调用 pwsh。每次调用都是独立的 PowerShell 进程，不保留上下文；切换目录请传 workdir，不要依赖 cd。路径使用 Windows 格式，环境变量使用 $env:NAME。
-9. 非零退出码会标为 [exit code: N]，先排查原因再继续；超时会终止进程并标 [timed out after Nms]；超长输出只保留尾部，完整内容见返回提示中的日志路径。
-10. 删除、覆盖或移动文件前先确认解析后的绝对路径；不要给 $HOME 赋值。"""
-
-PROMPT_EN = """
-8. Call `pwsh` when you need to inspect local files, directories, environment, or run commands. Each call runs in an isolated PowerShell process (state is not persisted); pass `workdir` instead of relying on `cd`. Use Windows path syntax and `$env:NAME` for environment variables.
-9. Non-zero exit codes appear as `[exit code: N]` — diagnose before proceeding; timeouts terminate the process with `[timed out after Nms]`; very long outputs keep the tail and point to a log path.
-10. Confirm resolved absolute paths before deleting, overwriting, or moving files; never assign to `$HOME`."""
+PROMPT = (
+    "- **Local Shell (`pwsh`)**: Use for local files, directories, environment, or commands. "
+    "Confirm resolved absolute paths before deleting, overwriting, or moving files; "
+    "diagnose non-zero `[exit code: N]` before proceeding."
+)
+PROMPT_EN = PROMPT
 
 
-def prompt_for(lang: str = "zh") -> str:
-    return PROMPT_EN if str(lang or "").lower().startswith("en") else PROMPT
+def prompt_for(lang: str = "en") -> str:
+    return PROMPT
 
 TOOL = {
     "type": "function",
     "function": {
         "name": "pwsh",
         "description": (
-            "在本机执行一条 PowerShell 命令（pwsh -Command）并返回 stdout/stderr。"
-            "每次调用都是新进程，状态不保留；切换目录请传 workdir。"
-            "路径用 Windows 格式（C:\\...），环境变量用 $env:NAME。"
-            "超长输出只保留尾部，完整内容会写入临时文件并返回路径。"
-            "删除或移动前先确认解析后的绝对路径；不要给 $HOME 赋值。"
+            "Run a PowerShell command (`pwsh -Command`) locally and return stdout/stderr. "
+            "Each call is an isolated process (no persisted state); pass `workdir` instead of `cd`. "
+            "Use Windows paths (`C:\\...`) and `$env:NAME`; never assign to `$HOME`. "
+            "Long output keeps the tail and writes full logs to a temp path; timeouts return `[timed out after Nms]`."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "description": {
-                    "type": "string",
-                    "description": "简短说明这条命令的目的",
-                },
-                "command": {
-                    "type": "string",
-                    "description": "要执行的 PowerShell 命令",
-                },
-                "timeoutMs": {
-                    "type": "number",
-                    "description": "超时毫秒数，默认 120000，最大 600000",
-                },
-                "workdir": {
-                    "type": "string",
-                    "description": "工作目录，相对路径基于会话目录解析",
-                },
+                "description": {"type": "string", "description": "Brief purpose of this command"},
+                "command": {"type": "string", "description": "PowerShell command to execute"},
+                "timeoutMs": {"type": "number", "description": "Timeout in ms (default 120000, max 600000)"},
+                "workdir": {"type": "string", "description": "Working directory (relative paths resolve from session cwd)"},
             },
             "required": ["description", "command"],
         },

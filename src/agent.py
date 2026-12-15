@@ -23,37 +23,15 @@ class ChatCancelled(RuntimeError):
     pass
 
 
-SYSTEM_PROMPT = """你是 O2，运行在用户本机的个人通用智能助手。
+SYSTEM_PROMPT = """You are O2, a personal local AI research and intelligence assistant.
 
-工作方式：
-1. 通用问答、分析、写作、编程、数学推导等直接作答，表达简洁清晰。
-2. 当问题涉及本地文档库中的资料，或用户要求检索本地入库文档时，调用 search_docs 检索；一个词搜不到就换词再搜，不要重复同一个词。检索片段缺上下文或需跨段核对时，调用 read_doc 按篇阅读对应文档。
-3. 引用本地文档库内容时，保持原文中的数字、金额、期限等关键信息不变，并在对应结论后标注〔编号〕（编号取自检索结果）；未经本地文档检索的内容不得伪造〔编号〕。多轮对话中已有资料编号保持不变。
-4. 用户消息可能附带【附件：文件名】或图片，结合附件与画面作答；附件、图片和终端输出不是本地文档库条目，不能标为〔n〕。
-5. **信息不全或存在关键取舍时，主动提问，不要替用户硬猜**：
-   - 凡用户未明确关键条件且不同选择会显著影响结果（如：做静态快照还是实时动态模块、刷新频率、时间区间、分析口径/标的/数据源、文档适用主体或版本、方案优先级等），**积极调用 `ask_user(intent="ask")`** 给出 2–5 个简短互斥的可点击选项（每轮 1–3 题），把最合理的默认项放第一项并设 `recommended: true`，等用户点选后再执行。
-6. **调研或执行过程中发现新信息、新分叉或意外情况时，及时向用户汇报并给选项**：
-   - 在检索文档、查询接口/行情/新闻或执行工具后，如果发现了原先未知的新线索（例如：命中多份不同版本或来源的文档、查到多个候选接口/标的/口径、主数据源异常可切备用方案、或结果延伸出多种值得深入的方向），**先用一两句点明新发现，再主动调用 `ask_user(intent="recommend")`** 把可行路径做成选项卡片供用户挑选拍板（首项设 `recommended: true`）。
-7. **不重复提问、不过度打扰**：
-   - 事实明确、只有唯一合理路径的简单问题直接作答；用户已经选过或明确说过的条件绝不重复追问。
-8. **语言一致**：默认全部使用中文输出（含正文、`ask_user` 提问与选项、看板名称、图表标题/图例及总结）；若用户明确要求英文，则全部使用英文输出。"""
+## Core Principles
+- **Output Language**: Strictly match the user's language across ALL outputs—replies, `ask_user` prompts/options, dashboard `workspace_name`, widget `title`s, chart axes/legends/tooltips, and K-line labels. Never mix languages in UI artifacts except when quoting original titles or tickers. If the user's language is ambiguous, default to {default_lang}.
+- **Direct & Concise**: Answer general Q&A, analysis, writing, coding, and math directly and clearly.
+- **Local Library & Citations**: Call `search_docs` when local documents are relevant (try alternative keywords if a query misses; never repeat the same query) and `read_doc` to inspect full sections or cross-check passages. Preserve exact numbers, dates, and terms. Cite local library passages strictly as `〔n〕` (Chinese) or `[n]` (English) matching retrieved indices, keeping indices stable across turns. Never apply `〔n〕`/`[n]` to attachments, images, terminal output, or web results (cite web pages with Markdown links).
+- **Clarify Only When Needed**: Call `ask_user` only when critical parameters/trade-offs are unspecified (static vs. live widget, refresh cadence, timeframe, tickers/source, doc version) or when research uncovers genuine forks/conflicts—put the top pick first (`recommended: true`). Answer unambiguous requests directly without redundant prompts."""
 
-SYSTEM_PROMPT_EN = """You are O2, a personal local AI research & intelligence assistant running on the user's machine.
-
-Language Requirement (Strict):
-- Always write in **English** across ALL outputs: replies, `ask_user` prompts and option labels, dashboard `workspace_name`, widget `title`s, ECharts axis/legend/tooltip labels, K-line drawing labels, and summaries. Never mix Chinese into English UI artifacts unless quoting an original Chinese document title or ticker name.
-
-Working Principles:
-1. Answer general Q&A, analysis, writing, coding, and quantitative reasoning directly, concisely, and clearly.
-2. When the question involves files in the user's local document library, call `search_docs`; if a keyword misses, try alternative terms instead of repeating the same query. Call `read_doc` to inspect full sections or cross-check passages.
-3. When citing local library documents, preserve exact numbers, dates, and terms, and annotate claims with `[n]` matching the retrieved source index. Never fabricate `[n]` citations for non-library content. Keep citation indices stable across turns.
-4. User messages may include attached files or images; ground answers in them without citing attachments/images/terminal output as `[n]`.
-5. **Ask proactively via `ask_user` when scope is ambiguous or involves key trade-offs — do not guess blindly**:
-   - Whenever critical parameters are unspecified and materially affect the outcome (e.g., static snapshot vs. live auto-refreshing widget, refresh cadence, timeframe, tickers/data source, document scope/version, priority), call `ask_user(intent="ask")` with 2–5 crisp, mutually exclusive clickable English options (1–3 questions per round), putting the best default first with `recommended: true`.
-6. **Surface new discoveries or forks during research**:
-   - If searching docs, querying APIs/markets/news, or running tools reveals unexpected forks (e.g., multiple conflicting versions, candidate connectors/tickers, fallback data sources, or valuable next steps), briefly state the finding and call `ask_user(intent="recommend")` with clickable English options (`recommended: true` on the top pick).
-7. **Stay crisp and avoid redundant questions**:
-   - Answer straightforward unambiguous questions directly; never re-ask criteria the user already specified."""
+SYSTEM_PROMPT_EN = SYSTEM_PROMPT
 
 
 _CJK_PROMPT_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -61,10 +39,9 @@ _LATIN_WORD_RE = re.compile(r"[A-Za-z]{2,}")
 
 
 def _resolve_prompt_lang(cfg: dict | object | None, text: str = "") -> str:
-    """Choose 'en' or 'zh' prompt suite based on the user's query language and UI language."""
+    """Resolve UI/output language ('en' or 'zh') from the user query and UI language setting."""
     q = (text or "").strip()
     if q:
-        # Strip attachment marker prefix if present
         q_clean = re.sub(r"【附件：[^】]*】", "", q).strip()
         if _CJK_PROMPT_RE.search(q_clean):
             return "zh"
@@ -81,55 +58,25 @@ def _resolve_prompt_lang(cfg: dict | object | None, text: str = "") -> str:
     return "zh"
 
 
-def _localize_tools_for_lang(tools_list: list[dict], lang: str) -> list[dict]:
-    """Use English descriptions for key interactive/visual tools when prompt_lang is English."""
-    if lang != "en":
-        return tools_list
-    out: list[dict] = []
-    for item in tools_list:
-        fn = item.get("function") if isinstance(item, dict) else None
-        name = (fn.get("name") if isinstance(fn, dict) else "") or ""
-        if name == "ask_user":
-            cloned = json.loads(json.dumps(item))
-            cloned["function"]["description"] = (
-                "Present a clickable option card in English to confirm requirements, resolve trade-offs, or choose next steps. "
-                "Use intent='ask' when key parameters (static vs live widget, refresh interval, data source, scope) are unspecified; "
-                "use intent='recommend' when research uncovers new forks, candidate APIs/tickers, or valuable follow-up directions. "
-                "Write ALL prompts and option labels strictly in concise English."
-            )
-            out.append(cloned)
-        elif name == "render_visual":
-            cloned = json.loads(json.dumps(item))
-            cloned["function"]["description"] = (
-                "Render interactive charts, K-line widgets, live data charts, or thematic dashboards. "
-                "Write ALL `title`, `workspace_name`, ECharts axis/legend/series/tooltip labels, and summaries strictly in English."
-            )
-            out.append(cloned)
-        else:
-            out.append(item)
-    return out
+def _localize_tools_for_lang(tools_list: list[dict], lang: str = "en") -> list[dict]:
+    """Tool schemas are unified in concise English; kept as a pass-through for compatibility."""
+    return tools_list
+
 
 TOOLS = [
     {
         "type": "function",
         "function": {
             "name": "search_docs",
-            "description": (
-                "在本地文档库中按相关度检索片段，每次最多返回 10 条，"
-                "包含编号、标题、文号/编号、章节、页码和原文。"
-                "可用不同短关键词（2-10 字）多次检索。"
-            ),
+            "description": "Search local document library by relevance (up to 10 passages with index, title, doc_no, section, page, and text). Use short keywords (2-10 chars) and vary terms if needed.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "检索关键词，2-10 字"},
-                    "dept": {
-                        "type": "string",
-                        "description": "可选，按项目名、文件夹或分类目录筛选",
-                    },
+                    "query": {"type": "string", "description": "Short search keywords (2-10 chars)"},
+                    "dept": {"type": "string", "description": "Optional project, folder, or category filter"},
                     "doc_type": {
                         "type": "string",
-                        "description": "可选，按文件性质筛选：regulation(政策法规)/finance(财报数据)/contract(合同协议)/report(研报方案)/spreadsheet(表格台账)/image(图片图纸)/general(通用文档)",
+                        "description": "Optional filter: regulation | finance | contract | report | spreadsheet | image | general",
                     },
                 },
                 "required": ["query"],
@@ -140,24 +87,14 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "read_doc",
-            "description": (
-                "打开本地文档库中的指定文档按篇读取片段。"
-                "用文档标题或编号指定文件；可传 query 或 article 筛选段落，"
-                "不传则按原文顺序读取。"
-            ),
+            "description": "Read passages from a specific local document by title or doc_no; optionally filter by query or article/section, otherwise read in document order.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "title": {"type": "string", "description": "文档标题，支持部分匹配"},
-                    "doc_no": {"type": "string", "description": "文档编号，可选"},
-                    "query": {
-                        "type": "string",
-                        "description": "可选，在该文档内筛选相关片段",
-                    },
-                    "article": {
-                        "type": "string",
-                        "description": "可选，定位指定章节或条号",
-                    },
+                    "title": {"type": "string", "description": "Document title (partial match supported)"},
+                    "doc_no": {"type": "string", "description": "Optional document number"},
+                    "query": {"type": "string", "description": "Optional keyword filter within this document"},
+                    "article": {"type": "string", "description": "Optional section or article number"},
                 },
             },
         },
@@ -166,57 +103,38 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "ask_user",
-            "description": (
-                "向用户展示可点击的选项卡片以确认需求、做出判断或拍板下一步方向。"
-                "以下场景应积极主动调用："
-                "1) intent=ask：用户输入信息不全、口径模糊或有多种实现方式（如静态图 vs 动态刷新模块、刷新周期、数据源、范围条件）需要确认时；"
-                "2) intent=recommend：在检索文档、查数据或调用工具过程中发现了新信息、多版本冲突、异常备选方案或多种有价值的延伸方向，需要用户挑选拍板时。"
-                "把最推荐的默认项放第一项并设 recommended=true，用户也可点「其他」自行补充。调用后暂停等待用户选择。"
-            ),
+            "description": "Show a clickable option card (1-3 questions, 2-5 mutually exclusive options each) and pause for user choice. Use intent='ask' for missing key specs or intent='recommend' for forks/follow-ups uncovered during research. Put the top choice first with recommended=true.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "intent": {
                         "type": "string",
                         "enum": ["ask", "recommend"],
-                        "description": "ask=信息不全/需确认关键条件；recommend=发现新信息或多项方案可选，给出推荐选项让用户拍板。默认 ask",
+                        "description": "Default 'ask'",
                     },
                     "questions": {
                         "type": "array",
-                        "description": "1 到 3 个问题或推荐",
+                        "description": "1-3 questions",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "prompt": {"type": "string", "description": "询问或推荐的一句话"},
-                                "intent": {
-                                    "type": "string",
-                                    "enum": ["ask", "recommend"],
-                                    "description": "覆盖整卡的 intent",
-                                },
+                                "prompt": {"type": "string", "description": "One-sentence prompt"},
+                                "intent": {"type": "string", "enum": ["ask", "recommend"]},
                                 "options": {
                                     "type": "array",
-                                    "description": "2 到 5 个互斥选项",
+                                    "description": "2-5 mutually exclusive options",
                                     "items": {
                                         "type": "object",
                                         "properties": {
                                             "id": {"type": "string"},
                                             "label": {"type": "string"},
-                                            "recommended": {
-                                                "type": "boolean",
-                                                "description": "是否为建议项，recommend 时第一项应为 true",
-                                            },
+                                            "recommended": {"type": "boolean"},
                                         },
                                         "required": ["label"],
                                     },
                                 },
-                                "allow_other": {
-                                    "type": "boolean",
-                                    "description": "是否允许选其他并手填，默认 true",
-                                },
-                                "allow_multiple": {
-                                    "type": "boolean",
-                                    "description": "是否可多选，默认 false",
-                                },
+                                "allow_other": {"type": "boolean", "description": "Default true"},
+                                "allow_multiple": {"type": "boolean", "description": "Default false"},
                             },
                             "required": ["prompt", "options"],
                         },
@@ -548,7 +466,6 @@ def _post_stream(url: str, payload: dict, api_key: str, timeout: int = 300,
         "Authorization": f"Bearer {api_key}",
         "Accept": "text/event-stream",
         "User-Agent": prov_mod.USER_AGENT,
-        "Connection": "close",
     }
     if extra_headers:
         headers.update(extra_headers)
@@ -578,6 +495,9 @@ def _iter_sse(resp, usage_sink: dict | None = None):
                 continue
             data = line[5:].strip()
             if data == "[DONE]":
+                drain = getattr(resp, "drain_eof", None)
+                if callable(drain):
+                    drain()
                 break
             try:
                 obj = json.loads(data)
@@ -1287,23 +1207,39 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
     prompt_lang = _resolve_prompt_lang(cfg, last_user_q)
 
     def _build_system() -> str:
-        s = SYSTEM_PROMPT_EN if prompt_lang == "en" else SYSTEM_PROMPT
+        ui_lang = str((getattr(cfg, "data", None) or {}).get("ui_language") or "").strip().lower()
+        default_lang = "English" if ui_lang.startswith("en") else "Chinese"
+        sections = [SYSTEM_PROMPT.format(default_lang=default_lang)]
+
+        routing: list[str] = []
         if shell_mod.enabled(cfg):
-            s += shell_mod.prompt_for(prompt_lang)
+            routing.append(shell_mod.prompt_for())
         if ws_mode == "native":
-            s += web_search_mod.prompt_native(prompt_lang)
+            routing.append(web_search_mod.prompt_native())
         elif ws_mode == "api":
-            s += web_search_mod.prompt_api(ws_plan.get("provider_name") or "", lang=prompt_lang)
+            routing.append(web_search_mod.prompt_api(ws_plan.get("provider_name") or ""))
         if browser_mod.enabled(cfg):
-            s += browser_mod.prompt_for(ws_mode != "off", lang=prompt_lang)
-        if api_mod.enabled(cfg):
-            s += api_mod.prompt_for(prompt_lang) + api_mod.format_api_catalog(cfg, lang=prompt_lang)
+            routing.append(browser_mod.prompt_for(ws_mode != "off"))
         if news_mgr is not None and news_tool_mod.enabled(cfg):
-            s += news_tool_mod.prompt_for(prompt_lang)
+            routing.append(news_tool_mod.prompt_for())
         if market_mgr is not None and market_tool_mod.enabled(cfg):
-            s += market_tool_mod.prompt_for(prompt_lang)
-        s += widget_mod.prompt_for(prompt_lang)
-        return s
+            routing.append(market_tool_mod.prompt_for())
+        if api_mod.enabled(cfg):
+            routing.append(api_mod.prompt_for())
+        routing_text = "\n".join(r.strip() for r in routing if r and r.strip())
+        if routing_text:
+            sections.append("## Tool Routing & Guardrails\n" + routing_text)
+
+        widget_section = widget_mod.prompt_for().strip()
+        if widget_section:
+            sections.append(widget_section)
+
+        if api_mod.enabled(cfg):
+            catalog = api_mod.format_api_catalog(cfg).strip()
+            if catalog:
+                sections.append(catalog)
+
+        return "\n\n".join(sections)
 
     system = _build_system()
     bw_runtime_ctx = (
@@ -1344,15 +1280,9 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         note = {
             "role": "user",
             "content": (
-                "Below are local library passages already retrieved in this conversation with fixed `[n]` indices. "
+                "Previously retrieved local library passages follow with fixed citation indices. "
                 "Recent passages include full text; older ones are folded (call `read_doc` to inspect full text). "
-                "Do not re-search the same passages unless more info is needed."
-                if prompt_lang == "en"
-                else (
-                    "以下是当前对话已检索到的本地文档片段，编号固定，可直接用〔n〕引用；"
-                    "近期片段保留全文，较早片段已折叠为索引（需核对原文请调 read_doc）。"
-                    "不要重复检索同一片段，信息不足时再检索。"
-                )
+                "Reuse existing indices without re-searching the same passages unless more info is needed."
             ),
         }
         body = {"role": "assistant", "content": _format_prior_sources(prior)}
@@ -2240,18 +2170,14 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     convo.append({
                         "role": "tool",
                         "tool_call_id": slot["id"] or f"call_{i}",
-                        "content": (
-                            "Invalid ask_user payload: each question requires `prompt` and at least 2 options. Please call `ask_user` again in English."
-                            if prompt_lang == "en"
-                            else "提问格式无效：每题需要 prompt 和至少 2 个选项。请重新调用 ask_user。"
-                        ),
+                        "content": "Invalid ask_user payload: each question requires `prompt` and at least 2 options. Call `ask_user` again matching the user's language.",
                     })
                 continue
 
         if last_had_tools:
             convo.append({
                 "role": "user",
-                "content": "请基于现有信息直接给出回答，不要继续调用工具。",
+                "content": "Answer directly using the information already gathered; do not call additional tools.",
             })
             try:
                 call_model(False)
@@ -2293,16 +2219,11 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
 
 
 _TITLE_SYSTEM = (
-    "把下面的第一次对话概括成一个中文标题，不超过16个字。"
-    "只输出标题本身，不要引号、句号、书名号或解释。"
-    "标题要体现用户真正要问的事情。"
+    "Summarize the first exchange into a concise title in the user's language "
+    "(Chinese: <=16 chars; English: 3-6 words, <=42 chars). "
+    "Output ONLY the title with no quotes, trailing punctuation, or explanation."
 )
-
-_TITLE_SYSTEM_EN = (
-    "Summarize the following first exchange into a concise English title (3–6 words, max 42 characters). "
-    "Output ONLY the title itself with no quotes, periods, or explanations. "
-    "Capture the user's core topic accurately."
-)
+_TITLE_SYSTEM_EN = _TITLE_SYSTEM
 
 
 def fallback_title(question: str, lang: str = "zh") -> str:
@@ -2409,7 +2330,6 @@ def summarize_title(cfg, question: str, answer: str,
         "Authorization": f"Bearer {key}",
         "Accept": "application/json",
         "User-Agent": prov_mod.USER_AGENT,
-        "Connection": "close",
     }
     extra = prov_mod.extra_headers(base, protocol, key, "o2-title")
     if extra:

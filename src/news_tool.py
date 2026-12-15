@@ -4,44 +4,30 @@ import json
 import time
 
 PROMPT = (
-    "\n\n【多语种实时新闻流与实体情报工具】\n"
-    "当用户询问最新国际/国内新闻、宏观/地缘事件、俄语/英文媒体报道、特定机构/人物/港口/大宗商品动态，"
-    "或需要将外部新闻情报与本地文件交叉分析时，主动调用以下工具：\n"
-    "- `search_news`: 按语义+关键词混合检索已入库的中/英/俄新闻（支持按语种、分类、实体、时间窗筛选）。\n"
-    "- `entity_brief`: 查询特定实体（机构/人物/地区/资产）的近期情绪分布、共现关联实体与相关报道。\n"
-    "- `news_digest`: 获取近 N 小时高冲击快讯与热点概览。\n"
-    "若发现重要外部事件与本地文件相关，请结合 `search_docs` 联合研判。"
+    "- **Multilingual News (`search_news` / `entity_brief` / `news_digest`)**: Use for breaking global/domestic news, "
+    "multilingual coverage (ZH/EN/RU/JA), and entity intelligence; combine with `search_docs` when relevant to local files."
 )
-
-PROMPT_EN = (
-    "\n\n[Multilingual Live News & Entity Intelligence Tools]\n"
-    "When the user asks about breaking global/domestic news, macro/geopolitical events, multilingual media coverage, "
-    "or specific organizations, people, ports, or commodities (or cross-checking external news with local files), proactively call:\n"
-    "- `search_news`: hybrid semantic + keyword search across indexed ZH/EN/RU/JA news (filterable by lang, category, entity, hours).\n"
-    "- `entity_brief`: sentiment distribution, co-mentioned entities, and recent coverage for a specific entity.\n"
-    "- `news_digest`: high-impact headlines and trending entities over the last N hours.\n"
-    "Combine with `search_docs` when external events relate to local library documents."
-)
+PROMPT_EN = PROMPT
 
 
-def prompt_for(lang: str = "zh") -> str:
-    return PROMPT_EN if str(lang or "").lower().startswith("en") else PROMPT
+def prompt_for(lang: str = "en") -> str:
+    return PROMPT
 
 TOOLS = [
     {
         "type": "function",
         "function": {
             "name": "search_news",
-            "description": "在中/英/俄多语种新闻库中进行语义+关键词混合检索，返回中文译文标题、原文标题、来源、时间、情绪与实体标签。",
+            "description": "Hybrid semantic + keyword search across indexed ZH/EN/RU/JA news (returns translated/original titles, source, time, sentiment, and entities).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "检索查询语句或关键词"},
-                    "lang": {"type": "string", "description": "可选，语种过滤：all / zh / en / ru / ja"},
-                    "category": {"type": "string", "description": "可选，分类过滤，如 宏观金融 / 俄语情报 / 航运物流"},
-                    "entity": {"type": "string", "description": "可选，按规范实体名筛选"},
-                    "hours": {"type": "integer", "description": "可选，回溯小时数，如 24 或 168"},
-                    "limit": {"type": "integer", "description": "返回条数，默认 10"},
+                    "query": {"type": "string", "description": "Search query or keywords"},
+                    "lang": {"type": "string", "description": "Optional language: all | zh | en | ru | ja"},
+                    "category": {"type": "string", "description": "Optional category filter"},
+                    "entity": {"type": "string", "description": "Optional canonical entity name"},
+                    "hours": {"type": "integer", "description": "Optional lookback hours (e.g. 24, 168)"},
+                    "limit": {"type": "integer", "description": "Max items (default 10)"},
                 },
                 "required": ["query"],
             },
@@ -51,12 +37,12 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "entity_brief",
-            "description": "获取某实体（公司、央行、港口、人物、大宗商品等）的情报画像：提及次数、情绪倾向、共现关联实体与最近新闻。",
+            "description": "Entity intelligence profile (company/central bank/port/person/commodity): mentions, sentiment breakdown, co-occurring entities, and recent coverage.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "entity": {"type": "string", "description": "实体名称（中文译名或外文原名）"},
-                    "hours": {"type": "integer", "description": "统计窗口小时数，默认 168（7天）"},
+                    "entity": {"type": "string", "description": "Entity name (Chinese or original)"},
+                    "hours": {"type": "integer", "description": "Lookback window in hours (default 168)"},
                 },
                 "required": ["entity"],
             },
@@ -66,14 +52,14 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "news_digest",
-            "description": "拉取近 N 小时重要/高冲击多语种新闻摘要与热门实体榜。",
+            "description": "High-impact multilingual news digest and trending entities over the last N hours.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "hours": {"type": "integer", "description": "回溯小时数，默认 24"},
-                    "category": {"type": "string", "description": "可选，分类过滤"},
-                    "lang": {"type": "string", "description": "可选，语种过滤：all / zh / en / ru / ja"},
-                    "min_impact": {"type": "integer", "description": "最低冲击烈度 1-5，默认 0"},
+                    "hours": {"type": "integer", "description": "Lookback hours (default 24)"},
+                    "category": {"type": "string", "description": "Optional category filter"},
+                    "lang": {"type": "string", "description": "Optional language: all | zh | en | ru | ja"},
+                    "min_impact": {"type": "integer", "description": "Min impact score 1-5 (default 0)"},
                 },
             },
         },

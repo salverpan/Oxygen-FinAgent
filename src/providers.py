@@ -8,11 +8,22 @@ import shutil
 import ssl
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
+
+try:
+    import httpx as _httpx
+except Exception:
+    _httpx = None
+
+try:
+    import truststore as _truststore
+except Exception:
+    _truststore = None
 
 PROTOCOLS = [
     {"id": "openai", "label": "OpenAI 兼容 (v1/chat/completions)"},
@@ -25,17 +36,260 @@ PROTOCOL_IDS = {p["id"] for p in PROTOCOLS}
 USER_AGENT = "O2/1.0"
 
 _ssl_ctx: ssl.SSLContext | None = None
+_HTTP_POOL_LOCK = threading.Lock()
+_HTTP_POOL = None
+_DIRECT_HTTP_POOL = None
+_HTTP_POOL_PROXY_SIG: tuple | None = None
+_HTTP_POOL_PROXY_TS: float = 0.0
+_PROXY_CHECK_TTL = 5.0
 
 
 def ssl_context() -> ssl.SSLContext:
     global _ssl_ctx
     if _ssl_ctx is None:
-        ctx = ssl.create_default_context()
+        if _truststore is not None:
+            try:
+                ctx = _truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            except Exception:
+                ctx = ssl.create_default_context()
+        else:
+            ctx = ssl.create_default_context()
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         if hasattr(ssl, "OP_IGNORE_UNEXPECTED_EOF"):
             ctx.options |= ssl.OP_IGNORE_UNEXPECTED_EOF
         _ssl_ctx = ctx
     return _ssl_ctx
+
+
+def _is_loopback_url(url: str) -> bool:
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").strip().lower()
+        return host in ("127.0.0.1", "localhost", "::1")
+    except Exception:
+        return False
+
+
+def _proxy_signature() -> tuple:
+    try:
+        p = urllib.request.getproxies() or {}
+        return tuple(sorted((str(k).lower(), str(v)) for k, v in p.items() if v))
+    except Exception:
+        return ()
+
+
+def _get_http_pool(direct: bool = False):
+    """Return a shared, thread-safe httpx.Client with Schannel TLS & keep-alive pooling."""
+    global _HTTP_POOL, _DIRECT_HTTP_POOL, _HTTP_POOL_PROXY_SIG, _HTTP_POOL_PROXY_TS
+    if _httpx is None:
+        return None
+    if direct:
+        with _HTTP_POOL_LOCK:
+            if _DIRECT_HTTP_POOL is None:
+                _DIRECT_HTTP_POOL = _httpx.Client(
+                    verify=ssl_context(),
+                    follow_redirects=True,
+                    trust_env=False,
+                    limits=_httpx.Limits(
+                        max_connections=32,
+                        max_keepalive_connections=16,
+                        keepalive_expiry=60.0,
+                    ),
+                )
+            return _DIRECT_HTTP_POOL
+    now = time.monotonic()
+    with _HTTP_POOL_LOCK:
+        need_check = (_HTTP_POOL is None) or ((now - _HTTP_POOL_PROXY_TS) >= _PROXY_CHECK_TTL)
+        if need_check:
+            sig = _proxy_signature()
+            _HTTP_POOL_PROXY_TS = now
+            if _HTTP_POOL is not None and sig != _HTTP_POOL_PROXY_SIG:
+                old = _HTTP_POOL
+                _HTTP_POOL = None
+                try:
+                    old.close()
+                except Exception:
+                    pass
+            if _HTTP_POOL is None:
+                _HTTP_POOL_PROXY_SIG = sig
+                _HTTP_POOL = _httpx.Client(
+                    verify=ssl_context(),
+                    follow_redirects=True,
+                    trust_env=True,
+                    limits=_httpx.Limits(
+                        max_connections=64,
+                        max_keepalive_connections=32,
+                        keepalive_expiry=60.0,
+                    ),
+                )
+        return _HTTP_POOL
+
+
+def close_http_pool() -> None:
+    global _HTTP_POOL, _DIRECT_HTTP_POOL, _HTTP_POOL_PROXY_SIG, _HTTP_POOL_PROXY_TS
+    with _HTTP_POOL_LOCK:
+        clients = [_HTTP_POOL, _DIRECT_HTTP_POOL]
+        _HTTP_POOL = None
+        _DIRECT_HTTP_POOL = None
+        _HTTP_POOL_PROXY_SIG = None
+        _HTTP_POOL_PROXY_TS = 0.0
+    for client in clients:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+
+class _HttpxStream:
+    """Line-iterable byte stream wrapper around an httpx streaming response (returns socket to pool on close)."""
+
+    def __init__(self, cm, resp):
+        self._cm = cm
+        self._resp = resp
+        self.status = int(resp.status_code)
+        self.code = self.status
+        self.headers = resp.headers
+        self._closed = False
+        self._exhausted = False
+        self._raw_iter = resp.iter_bytes()
+        self._buf = bytearray()
+
+    def getcode(self):
+        return self.status
+
+    def readline(self, _limit: int = -1) -> bytes:
+        if self._closed:
+            return b""
+        while True:
+            nl = self._buf.find(b"\n")
+            if nl >= 0:
+                line = bytes(self._buf[: nl + 1])
+                del self._buf[: nl + 1]
+                return line
+            try:
+                chunk = next(self._raw_iter)
+            except StopIteration:
+                self._exhausted = True
+                if self._buf:
+                    line = bytes(self._buf)
+                    self._buf.clear()
+                    return line
+                return b""
+            if chunk:
+                self._buf.extend(chunk)
+
+    def read(self, n: int = -1) -> bytes:
+        if self._closed:
+            return b""
+        if n < 0:
+            parts = [bytes(self._buf)] if self._buf else []
+            self._buf.clear()
+            for chunk in self._raw_iter:
+                if chunk:
+                    parts.append(chunk)
+            self._exhausted = True
+            return b"".join(parts)
+        while len(self._buf) < n:
+            try:
+                chunk = next(self._raw_iter)
+            except StopIteration:
+                self._exhausted = True
+                break
+            if chunk:
+                self._buf.extend(chunk)
+        out = bytes(self._buf[:n])
+        del self._buf[:n]
+        return out
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        line = self.readline()
+        if not line:
+            raise StopIteration
+        return line
+
+    def drain_eof(self) -> None:
+        """Advance past trailing blank/EOF bytes after [DONE] so the socket returns to the keep-alive pool."""
+        if self._closed or self._exhausted:
+            return
+        try:
+            for _ in self._raw_iter:
+                pass
+            self._exhausted = True
+        except Exception:
+            pass
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._cm.__exit__(None, None, None)
+        except Exception:
+            try:
+                self._resp.close()
+            except Exception:
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def _httpx_open(req, timeout: float, stream: bool):
+    url = _req_url(req)
+    client = _get_http_pool(direct=_is_loopback_url(url))
+    if client is None:
+        raise RuntimeError("httpx unavailable")
+    method = _req_method(req)
+    raw_headers = _req_headers(req)
+    headers = {}
+    for k, v in raw_headers.items():
+        kl = k.lower()
+        if kl in ("content-length", "host"):
+            continue
+        # Strip Connection: close so the pool keeps TLS sockets alive across turns
+        if kl == "connection" and str(v).strip().lower() == "close":
+            continue
+        headers[k] = v
+    data = req.data if hasattr(req, "data") else None
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    t_val = max(1.0, float(timeout))
+    t_cfg = _httpx.Timeout(
+        connect=min(15.0, t_val),
+        read=t_val,
+        write=min(30.0, t_val),
+        pool=min(10.0, t_val),
+    )
+
+    if stream:
+        cm = client.stream(method, url, headers=headers, content=data, timeout=t_cfg)
+        resp = cm.__enter__()
+        status = int(resp.status_code)
+        if status >= 400:
+            try:
+                err_body = resp.read()[:65536]
+            except Exception:
+                err_body = b""
+            finally:
+                try:
+                    cm.__exit__(None, None, None)
+                except Exception:
+                    pass
+            _raise_http(url, status, err_body)
+        return _HttpxStream(cm, resp)
+
+    resp = client.request(method, url, headers=headers, content=data, timeout=t_cfg)
+    status = int(resp.status_code)
+    body = resp.content
+    if status >= 400:
+        _raise_http(url, status, body)
+    return _CurlBody(body, status, headers=resp.headers)
 
 
 def is_transient_ssl(exc: BaseException) -> bool:
@@ -112,10 +366,11 @@ def _parse_dump_status(raw: bytes | str) -> int:
 
 
 class _CurlBody:
-    def __init__(self, data: bytes, status: int):
+    def __init__(self, data: bytes, status: int, headers: dict | None = None):
         self._fp = io.BytesIO(data or b"")
         self.status = status
         self.code = status
+        self.headers = headers if headers is not None else {}
 
     def read(self, n: int = -1):
         return self._fp.read() if n < 0 else self._fp.read(n)
@@ -340,11 +595,31 @@ def _curl_open(req, timeout: float, stream: bool):
 
 
 def urlopen(req, timeout: float = 30, retries: int = 3, stream: bool = False):
-    """HTTPS 优先走系统 curl（Windows Schannel），避开 Python OpenSSL 被网关掐断。"""
+    """Persistent keep-alive pool via httpx + Windows Schannel (truststore), with automatic curl.exe & urllib fallback."""
     url = _req_url(req)
     https = (url or "").lower().startswith("https://")
-    curl = _curl_bin() if https else ""
     last = None
+
+    # 1) Fast path: pooled persistent httpx.Client (Keep-Alive TLS reuse, zero subprocess/temp-file overhead)
+    if _httpx is not None:
+        pool_attempts = 2  # Retry once if a stale keep-alive socket was closed by the remote gateway
+        for attempt in range(pool_attempts):
+            try:
+                return _httpx_open(req, timeout=timeout, stream=stream)
+            except urllib.error.HTTPError:
+                raise
+            except Exception as e:
+                last = e
+                # Only retry within the pool on transient connection/protocol resets; otherwise fall through
+                if attempt + 1 < pool_attempts and (
+                    is_transient_ssl(e)
+                    or isinstance(e, (_httpx.RemoteProtocolError, _httpx.ReadError, _httpx.WriteError, _httpx.ConnectError))
+                ):
+                    continue
+                break
+
+    # 2) Fallback: Windows system curl.exe (native Schannel stack for picky gateways)
+    curl = _curl_bin() if https else ""
     if curl:
         try:
             return _curl_open(req, timeout=timeout, stream=stream)
@@ -354,6 +629,8 @@ def urlopen(req, timeout: float = 30, retries: int = 3, stream: bool = False):
             last = e
             if stream:
                 raise
+
+    # 3) Last-resort fallback: stdlib urllib.request
     for attempt in range(max(1, retries)):
         try:
             return urllib.request.urlopen(req, timeout=timeout, context=ssl_context())

@@ -40,60 +40,27 @@ BUILTIN_WIDGET_TYPES = {
     "desk_note",
 }
 
-PROMPT = """
+PROMPT = """## Visualization & K-Line (`render_visual` / `kline_draw` / `manage_widget`)
+- **Dual-Engine Routing**:
+  - *Single-symbol K-line & drawings*: Use Lightweight via `render_visual(mode="cite_widget", widget_type="pro_kline")` (NEVER hand-code ECharts `candlestick`), or `mode="live_chart", engine="lightweight"` for custom indicators/signals/external bars.
+  - *Multi-asset, macro, thematic & custom data*: Follow **L1 `cite_widget` (built-in) -> L2 `live_chart` (dynamic/auto-refresh) -> L3 `echarts` (static JSON only; horizontal bars if >8 items)**.
+  - *Dashboards & updates*: Use `mode="topic_board"` (3-6 `board_widgets`) for thematic boards; edit/refresh existing widgets via `manage_widget(action="list"|"get")` then `update`/`refresh` instead of duplicating.
+- **Minimalist Guardrails**:
+  - Use concise noun-only `title`s (2-8 Chinese chars / 2-5 English words; no colons, conclusions, or subtitles). Never repeat card title in `option.title`, never hardcode loud/rainbow colors (use terminal palette), avoid `graphic` text overlays or unnecessary `dataZoom`; keep <=4 lines or <=12 bars. Put rationale in prose, never dump raw JSON/code.
+  - K-line drawings (`kline_draw`): fetch exact `{time, price}` pivots via `market_query(action="kline")` first; keep <=4 shapes (2-3 recommended). For trade setups, draw 1 `long-position`/`short-position` + <=1 structural line (NEVER add duplicate entry/target/stop horizontal lines). Drawing `text` must be short noun labels only (no prices, sentences, or parentheses)."""
 
-【可视化与 K 线绘图（render_visual / kline_draw / manage_widget）】
-涉及行情走势、技术形态、数据对比、监控研判或建看板时，按双引擎路由：
-
-1. **Lightweight Charts v5（单标的 K 线 / 技术画线 / 自定义活 K 线）**：
-   - 标准 K 线与 MA/BOLL/MACD/RSI：调 `render_visual(mode="cite_widget", widget_type="pro_kline", config={"secid":..., "name":..., "interval":"1d"})`，**严禁**用 ECharts 手写 `candlestick`。
-   - 画线标注：先 `market_query(action="kline")` 取精确 `{time, price}` 拐点，再 `kline_draw(action="replace", ...)`（自动保留用户手工线）；读用户手绘线用 `action="list"`（已区分 `owner="user"|"ai"` 并预换算入场/止盈/止损/盈亏比/持仓天数，直接按换算字段解读）。
-     - **极简画线（单次 ≤4 条，推荐 2~3 条）**：① 做多/做空布局画 1 个 `long-position`/`short-position`（填 `targetPrice`/`stopPrice` 与 `holdDays` 或 `points[1].time`）+ 最多 1 条结构线（趋势线/通道/箱体/斐波那契或 1 条关键位横线），**严禁重复画止盈/止损/入场横线**；② 纯形态分析最多 2 条 `horizontal-line`（关键支撑+压力）+ 1~2 条趋势/通道/斐波那契/箱体。
-     - **图上零解释文案**：理由与计划写正文，`text` 仅允许 2~6 字纯名词短标（不写价格/括号/整句）。
-   - 自定义活 K 线（自研指标/买卖箭头/动态通道/外部 API K 线）：`render_visual(mode="live_chart", engine="lightweight", code=..., params=..., refresh_policy=...)`，`def build(ctx, params)` 返回 `{"engine":"lightweight","secid":...,"interval":"1d","bars":[...],"overlays":[{"name":...,"color":...,"lineStyle":"dashed","data":[{"time":"YYYY-MM-DD","value":...}]}],"markers":[{"time":...,"position":"belowBar","shape":"arrowUp","color":...,"text":"买点"}],"subpanes":[{"name":...,"kind":"bar|line","color":...,"levels":[0],"data":[...]}],"priceLines":[{"price":...,"color":...,"label":"ATR止损"}]}`。
-
-2. **ECharts 5（多标的对比、板块、宏观、专题与业务数据）** — 按 L1→L2→L3 匹配：
-   - **L1 内置模块 (`cite_widget`)**：场景吻合优先引用（可选 `widget_type` 见 schema 列表）。
-   - **L2 活数据图 (`live_chart`)**：内置未覆盖且数据来自行情/宏观/舆情/外部 API 或需自动更新时选用，传 `code`（`def build(ctx, params) -> dict` 返回 ECharts option）+ `params` + `refresh_policy`。`ctx` 内置 `math/statistics/datetime/collections/itertools/functools/json/re` 及：`ctx.market.kline(secid, interval="1d", limit=120) / sectors(limit=40) / overview() / macro()`、`ctx.api.call(connector, path="", method="GET", query=None, body=None, headers=None, extract_path="", url="") / list() / describe(connector)`、`ctx.news.query(q="", hours=168, limit=80)`、`ctx.search.web(query, count=8) / kb(query, limit=8)`、`ctx.today() / now()`。
-   - **L3 静态快照 (`echarts`)**：仅用于固定数据（静态对照表/固定指标），传纯 JSON `option`（无 JS 函数）；>8 项改横向柱状图。
-   - 通用与极简审美规范：`title` 限 2~8 字纯名词短标（不写结论句/冒号副标题/括号补充）；`grid` 用 `{containLabel:true,left:12,right:16,top:20,bottom:16}`；**严禁**在 `option.title` 重复卡片标题、**严禁**手写彩虹/高饱和花哨配色（交给终端统一色板）、**严禁**在图内叠 `graphic` 文本框或多余 `dataZoom`；推荐单图 ≤4 条折线或 ≤12 根柱（超量用横向柱）；如需在卡片头展示核心数字，返回可选字段 `"_card":{"kpi":"38.4","delta":"+2.1%","note":"90D均值 36.2"}` 由卡片外壳统一渲染。不在正文贴长 JSON/代码；存库/上看板设 `save_to_library`/`pin_to_dashboard`；口径不明优先 `ask_user`。
-
-3. **专题看板与原地维护**：`mode="topic_board"` 传 `workspace_name` + 3~6 个 `board_widgets`；修改/刷新已有模块先 `manage_widget(action="get"|"list")` 再 `update`/`refresh`，不重复新建。
-"""
-
-PROMPT_EN = """
-
-[Visualization, Dashboards & K-Line Drawing (`render_visual` / `kline_draw` / `manage_widget`)]
-IMPORTANT: Write ALL `workspace_name`, widget `title`, ECharts axis/legend/series/tooltip labels, and K-line drawing `text` labels strictly in **English**.
-
-Route requests using the dual-engine workflow:
-
-1. **Lightweight Charts v5 (Single-symbol K-line / Technical Drawings / Custom Live K-line)**:
-   - Standard K-line & MA/BOLL/MACD/RSI: call `render_visual(mode="cite_widget", widget_type="pro_kline", config={"secid":..., "name":..., "interval":"1d"})`. NEVER hand-code an ECharts `candlestick`.
-   - Drawings: first call `market_query(action="kline")` for exact `{time, price}` pivots, then `kline_draw(action="replace", ...)` (preserves user drawings); inspect user-drawn shapes via `action="list"` (distinguishes `owner="user"|"ai"` with pre-computed entry/target/stop/R:R/hold days).
-     - **Minimalist drawings (<=4 shapes per call, 2–3 recommended)**: (a) for long/short trade setups, draw 1 `long-position`/`short-position` (with `targetPrice`/`stopPrice` and `holdDays` or `points[1].time`) + at most 1 structural line — NEVER add duplicate horizontal lines for entry/target/stop; (b) for pattern analysis, at most 2 `horizontal-line` (key support + resistance) + 1–2 trend/channel/fib/box shapes.
-     - **Short chart labels only**: put thesis & rationale in prose; drawing `text` must be 2–4 concise English noun words (no full sentences, prices, or parentheses).
-   - Custom live K-line (custom indicators/signals/channels/external API bars): `render_visual(mode="live_chart", engine="lightweight", code=..., params=..., refresh_policy=...)`, where `def build(ctx, params)` returns `{"engine":"lightweight","secid":...,"interval":"1d","bars":[...],"overlays":[...],"markers":[...],"subpanes":[...],"priceLines":[...]}`.
-
-2. **ECharts 5 (Multi-asset comparison, sectors, macro, thematic & custom data)** — follow L1 -> L2 -> L3:
-   - **L1 Built-in Widget (`cite_widget`)**: prefer built-in `widget_type` when it matches the task.
-   - **L2 Live Data Chart (`live_chart`)**: use when not covered by built-in widgets and backed by market/macro/news/external APIs or auto-refresh. Pass `code` (`def build(ctx, params) -> dict` returning an ECharts option) + `params` + `refresh_policy`. `ctx` includes `math/statistics/datetime/collections/itertools/functools/json/re` plus `ctx.market.kline/sectors/overview/macro`, `ctx.api.call/list/describe`, `ctx.news.query`, `ctx.search.web/kb`, `ctx.today()/now()`.
-   - **L3 Static Snapshot (`echarts`)**: only for fixed static data; pass pure JSON `option` (no JS functions); use horizontal bars for >8 categories.
-   - **Minimalist visual rules**: keep `title` concise (2–5 English noun words; no colons, conclusions, or parenthetical subtitles); use `grid: {containLabel:true,left:12,right:16,top:20,bottom:16}`; NEVER repeat the card title in `option.title`, NEVER hardcode rainbow/loud colors (rely on the terminal palette), and avoid `graphic` text overlays or unnecessary `dataZoom`; keep <=4 lines or <=12 bars. To surface a headline figure cleanly in the card header, attach optional `"_card":{"kpi":"38.4","delta":"+2.1%","note":"90D avg 36.2"}`. Do not dump raw JSON/code into prose. Set `save_to_library`/`pin_to_dashboard` when saving/pinning; use `ask_user` first when scope is ambiguous.
-
-3. **Thematic Dashboards & In-Place Maintenance**: use `mode="topic_board"` with an English `workspace_name` + 3–6 `board_widgets`; to edit or refresh an existing widget, call `manage_widget(action="get"|"list")` then `update`/`refresh` instead of duplicating it.
-"""
+PROMPT_EN = PROMPT
 
 
-def prompt_for(lang: str = "zh") -> str:
-    return PROMPT_EN if str(lang or "").lower().startswith("en") else PROMPT
+def prompt_for(lang: str = "en") -> str:
+    return PROMPT
 
 TOOLS = [
     {
         "type": "function",
         "function": {
             "name": "render_visual",
-            "description": "渲染图表或看板：live_chart=动态脚本图(ECharts/Lightweight)；echarts=静态快照；cite_widget=引用内置终端模块；topic_board=多模块专题看板。",
+            "description": "Render interactive chart or dashboard: live_chart=dynamic Python script (ECharts/Lightweight); echarts=static JSON; cite_widget=built-in terminal widget; topic_board=multi-widget workspace.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -104,19 +71,19 @@ TOOLS = [
                     "engine": {
                         "type": "string",
                         "enum": ["auto", "echarts", "lightweight"],
-                        "description": "live_chart 引擎，默认 auto",
+                        "description": "Engine for live_chart (default auto)",
                     },
                     "widget_id": {
                         "type": "string",
-                        "description": "已有模块 ID（如 cw_xxx），传入则原地更新并同步看板",
+                        "description": "Existing widget ID (e.g. cw_xxx) to update in place",
                     },
                     "title": {
                         "type": "string",
-                        "description": "2~8 字纯名词短标（如 航运咽喉、金油比）",
+                        "description": "Short noun-only title (2-8 ZH chars / 2-5 EN words)",
                     },
                     "description": {
                         "type": "string",
-                        "description": "存库时的简短用途备注，日常可省略",
+                        "description": "Optional brief note when saving to library",
                     },
                     "category": {
                         "type": "string",
@@ -124,44 +91,47 @@ TOOLS = [
                     },
                     "code": {
                         "type": "string",
-                        "description": "live_chart 必填：定义 `def build(ctx, params):` 返回 ECharts option 或 Lightweight 协议 dict",
+                        "description": (
+                            "Required for live_chart: Python defining `def build(ctx, params) -> dict`. "
+                            "ECharts returns option dict (`grid={containLabel:true,left:12,right:16,top:20,bottom:16}`; optional `'_card':{'kpi','delta','note'}`). "
+                            "Lightweight returns `{engine:'lightweight',secid,interval,bars,overlays:[{name,color,lineStyle,data:[{time,value}]}],markers:[{time,position,shape,color,text}],subpanes:[{name,kind,color,levels,data}],priceLines:[{price,color,label}]}`. "
+                            "Stdlib: math,statistics,datetime,collections,itertools,functools,json,re. "
+                            "ctx: ctx.market.kline(secid,interval='1d',limit=120)/sectors(limit=40)/overview()/macro(), "
+                            "ctx.api.call(connector,path='',method='GET',query=None,body=None,headers=None,extract_path='',url='')/list()/describe(connector), "
+                            "ctx.news.query(q='',hours=168,limit=80), ctx.search.web(query,count=8)/kb(query,limit=8), ctx.today()/now()."
+                        ),
                     },
-                    "params": {
-                        "type": "object",
-                        "description": "配合 code 的可调默认参数字典",
-                    },
+                    "params": {"type": "object", "description": "Tunable default params passed to build(ctx, params)"},
                     "refresh_policy": {
                         "type": "string",
                         "enum": ["manual", "1m", "5m", "15m", "1h", "4h", "daily"],
-                        "description": "live_chart 刷新策略，默认 daily",
+                        "description": "Auto-refresh cadence for live_chart (default daily)",
                     },
                     "option": {
                         "type": "object",
-                        "description": "echarts 静态图的纯 JSON option（不含 JS 函数）",
+                        "description": "Pure JSON ECharts option for static mode (no JS functions; grid={containLabel:true,left:12,right:16,top:20,bottom:16}; optional '_card')",
                     },
                     "widget_type": {
                         "type": "string",
                         "description": (
-                            "cite_widget 模块类型："
-                            "pro_kline(K线) | rebased_compare(多标的归一) | formula_spread(跨资产价差) | "
-                            "percentile_barcode(历史分位) | macro_clock(美林时钟) | macro_curve(美债曲线) | "
-                            "rate_spread_watch(利率利差) | corr_matrix(相关性) | risk_drawdown(回撤) | "
-                            "market_breadth(宽度) | style_factor(风格因子) | commodity_dashboard(大宗) | "
-                            "chokepoint_watch(航运咽喉) | sector_heatmap(板块热力) | capital_flow(资金流) | "
-                            "rotation_quadrant(轮动象限) | analog_finder(历史剧本) | event_study(事件回测) | "
-                            "divergence_radar(背离雷达) | geo_odds(地缘赔率) | entity_pulse(实体脉冲) | intel_catalyst(催化剂)"
+                            "Built-in cite_widget type: "
+                            "pro_kline | rebased_compare | formula_spread | percentile_barcode | "
+                            "macro_clock | macro_curve | rate_spread_watch | corr_matrix | risk_drawdown | "
+                            "market_breadth | style_factor | commodity_dashboard | chokepoint_watch | "
+                            "sector_heatmap | capital_flow | rotation_quadrant | analog_finder | "
+                            "event_study | divergence_radar | geo_odds | entity_pulse | intel_catalyst"
                         ),
                     },
                     "config": {
                         "type": "object",
-                        "description": "cite_widget 参数，如 {\"secid\":\"0.399300\",\"name\":\"沪深300\",\"preset\":\"gold_oil\"}",
+                        "description": "cite_widget config, e.g. {\"secid\":\"0.399300\",\"name\":\"CSI 300\",\"interval\":\"1d\"} or {\"preset\":\"gold_oil\"}",
                     },
-                    "save_to_library": {"type": "boolean", "description": "存入模块库，默认 false"},
-                    "pin_to_dashboard": {"type": "boolean", "description": "钉选到当前看板，默认 false"},
-                    "workspace_name": {"type": "string", "description": "topic_board 专题工作区名"},
+                    "save_to_library": {"type": "boolean", "description": "Save to widget library (default false)"},
+                    "pin_to_dashboard": {"type": "boolean", "description": "Pin to active dashboard (default false)"},
+                    "workspace_name": {"type": "string", "description": "Workspace name for topic_board"},
                     "board_widgets": {
                         "type": "array",
-                        "description": "topic_board 模块数组 [{type,title,w,h,config,option}]",
+                        "description": "3-6 widget items for topic_board: [{type,title,w,h,config,option}]",
                         "items": {"type": "object"},
                     },
                 },
@@ -173,23 +143,20 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "manage_widget",
-            "description": "查看、原地修改、刷新或删除已保存的自定义/活数据模块。",
+            "description": "List, inspect, update in place, refresh, or delete saved custom/live widgets.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["list", "get", "update", "refresh", "delete"],
-                    },
-                    "widget_id": {"type": "string", "description": "get/update/refresh/delete 必填"},
+                    "action": {"type": "string", "enum": ["list", "get", "update", "refresh", "delete"]},
+                    "widget_id": {"type": "string", "description": "Required for get/update/refresh/delete"},
                     "title": {"type": "string"},
                     "description": {"type": "string"},
-                    "code": {"type": "string", "description": "update 新的 def build(ctx, params) 代码"},
-                    "params": {"type": "object", "description": "update 参数（默认与旧参数浅合并）"},
-                    "replace_params": {"type": "boolean", "description": "true 则完全替换 params"},
+                    "code": {"type": "string", "description": "Updated def build(ctx, params) script"},
+                    "params": {"type": "object", "description": "Updated params (shallow-merged by default)"},
+                    "replace_params": {"type": "boolean", "description": "True to replace params completely"},
                     "refresh_policy": {"type": "string", "enum": ["manual", "1m", "5m", "15m", "1h", "4h", "daily"]},
-                    "option": {"type": "object", "description": "update 静态 ECharts option"},
-                    "pin_to_dashboard": {"type": "boolean", "description": "update 时顺便钉选到当前看板"},
+                    "option": {"type": "object", "description": "Updated static ECharts option"},
+                    "pin_to_dashboard": {"type": "boolean", "description": "Also pin to active dashboard on update"},
                 },
                 "required": ["action"],
             },
@@ -199,21 +166,21 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "kline_draw",
-            "description": "在 Lightweight K 线图上查看、绘制或清除技术画线（实时同步终端与看板）。",
+            "description": "Inspect, draw, or clear technical annotations on a Lightweight K-line chart (synced to terminal & dashboard). Fetch exact {time, price} pivots via market_query(action='kline') first.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "secid": {"type": "string", "description": "如 1.600519、0.399300、105.NVDA、101.GC00Y"},
-                    "interval": {"type": "string", "enum": ["1d", "1w", "1M"], "description": "默认 1d"},
+                    "secid": {"type": "string", "description": "e.g. 1.600519, 0.399300, 105.NVDA, 101.GC00Y"},
+                    "interval": {"type": "string", "enum": ["1d", "1w", "1M"], "description": "Default 1d"},
                     "action": {
                         "type": "string",
                         "enum": ["list", "add", "replace", "clear"],
-                        "description": "list=读用户/AI画线及换算点位；add=追加；replace=替换旧AI线(保留用户线)；clear=清除",
+                        "description": "list=read user/AI drawings (owner='user'|'ai' with pre-computed entry/target/stop/R:R/holdDays); add=append; replace=replace AI drawings (preserves user drawings); clear=remove",
                     },
-                    "clear_all": {"type": "boolean", "description": "clear 时 true 连用户线一并清除，默认 false"},
+                    "clear_all": {"type": "boolean", "description": "With clear, true also removes user drawings (default false)"},
                     "drawings": {
                         "type": "array",
-                        "description": "add/replace 画线数组（≤4条，配线与短标规范见系统提示）",
+                        "description": "Up to 4 shapes (2-3 recommended; pattern analysis: <=2 horizontal-line + 1-2 structural shapes)",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -247,10 +214,10 @@ TOOLS = [
                                         "required": ["time", "price"],
                                     },
                                 },
-                                "targetPrice": {"type": "number", "description": "position 止盈价"},
-                                "stopPrice": {"type": "number", "description": "position 止损价"},
-                                "holdDays": {"type": "integer", "description": "position 预期持仓自然日数（未设 points[1].time 时生效）"},
-                                "text": {"type": "string", "description": "2~6 字纯名词短标"},
+                                "targetPrice": {"type": "number", "description": "Take-profit price for position"},
+                                "stopPrice": {"type": "number", "description": "Stop-loss price for position"},
+                                "holdDays": {"type": "integer", "description": "Expected calendar hold days (when points[1].time omitted)"},
+                                "text": {"type": "string", "description": "Short noun label (2-6 ZH chars / 2-4 EN words)"},
                                 "color": {"type": "string"},
                                 "lineStyle": {"type": "string", "enum": ["solid", "dashed", "dotted"]},
                                 "width": {"type": "number"},

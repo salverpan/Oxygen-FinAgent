@@ -3399,12 +3399,11 @@ class NewsManager:
                 # 1) English news in EN mode: NEVER translate! Lightweight English NER/sentiment/impact/conflict only.
                 if en_todo:
                     en_base_prompt = (
-                        "Financial & geopolitical news wire analyzer. Return ONLY a strict JSON array, no explanation.\n"
-                        "Format per item: {\"id\":number,\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"tag\"],"
+                        "Financial & geopolitical news analyzer. Return ONLY a strict JSON array.\n"
+                        "Item: {\"id\":num,\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"tag\"],"
                         "\"en\":[{\"n\":\"Canonical English Entity\",\"t\":\"ORG|PER|LOC|ASSET\",\"s\":\"b|s|n\"}]}\n"
-                        "Rules: st/s: b=bullish, s=bearish, n=neutral; cl: 0=normal 3=tariffs/sanctions 5=major conflict (omit 0); "
-                        "tg: 1-3 tags; en: up to 3 trackable proper nouns (country/institution/company/key person/asset/commodity), "
-                        "NO generic nouns or temporary event phrases, normalize variants to main entity, return [] if none."
+                        "Rules: st/s: b=bullish s=bearish n=neutral; cl: 0=normal 3=tariffs/sanctions 5=major conflict (omit 0); "
+                        "tg: 1-3 tags; en: <=3 trackable proper nouns (no generic nouns/event phrases; normalize to main entity; [] if none)."
                     )
                     for i in range(0, len(en_todo), 20):
                         batch = en_todo[i : i + 20]
@@ -3476,13 +3475,11 @@ class NewsManager:
                 # 2) Non-English news in EN mode: translate to concise English + extract English entities
                 if other_todo:
                     to_en_prompt = (
-                        "Multilingual financial & geopolitical intelligence translator. Translate each item accurately into concise English, "
-                        "and extract core entities & sentiment. Return ONLY a strict JSON array, no explanation.\n"
-                        "Format per item: {\"id\":number,\"te\":\"English Headline\",\"se\":\"1-sentence English summary\","
-                        "\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"tag\"],"
-                        "\"en\":[{\"n\":\"Canonical English Entity\",\"t\":\"ORG|PER|LOC|ASSET\",\"a\":\"Original Name\",\"s\":\"b|s|n\"}]}\n"
-                        "Rules: st/s: b=bullish, s=bearish, n=neutral; cl: 0=normal 1=watch 2=disruption 3=tariffs/sanctions 4=escalation 5=major conflict (omit 0); "
-                        "tg: 1-3 tags; en: up to 3 trackable proper nouns, NO generic nouns or temporary event phrases, omit `a` if same as `n`."
+                        "Financial & geopolitical news translator. Translate each item into concise English and extract entities/sentiment. Return ONLY a strict JSON array.\n"
+                        "Item: {\"id\":num,\"te\":\"English Headline\",\"se\":\"1-sentence English lead\",\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"tag\"],"
+                        "\"en\":[{\"n\":\"Canonical English Entity\",\"t\":\"ORG|PER|LOC|ASSET\",\"a\":\"Original\",\"s\":\"b|s|n\"}]}\n"
+                        "Rules: st/s: b=bullish s=bearish n=neutral; cl: 0=normal 1=watch 2=disruption 3=tariffs/sanctions 4=escalation 5=major conflict (omit 0); "
+                        "tg: 1-3 tags; en: <=3 trackable proper nouns (no generic nouns/event phrases; omit `a` if equal to `n`; [] if none)."
                     )
                     for i in range(0, len(other_todo), 16):
                         batch = other_todo[i : i + 16]
@@ -3578,12 +3575,12 @@ class NewsManager:
             # 1) Chinese news: ultra-lightweight NER/sentiment/impact/conflict batch (NO translation tokens!)
             if zh_todo:
                 zh_base_prompt = (
-                    "金融与地缘快讯分析器。仅返回严格 JSON 数组，禁止解释。\n"
-                    "每项格式：{\"id\":数字,\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"标签\"],"
+                    "Financial & geopolitical news analyzer (Chinese output). Return ONLY a strict JSON array.\n"
+                    "Item: {\"id\":num,\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"中文标签\"],"
                     "\"en\":[{\"n\":\"规范中文实体名\",\"t\":\"ORG|PER|LOC|ASSET\",\"s\":\"b|s|n\"}]}\n"
-                    "规则：st/s 中 b=利多 s=利空 n=中性；cl 0=常态 3=关税制裁 5=重大冲突(0可省)；"
-                    "tg 1-3个(临时事件放tg)；en 最多3个长期可追踪的专有名词(国家/核心机构/公司/重要人物/金融资产商品)，"
-                    "严禁抽泛指普通名词(如事故/火灾/设备/数据库)或自造事件短语，衍生词归到主主体(如特朗普政府->特朗普)，无核心主体返回[]。"
+                    "Rules: st/s: b=bullish s=bearish n=neutral; cl: 0=normal 3=tariffs/sanctions 5=major conflict (omit 0); "
+                    "tg: 1-3 Chinese tags (put event names in tg); en: <=3 trackable proper nouns in Simplified Chinese "
+                    "(no generic nouns or event phrases; normalize derivatives to main entity, e.g. 特朗普政府->特朗普; [] if none)."
                 )
                 for i in range(0, len(zh_todo), 20):
                     batch = zh_todo[i : i + 20]
@@ -3660,12 +3657,12 @@ class NewsManager:
 
             # 2) Foreign news: batch-16 compact translation + NER + scoring + dynamic glossary
             base_sys_prompt = (
-                "中/英/俄/日金融与地缘情报翻译官。将每条新闻精准译为简洁简体中文，并抽取核心实体与情绪。仅返回严格 JSON 数组，禁止解释。\n"
-                "每项格式：{\"id\":数字,\"tz\":\"中文标题\",\"sz\":\"1句中文核心导语\",\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,"
-                "\"tg\":[\"标签\"],\"en\":[{\"n\":\"规范中文实体名\",\"t\":\"ORG|PER|LOC|ASSET\",\"a\":\"原文名\",\"s\":\"b|s|n\"}]}\n"
-                "规则：st/s 中 b=利多 s=利空 n=中性；cl 0=常态 1=关注 2=扰动 3=关税制裁 4=升级袭击 5=重大冲突(0可省)；"
-                "tg 1-3个(事件名称放tg)；en 最多3个长期可追踪的专有名词(国家/核心机构/公司/重要人物/金融资产商品)，"
-                "严禁抽泛指普通名词(如锅炉房/数据库/事故/装备)或临时事件短语，衍生词归到主主体，地方杂闻或无核心主体时返回[]，a与n相同时可省。"
+                "Multilingual financial & geopolitical translator. Translate each item into concise Simplified Chinese and extract entities/sentiment. Return ONLY a strict JSON array.\n"
+                "Item: {\"id\":num,\"tz\":\"中文标题\",\"sz\":\"1句中文导语\",\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"中文标签\"],"
+                "\"en\":[{\"n\":\"规范中文实体名\",\"t\":\"ORG|PER|LOC|ASSET\",\"a\":\"原文名\",\"s\":\"b|s|n\"}]}\n"
+                "Rules: st/s: b=bullish s=bearish n=neutral; cl: 0=normal 1=watch 2=disruption 3=tariffs/sanctions 4=escalation 5=major conflict (omit 0); "
+                "tg: 1-3 Chinese tags (put event names in tg); en: <=3 trackable proper nouns in Simplified Chinese "
+                "(no generic nouns or event phrases; normalize derivatives to main entity; omit `a` if equal to `n`; [] if none)."
             )
             for i in range(0, len(foreign_todo), 16):
                 batch = foreign_todo[i : i + 16]
@@ -3783,9 +3780,8 @@ class NewsManager:
             if not ch:
                 return {"ok": False, "error": "No LLM API configured"}
             sys_prompt = (
-                "You are a professional financial & geopolitical news translator. "
-                "Translate the following article faithfully and fluently into well-paragraphed English, "
-                "preserving all numbers, dates, percentages, and institution names. Output ONLY the English translation."
+                "Financial & geopolitical news translator. Translate faithfully into well-paragraphed English, "
+                "preserving all numbers, dates, percentages, and institution names. Output ONLY the translation."
             )
             user_prompt = f"Title: {item.get('title_orig')}\n\nArticle:\n{content_orig[:12000]}"
             content_en = _call_llm(
@@ -3820,21 +3816,23 @@ class NewsManager:
         ch = resolve_news_llm(self.config.data)
         if not ch:
             return {"ok": False, "error": "未配置可用的大模型 API"}
+        gloss_body = self._glossary_prompt_for_texts([item.get("title_orig") or "", content_orig[:12000]])
         sys_prompt = (
-            "你是专业中/英/俄/日金融与地缘新闻精翻专家。请将正文忠实、通顺、分段落翻译为简体中文，"
-            "保留数字、时间、百分比和机构名称，直接输出中文译文。"
-            + self._glossary_prompt()
+            "Financial & geopolitical news translator. Translate faithfully into well-paragraphed Simplified Chinese, "
+            "preserving all numbers, dates, percentages, and institution names. Output ONLY the translation."
+            + gloss_body
         )
-        user_prompt = f"标题：{item.get('title_orig')}\n\n正文：\n{content_orig[:12000]}"
+        user_prompt = f"Title: {item.get('title_orig')}\n\nArticle:\n{content_orig[:12000]}"
         content_zh = _call_llm(
             ch, sys_prompt, user_prompt, timeout=60.0,
             usage_db=self.store.db_path, usage_source="news_l2",
         )
         self.store.save_l2_item(item_id, content_orig, content_zh=content_zh)
         if item.get("l1_status") != "done":
+            gloss_title = self._glossary_prompt_for_texts([item.get("title_orig") or ""])
             t_zh = item.get("title_zh") or _call_llm(
                 ch,
-                "请将以下新闻标题直译为简洁简体中文，只输出译文：" + self._glossary_prompt(),
+                "Translate this news headline literally into concise Simplified Chinese. Output ONLY the translation." + gloss_title,
                 item.get("title_orig") or "",
                 timeout=20.0,
                 usage_db=self.store.db_path,
@@ -4184,51 +4182,31 @@ class NewsManager:
         ws_name_out = ctx.get("workspace_name") or ws_nm_pre
 
         word_budget = "450~620" if len(included_modules) >= 5 else "400~520"
-        if ui_lang == "en":
-            sys_prompt = (
-                f"You are the Chief Cross-Asset Desk Strategist (authoring the institutional Golden Note). "
-                f"The input below is dynamically synchronized with the user's active workspace '{ws_name_out}':\n"
-                "- [Baseline] Core global markets, watchlist movers, 24H weighted sentiment, and high-impact multilingual wire;\n"
-                "- [Dashboard / Custom] All live analytics modules currently enabled on the user's dashboard.\n"
-                f"Synthesize all signals into an institutional 'Golden Note' strictly in concise English (~320-480 words), Markdown bullet points, zero fluff:\n"
-                "1. **Tape & Regime Read** (within 2 lines, characterize the current regime using actual returns, sentiment score, and risk radar/macro signals)\n"
-                "2. **Core Drivers & Expectation Gap** (2-3 genuinely priceable catalysts, cross-referencing news with live tape, odds/flows/custom widgets, noting what is priced in vs. mispriced; ignore sports/trivia noise)\n"
-                "3. **Watchlist & Dashboard Focus** (call out top watchlist movers and resonances/divergences from the user's active modules)\n"
-                "4. **Next 24H Key Triggers** (explicit event or data threshold anchors that would shift current pricing)"
-            )
-            parts = []
-            if baseline_sections:
-                parts.append("\n".join(baseline_sections))
-            if sent_line:
-                parts.append(sent_line)
-            if dashboard_sections:
-                parts.append("[Active Dashboard Modules]\n" + "\n".join(dashboard_sections))
-            parts.append("[Baseline · High-Impact Deduplicated Wire]\n" + "\n".join(news_lines))
-            if ent_line:
-                parts.append(f"[Baseline · Trending Entities] {ent_line}")
-            user_txt = "\n\n".join(parts)
-        else:
-            sys_prompt = (
-                f"你是跨市场首席交易台策略师（Golden Note 主笔）。以下输入已与用户当前工作区「{ws_name_out}」动态同步：\n"
-                "- 【基础·*】为保底核心盘面、自选异动、24H 加权情绪与高冲击多语种快讯；\n"
-                "- 【看板·* / 自建看板·*】为用户当前看板上实际开启的所有分析模块与活数据图表。\n"
-                f"请融合上述全部模块信号输出机构级「Golden Note」，严格控制在 {word_budget} 字以内，Markdown 分点，禁止废话与套话：\n"
-                "1. **盘面与体制定调**（2 行内用真实涨跌幅、情绪分以及看板风险分/美林时钟/利率信号定性当前体制）\n"
-                "2. **核心主线与预期差**（2~3 条真正能定价的事件，把新闻催化与实盘涨跌、看板预警/赔率/行业资金/自建看板数据交叉印证，指出已 Price-in 与预期差；严禁复述体育/社会/地震等无定价噪声）\n"
-                "3. **看板焦点与自选映射**（点名异动最大的自选标的及用户看板重点跟踪模块——如黄金计划、红利分位、航运咽喉、风格轮动等——给出的共振或背离提示）\n"
-                "4. **未来 24h 关键触发点**（给出明确会改变当前定价的事件或数据阈值锚点）"
-            )
-            parts = []
-            if baseline_sections:
-                parts.append("\n".join(baseline_sections))
-            if sent_line:
-                parts.append(sent_line)
-            if dashboard_sections:
-                parts.append("【当前看板同步模块数据】\n" + "\n".join(dashboard_sections))
-            parts.append("【基础·高冲击去重快讯】\n" + "\n".join(news_lines))
-            if ent_line:
-                parts.append(f"【基础·高频实体】{ent_line}")
-            user_txt = "\n\n".join(parts)
+        out_spec = (
+            "strictly in concise English (~320-480 words)"
+            if ui_lang == "en"
+            else f"strictly in concise Simplified Chinese (<={word_budget} chars)"
+        )
+        sys_prompt = (
+            f"Chief Cross-Asset Desk Strategist authoring an institutional Golden Note for workspace '{ws_name_out}'. "
+            "Input combines Baseline (core markets, watchlist movers, 24H weighted sentiment, high-impact wire) and Active Dashboard Modules (all enabled analytics & live charts).\n"
+            f"Synthesize all signals {out_spec}, Markdown bullets, zero fluff:\n"
+            "1. **Tape & Regime** (<=2 lines: define current regime using actual returns, sentiment, and risk/macro signals)\n"
+            "2. **Drivers & Expectation Gap** (2-3 genuinely priceable catalysts cross-checked against live tape/flows/odds/custom modules; note priced-in vs. mispriced; ignore non-priceable noise)\n"
+            "3. **Watchlist & Dashboard Focus** (top watchlist movers plus resonances/divergences across the user's active modules)\n"
+            "4. **Next 24H Triggers** (explicit events or data thresholds that would shift pricing)"
+        )
+        parts = []
+        if baseline_sections:
+            parts.append("\n".join(baseline_sections))
+        if sent_line:
+            parts.append(sent_line)
+        if dashboard_sections:
+            parts.append("[Active Dashboard Modules]\n" + "\n".join(dashboard_sections))
+        parts.append("[Baseline · High-Impact Deduplicated Wire]\n" + "\n".join(news_lines))
+        if ent_line:
+            parts.append(f"[Baseline · Trending Entities] {ent_line}")
+        user_txt = "\n\n".join(parts)
         brief_md = _call_llm(
             ch, sys_prompt, user_txt, timeout=50.0,
             usage_db=self.store.db_path, usage_source="golden_note",

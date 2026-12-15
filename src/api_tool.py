@@ -403,10 +403,9 @@ def maybe_silent_reclassify(cfg_or_data, force: bool = False) -> None:
                 return
             valid_cats = ", ".join(f"{k}({lbl})" for k, lbl in API_CATEGORIES)
             sys_p = (
-                "你是 API 资产目录治理器。请审阅以下外部 API 连接列表的分类是否合理。\n"
-                f"可用分类 ID：{valid_cats}。\n"
-                "原则：**只调整归类明显错误或滞留在 other(其他) 的连接**；原本归类合理的连接不要改动。\n"
-                "只返回 JSON：{\"updates\": [{\"id\": \"连接id\", \"category\": \"分类id\"}]}"
+                "API catalog classifier. Review external API connectors and reassign ONLY clearly misclassified items "
+                f"or items stuck in `other`. Valid category IDs: {valid_cats}. "
+                "Return ONLY JSON: {\"updates\": [{\"id\": \"connector_id\", \"category\": \"category_id\"}]}"
             )
             url = prov_mod.chat_url(ch["base_url"], "openai" if ch["protocol"] == "anthropic" else ch["protocol"])
             payload = {
@@ -473,43 +472,39 @@ _GRAPHQL_MUTATION_RE = re.compile(r"^\s*mutation\b", re.I)
 _TOKEN_CACHE_LOCK = threading.Lock()
 _TOKEN_CACHE: dict[str, tuple[str, float]] = {}
 
-PROMPT = """
-14. 调用外部/内部 HTTP API（REST/GraphQL/JSON-RPC/SOAP/Form/SSE/OpenAPI）使用 `call_api`：
-   - **同分类优先**：仅选用下方目录中与问题同类的连接（标`*`为该类优先），勿跨类滥用；调用传 `connector="名称"`，不熟悉端点先 `action="get"`。
-   - **自主入库**：用户接入新 API 或发现实用公开接口时，用 `action="save"`（写清 `notes`/`endpoints`）或 `action="discover"(save=True)` 自动建库复用。
-   - **安全边界**：密钥由运行时自动注入，**严禁**写入参数或正文；写操作（POST/PUT/PATCH/DELETE/mutation）必须走 `allow_write=True` 的已保存连接。"""
-
-PROMPT_EN = """
-14. Use `call_api` for external/internal HTTP APIs (REST/GraphQL/JSON-RPC/SOAP/Form/SSE/OpenAPI):
-   - **Category-first**: pick connectors matching the task's category from the catalog below (`*` marks preferred); pass `connector="name"`, and call `action="get"` first if unsure about endpoints.
-   - **Self-register**: when onboarding a new API or discovering a useful public endpoint, call `action="save"` (with clear `notes`/`endpoints`) or `action="discover"(save=True)` for reuse.
-   - **Security**: credentials are injected automatically at runtime — NEVER put API keys in params or bodies; write requests (POST/PUT/PATCH/DELETE/mutation) require a saved connector with `allow_write=True`."""
+PROMPT = (
+    "- **External APIs (`call_api`)**: Match connector category from the catalog below (`*` = preferred; "
+    "call `action=\"get\"` first for endpoints/params). Auth credentials are injected automatically—"
+    "NEVER put keys in params, headers, or body; write requests require a saved connector with `allow_write=True`. "
+    "Save useful new/public APIs via `action=\"save\"` (with concise `notes`/`endpoints`) or `action=\"discover\"(save=True)`."
+)
+PROMPT_EN = PROMPT
 
 
-def prompt_for(lang: str = "zh") -> str:
-    return PROMPT_EN if str(lang or "").lower().startswith("en") else PROMPT
+def prompt_for(lang: str = "en") -> str:
+    return PROMPT
 
 TOOL = {
     "type": "function",
     "function": {
         "name": "call_api",
-        "description": "多协议 API 客户端与连接库管理（REST/GraphQL/JSON-RPC/Form/SOAP/SSE/OpenAPI）。已接入连接传 connector+path，公开接口可直接传 url。",
+        "description": "Multi-protocol HTTP API client & connector registry (REST/GraphQL/JSON-RPC/Form/SOAP/SSE/OpenAPI). Pass `connector`+`path` for saved APIs or `url` for public endpoints.",
         "parameters": {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
                     "enum": ["request", "save", "discover", "list", "get", "test", "delete"],
-                    "description": "request(默认调用)/save(保存连接与说明)/discover(解析OpenAPI)/list/get(查看详情)/test/delete",
+                    "description": "request(default)/save/discover(OpenAPI)/list/get(details)/test/delete",
                 },
-                "connector": {"type": "string", "description": "已保存连接名或 ID"},
+                "connector": {"type": "string", "description": "Saved connector name or ID"},
                 "method": {"type": "string", "enum": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]},
-                "url": {"type": "string", "description": "未保存公开 URL 或 discover 地址"},
-                "path": {"type": "string", "description": "相对 base_url 路径，支持 {key}/:key"},
+                "url": {"type": "string", "description": "Public URL or OpenAPI discover URL"},
+                "path": {"type": "string", "description": "Path relative to base_url (supports {key}/:key)"},
                 "path_params": {"type": "object"},
                 "query": {"type": "object"},
-                "headers": {"type": "object", "description": "额外请求头（勿放密钥）"},
-                "body": {"description": "JSON/表单/XML/文本请求体"},
+                "headers": {"type": "object", "description": "Extra headers (no secrets)"},
+                "body": {"description": "JSON/form/XML/text request body"},
                 "body_type": {"type": "string", "enum": ["json", "form", "multipart", "xml", "text", "graphql", "jsonrpc"]},
                 "graphql_query": {"type": "string"},
                 "graphql_variables": {"type": "object"},
@@ -517,10 +512,10 @@ TOOL = {
                 "rpc_method": {"type": "string"},
                 "rpc_params": {},
                 "soap_action": {"type": "string"},
-                "extract_path": {"type": "string", "description": "提取返回 JSON 子路径，如 data.items 或 results.0"},
-                "timeout_ms": {"type": "number", "description": "超时 ms，默认 30000"},
-                "name": {"type": "string", "description": "save/discover 连接名"},
-                "base_url": {"type": "string", "description": "save 根地址"},
+                "extract_path": {"type": "string", "description": "JSON sub-path to extract, e.g. data.items or results.0"},
+                "timeout_ms": {"type": "number", "description": "Timeout in ms (default 30000)"},
+                "name": {"type": "string", "description": "Connector name for save/discover"},
+                "base_url": {"type": "string", "description": "Base URL for save"},
                 "protocol": {"type": "string", "enum": ["rest", "graphql", "jsonrpc", "form", "soap", "sse"]},
                 "auth_type": {
                     "type": "string",
@@ -529,21 +524,21 @@ TOOL = {
                         "hmac_sha256", "oauth2_client_credentials", "cookie",
                     ],
                 },
-                "api_key": {"type": "string", "description": "save: Key/Token/用户名/client_id/Cookie"},
-                "api_secret": {"type": "string", "description": "save: HMAC Secret/密码/client_secret"},
-                "auth_prefix": {"type": "string", "description": "bearer 前缀，默认 Bearer"},
-                "header_name": {"type": "string", "description": "header/hmac 请求头名"},
+                "api_key": {"type": "string", "description": "save: Key/Token/Username/client_id/Cookie"},
+                "api_secret": {"type": "string", "description": "save: HMAC Secret/Password/client_secret"},
+                "auth_prefix": {"type": "string", "description": "Bearer prefix (default Bearer)"},
+                "header_name": {"type": "string", "description": "Header name for header/hmac auth"},
                 "secret_header_name": {"type": "string"},
-                "query_name": {"type": "string", "description": "query 鉴权参数名"},
+                "query_name": {"type": "string", "description": "Query param name for query auth"},
                 "secret_query_name": {"type": "string"},
                 "signature_param": {"type": "string"},
                 "signature_in": {"type": "string", "enum": ["query", "header"]},
                 "signature_encoding": {"type": "string", "enum": ["hex", "base64"]},
-                "token_url": {"type": "string", "description": "oauth2 换 token URL"},
+                "token_url": {"type": "string", "description": "OAuth2 token endpoint URL"},
                 "default_headers": {"type": "object"},
                 "default_query": {"type": "object"},
-                "allow_write": {"type": "boolean", "description": "save: 允许写入操作，默认 false"},
-                "notes": {"type": "string", "description": "save: AI 使用说明（用途/路径/参数/返回字段）"},
+                "allow_write": {"type": "boolean", "description": "save: allow write ops (default false)"},
+                "notes": {"type": "string", "description": "save: concise usage notes (purpose/paths/params/fields)"},
                 "endpoints": {
                     "type": "array",
                     "items": {
@@ -556,7 +551,7 @@ TOOL = {
                         },
                     },
                 },
-                "save": {"type": "boolean", "description": "discover 后自动保存"},
+                "save": {"type": "boolean", "description": "Auto-save after discover"},
             },
         },
     },
@@ -927,15 +922,15 @@ def route_api_categories(rows: list[dict], query: str = "") -> tuple[set[str], s
     return routed_cats, matched_ids
 
 
-def _connector_short_desc(c: dict, max_chars: int = 28) -> str:
-    """Extract a concise static 1-line capability summary for the L0 API index."""
+def _connector_short_desc(c: dict, max_chars: int = 18) -> str:
+    """Extract a clean, concise capability tag for the L0 API index without jagged truncation."""
     notes = str(c.get("notes") or "").strip()
     picked = ""
     if notes:
         lines = [ln.strip() for ln in notes.splitlines() if ln.strip()]
         for ln in lines:
-            if ln.startswith("【用途】") or ln.startswith("用途：") or ln.startswith("用途:"):
-                picked = re.sub(r"^(【用途】|用途[:：])\s*", "", ln).strip()
+            if ln.startswith(("【用途】", "用途：", "用途:", "Purpose:", "Usage:")):
+                picked = re.sub(r"^(【用途】|(?:用途|Purpose|Usage)\s*[:：])\s*", "", ln, flags=re.I).strip()
                 break
         if not picked:
             for ln in lines:
@@ -944,22 +939,55 @@ def _connector_short_desc(c: dict, max_chars: int = 28) -> str:
                     break
         if not picked and lines:
             picked = re.sub(r"^【[^】]+】\s*", "", lines[0]).strip()
-    if picked:
-        # Strip redundant leading connector name if repeated
-        cname = str(c.get("name") or "").strip()
-        if cname and picked.lower().startswith(cname.lower()):
-            picked = picked[len(cname):].lstrip(" ：:—-·")
-        # Prefer first sentence/clause
-        for sep in ("。", "；", "\n"):
-            if sep in picked:
-                head = picked.split(sep, 1)[0].strip()
-                if len(head) >= 6:
-                    picked = head
-                    break
-        if len(picked) > max_chars:
-            picked = picked[:max_chars].rstrip("，,、：:（( ") + "…"
-        else:
-            picked = picked.rstrip("，,、：:（( ")
+    if not picked:
+        return ""
+
+    cname = str(c.get("name") or "").strip()
+    if cname:
+        cname_norm = re.sub(r"\s+", "", cname).lower()
+        # Strip redundant leading connector name (ignoring spacing differences like IMFPortWatch vs IMF PortWatch)
+        m = re.match(r"^([A-Za-z0-9_.\s-]{2,40}?)[\s：:—·-]+(.*)$", picked)
+        if m and re.sub(r"\s+", "", m.group(1)).lower() == cname_norm and m.group(2).strip():
+            picked = m.group(2).strip()
+        elif picked.lower().startswith(cname.lower()):
+            rest = picked[len(cname):].lstrip(" ：:—-·")
+            if rest:
+                picked = rest
+    # Strip parenthetical technical/auth noise (e.g. "(免密钥)", "(push2ex 域名)", "(需 MAP_KEY)")
+    picked = re.sub(r"[（(][^()（）]{0,40}[）)]", "", picked).strip()
+    # Cleanly split at sentence/colon boundary when left side is informative
+    for sep in ("。", "；", "\n"):
+        if sep in picked:
+            head = picked.split(sep, 1)[0].strip()
+            if len(head) >= 4:
+                picked = head
+                break
+    for sep in ("：", ":"):
+        if sep in picked:
+            left, right = [p.strip() for p in picked.split(sep, 1)]
+            if len(left) >= 5 and not re.fullmatch(r"(?:REST\s*API|官方\s*JSON\s*API|JSON\s*API|API)", left, re.I):
+                picked = left
+            elif right:
+                picked = right
+            break
+    # Strip dangling unclosed parentheses
+    picked = re.sub(r"[（(][^）)]*$", "", picked).strip()
+    # Prefer first comma clause if already concise & informative
+    for sep in ("，", ","):
+        if sep in picked:
+            head = picked.split(sep, 1)[0].strip()
+            if len(head) >= 6:
+                picked = head
+                break
+    # Allow slightly more chars for pure ASCII descriptions
+    is_ascii = all(ord(ch) < 128 for ch in picked)
+    limit = max_chars + 12 if is_ascii else max_chars
+    if len(picked) > limit:
+        window = picked[:limit]
+        cut = max(window.rfind(d) for d in ("、", "，", ",", "/", " "))
+        picked = (window[:cut] if cut >= max(4, limit // 2) else window).rstrip("，,、：:（( /-+·")
+    else:
+        picked = picked.rstrip("，,、：:（( /-+·")
     return picked
 
 
@@ -1018,6 +1046,7 @@ _API_CATEGORY_LABELS_EN = {
     "filings": "Filings & Entities",
     "trade": "Trade & Shipping",
     "news": "News & Events",
+    "reference": "Research & Docs",
     "docs": "Research & Docs",
     "geo": "Weather & Geo",
     "dev": "Developer",
@@ -1025,23 +1054,13 @@ _API_CATEGORY_LABELS_EN = {
 }
 
 
-def format_api_catalog(connectors_or_cfg, query: str = "", *, compact: bool = True, lang: str = "zh") -> str:
-    is_en = str(lang or "").lower().startswith("en")
+def format_api_catalog(connectors_or_cfg, query: str = "", *, compact: bool = True, lang: str = "en") -> str:
     raw_list = merged_connectors(connectors_or_cfg)
-
     rows = [public_connector(c) for c in raw_list if isinstance(c, dict)]
     if not rows:
-        if is_en:
-            return (
-                "\n\n### Registered External API Catalog (`call_api`)\n"
-                "(No saved connectors yet. Save useful keyless public APIs or user-configured APIs via "
-                "`call_api(action=\"save\", name=..., base_url=..., notes=...)`; unlisted public http/https endpoints can still be called directly with `url`.)"
-            )
         return (
-            "\n\n### 已接入外部 API 目录（call_api）\n"
-            "（当前尚未保存任何 API 连接。免费无需密钥的公开 API 或用户提供密钥/文档的接口，"
-            "都请调用 `call_api(action=\"save\", name=..., base_url=..., notes=\"详细使用说明\")` 保存，"
-            "用来建立可复用的 API 知识库；未列入目录的公开 http/https 接口仍可直接传 url 调用。）"
+            "## External API Catalog (`call_api`)\n"
+            "(No saved connectors yet; call public http/https URLs directly or save reusable APIs.)"
         )
 
     grouped: dict[str, list[dict]] = {}
@@ -1050,69 +1069,17 @@ def format_api_catalog(connectors_or_cfg, query: str = "", *, compact: bool = Tr
     ordered = [key for key, _label in API_CATEGORIES if grouped.get(key)]
     ordered.extend(key for key in grouped if key not in ordered)
 
-    if compact:
-        if is_en:
-            lines = [
-                "\n\n### Registered External API Catalog (L0 Index · Expand on Demand)",
-                "Note: For standard CN/HK/US equities, K-lines, PIT financials, flows, and filings, prefer `market_query`. "
-                "For other external data, choose a matching category below (`*` = preferred). Call `call_api(action=\"get\", connector=\"name\")` for full endpoint/param details before calling. Credentials are injected automatically:",
-            ]
-        else:
-            lines = [
-                "\n\n### 已接入外部 API 目录（L0 索引 · 按需展开）",
-                "说明：常规 A/港/美股行情、K线、PIT财报、资金流、官方公告优先用 `market_query`（内置数据基座已自动挂载带 hub_binding 的源）；其余外部数据优先选用下表对应分类的连接（标`*`为该类优先）。调用前如需端点路径与参数详情，先调用 `call_api(action=\"get\", connector=\"名称\")`（本地零延迟返回完整说明），密钥由运行时自动注入，严禁写进参数：",
-            ]
-        for key in ordered:
-            items = grouped[key]
-            items.sort(key=lambda item: (not item.get("preferred"), str(item.get("name") or "").lower()))
-            cat_label = (_API_CATEGORY_LABELS_EN.get(key, "Other") if is_en else API_CATEGORY_LABELS.get(key, "其他"))
-            entries = []
-            for c in items:
-                star = "*" if c.get("preferred") else ""
-                brief = _connector_short_desc(c)
-                entries.append(f"{c['name']}{star}({brief})" if brief else f"{c['name']}{star}")
-            sep = "; " if is_en else "；"
-            lines.append(f"- **{cat_label}** (`{key}`): " + sep.join(entries))
-        return "\n".join(lines)
-
-    use_progressive = bool(query and len(rows) > 6)
-    routed_cats, matched_ids = route_api_categories(rows, query=query) if use_progressive else (
-        {(c.get("category") or "other") for c in rows},
-        {str(c.get("id") or "") for c in rows},
-    )
-
-    lines = [
-        "\n\n### 已接入外部 API 目录（call_api · 路由与渐进式披露）",
-        "说明：常规 A/港/美股行情、日线/5分钟K线、PIT财报、资金流、官方公告已内置零配置免费多源数据基座，优先用 `market_query` 查询；配置了 `hub_binding` 或 Tushare/FMP/Finnhub 的外部 API 会自动作为可选增强源挂载进数据基座，其余外部接口按需用 `call_api` 调用。",
-        "目录按数据分类分组。已根据当前问题自动展开最相关的连接详情；未展开的分类仅显示 L0 目录索引（如需调用未展开的连接，可先 `call_api(action=\"get\", connector=\"连接名\")` 或 `call_api(action=\"list\", category=\"分类ID\")` 获取详细参数说明）。同一类里标「优先」的先调用。密钥由运行时自动注入，严禁写进参数：",
-    ]
-
-    collapsed_lines: list[str] = []
+    lines = ["## External API Catalog (L0 Index · `*` = preferred)"]
     for key in ordered:
         items = grouped[key]
         items.sort(key=lambda item: (not item.get("preferred"), str(item.get("name") or "").lower()))
-        cat_label = API_CATEGORY_LABELS.get(key, "其他")
-        expanded_items = [c for c in items if not use_progressive or key in routed_cats or c["id"] in matched_ids]
-        collapsed_items = [c for c in items if c not in expanded_items]
-
-        if expanded_items:
-            lines.append(f"\n#### {cat_label} (`category=\"{key}\"`)")
-            for c in expanded_items:
-                lines.extend(_format_connector_detail(c))
-        if collapsed_items:
-            names_preview = "、".join(
-                f"{c['name']}{'[优先]' if c.get('preferred') else ''}"
-                for c in collapsed_items[:12]
-            )
-            if len(collapsed_items) > 12:
-                names_preview += f" 等 {len(collapsed_items)} 个"
-            collapsed_lines.append(
-                f"- **{cat_label}** (`category=\"{key}\"`，共 {len(collapsed_items)} 个未展开)：{names_preview}"
-            )
-
-    if collapsed_lines:
-        lines.append("\n#### 其他分类折叠索引（L0 渐进式披露 · 按需调用 `call_api(action=\"get\", connector=\"名称\")` 展开）")
-        lines.extend(collapsed_lines)
+        cat_label = _API_CATEGORY_LABELS_EN.get(key, "Other")
+        entries = []
+        for c in items:
+            star = "*" if c.get("preferred") else ""
+            brief = _connector_short_desc(c)
+            entries.append(f"{c['name']}{star}({brief})" if brief else f"{c['name']}{star}")
+        lines.append(f"- **{cat_label}** (`{key}`): " + "; ".join(entries))
     return "\n".join(lines)
 
 

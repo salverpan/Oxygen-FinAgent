@@ -201,18 +201,27 @@ function pushRing(arr, item, max = 200) {
   if (arr.length > max) arr.splice(0, arr.length - max)
 }
 
+function fallbackTitleForUrl(url) {
+  try {
+    const u = new URL(String(url || ''))
+    if (u.hostname) return u.hostname.replace(/^www\./i, '')
+  } catch (_e) {}
+  return '新标签页'
+}
+
 function serializeTab(t) {
-  const wc = t.view.webContents
-  const destroyed = wc.isDestroyed()
+  const wc = t && t.view ? t.view.webContents : null
+  const alive = !!(wc && !wc.isDestroyed())
   return {
     id: t.id,
-    title: t.title || (!destroyed && wc.getTitle()) || '新标签页',
-    url: t.url || (!destroyed && wc.getURL()) || '',
+    title: t.title || (alive && wc.getTitle()) || fallbackTitleForUrl(t.url),
+    url: t.url || (alive && wc.getURL()) || '',
     favicon: t.favicon || '',
-    loading: !destroyed && wc.isLoading(),
-    canGoBack: !destroyed && wc.navigationHistory.canGoBack(),
-    canGoForward: !destroyed && wc.navigationHistory.canGoForward(),
+    loading: alive && wc.isLoading(),
+    canGoBack: alive && wc.navigationHistory.canGoBack(),
+    canGoForward: alive && wc.navigationHistory.canGoForward(),
     active: t.id === activeTabId,
+    dormant: !t.view,
   }
 }
 
@@ -342,7 +351,7 @@ function scheduleSaveTabs() {
       const urls = tabOrder
         .map((id) => tabs.get(id))
         .filter(Boolean)
-        .map((t) => ({ id: t.id, url: t.url || '' }))
+        .map((t) => ({ id: t.id, url: t.url || '', title: t.title || '' }))
         .filter((x) => x.url && !x.url.startsWith('devtools:'))
       fs.writeFileSync(
         TABS_FILE,
@@ -429,6 +438,7 @@ function scheduleInlineZoomResync() {
 }
 
 async function ensureTabMetrics(t) {
+  if (!t || !t.view) return
   const wc = t.view.webContents
   if (wc.isDestroyed() || !wc.debugger.isAttached()) return
   if (isTabShownOnScreen(t)) {
@@ -473,8 +483,15 @@ function applyViewport() {
     height: offH,
   }
   clearTimeout(zoomSettleTimer)
+  if (show && activeTabId) {
+    const active = tabs.get(activeTabId)
+    if (active && !active.view) {
+      hydrateTab(active, false)
+    }
+  }
   let resyncAfterShow = false
   for (const [id, t] of tabs) {
+    if (!t.view) continue
     const wc = t.view.webContents
     if (wc.isDestroyed()) continue
     t.view.setVisible(true)
@@ -870,6 +887,7 @@ const AI_CURSOR_INIT_SCRIPT = `
 `
 
 async function ensureDebugger(t) {
+  if (!t || !t.view) return false
   const wc = t.view.webContents
   if (wc.isDestroyed()) return false
   if (!wc.debugger.isAttached()) {
@@ -986,9 +1004,37 @@ async function ensureDebugger(t) {
   return true
 }
 
-function createTab(initialUrl = DEFAULT_HOME, makeActive = true, skipAutoLoad = false) {
-  if (!browserSession) configureBrowserSession()
+function createDormantTab(initialUrl = DEFAULT_HOME, makeActive = false, savedTitle = '') {
   const id = 't' + (nextTabSeq++)
+  const targetUrl = normalizeInputUrl(initialUrl)
+  const tab = {
+    id,
+    view: null,
+    dormant: true,
+    title: (savedTitle && String(savedTitle).trim()) || fallbackTitleForUrl(targetUrl),
+    url: targetUrl,
+    favicon: '',
+    consoleLogs: [],
+    networkLogs: [],
+    networkById: new Map(),
+    dialogs: [],
+    _cdpInitialized: false,
+  }
+  tabs.set(id, tab)
+  tabOrder.push(id)
+  if (makeActive || !activeTabId) {
+    activeTabId = id
+  }
+  return tab
+}
+
+function attachTabView(tab, targetUrl, skipAutoLoad = false) {
+  if (!tab) return tab
+  if (tab.view && !tab.view.webContents.isDestroyed()) {
+    tab.dormant = false
+    return tab
+  }
+  if (!browserSession) configureBrowserSession()
   const view = new WebContentsView({
     webPreferences: {
       session: browserSession,
@@ -1004,21 +1050,12 @@ function createTab(initialUrl = DEFAULT_HOME, makeActive = true, skipAutoLoad = 
   view.setVisible(false)
   try { wc.setVisualZoomLevelLimits(1, 1) } catch (_e) {}
 
-  const tab = {
-    id,
-    view,
-    title: '新标签页',
-    url: '',
-    favicon: '',
-    consoleLogs: [],
-    networkLogs: [],
-    networkById: new Map(),
-    dialogs: [],
-    _cdpInitialized: false,
-  }
+  tab.view = view
+  tab.dormant = false
+  tab._cdpInitialized = false
+  tab._cdpInitPromise = null
+  tab._boundsKey = ''
 
-  tabs.set(id, tab)
-  tabOrder.push(id)
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.contentView.addChildView(view)
   }
@@ -1160,39 +1197,66 @@ function createTab(initialUrl = DEFAULT_HOME, makeActive = true, skipAutoLoad = 
     ensureDebugger(tab).catch(() => {})
   })
 
+  const url = normalizeInputUrl(targetUrl || tab.url || DEFAULT_HOME)
+  tab.url = url
+  applyPageUserAgent(wc, url)
+  if (!skipAutoLoad) {
+    tab._hydrationLoadPromise = wc.loadURL(url).catch(() => {})
+  }
+  return tab
+}
+
+function hydrateTab(tab, skipAutoLoad = false) {
+  if (!tab) return null
+  if (tab.view && !tab.view.webContents.isDestroyed()) return tab
+  attachTabView(tab, tab.url || DEFAULT_HOME, skipAutoLoad)
+  return tab
+}
+
+function createTab(initialUrl = DEFAULT_HOME, makeActive = true, skipAutoLoad = false) {
+  const tab = createDormantTab(initialUrl, makeActive)
+  attachTabView(tab, tab.url, skipAutoLoad)
   if (makeActive || !activeTabId) {
-    activeTabId = id
+    activeTabId = tab.id
   }
   applyViewport()
-
-  const targetUrl = normalizeInputUrl(initialUrl)
-  tab.url = targetUrl
-  applyPageUserAgent(wc, targetUrl)
-  if (!skipAutoLoad) {
-    wc.loadURL(targetUrl).catch(() => {})
-  }
   broadcastState()
   return tab
 }
 
-function resolveTab(tabId) {
+function resolveTab(tabId, opts = {}) {
+  const hydrate = opts.hydrate !== false
+  const skipAutoLoad = !!opts.skipAutoLoad
+  let found = null
   if (tabId) {
-    if (tabs.has(tabId)) return tabs.get(tabId)
-    const idx = Number(tabId)
-    if (Number.isInteger(idx) && idx >= 1 && idx <= tabOrder.length) {
-      return tabs.get(tabOrder[idx - 1])
+    if (tabs.has(tabId)) {
+      found = tabs.get(tabId)
+    } else {
+      const idx = Number(tabId)
+      if (Number.isInteger(idx) && idx >= 1 && idx <= tabOrder.length) {
+        found = tabs.get(tabOrder[idx - 1])
+      }
     }
   }
-  if (activeTabId && tabs.has(activeTabId)) return tabs.get(activeTabId)
-  if (tabOrder.length) {
-    activeTabId = tabOrder[0]
-    return tabs.get(activeTabId)
+  if (!found && activeTabId && tabs.has(activeTabId)) {
+    found = tabs.get(activeTabId)
   }
-  return createTab(DEFAULT_HOME, true)
+  if (!found && tabOrder.length) {
+    activeTabId = tabOrder[0]
+    found = tabs.get(activeTabId)
+  }
+  if (!found) {
+    return hydrate ? createTab(DEFAULT_HOME, true, skipAutoLoad) : createDormantTab(DEFAULT_HOME, true)
+  }
+  if (hydrate && (!found.view || found.view.webContents.isDestroyed())) {
+    hydrateTab(found, skipAutoLoad)
+  }
+  return found
 }
 
 function switchTab(tabId) {
-  const t = resolveTab(tabId)
+  const shouldHydrate = !!(viewport.visible || coPanel.open)
+  const t = resolveTab(tabId, { hydrate: shouldHydrate })
   if (!t) return null
   activeTabId = t.id
   applyViewport()
@@ -1207,22 +1271,28 @@ function closeTab(tabId) {
   const idx = tabOrder.indexOf(targetId)
   if (idx >= 0) tabOrder.splice(idx, 1)
   tabs.delete(targetId)
-  try {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.contentView.removeChildView(t.view)
-    }
-  } catch (_e) {}
-  try {
-    if (!t.view.webContents.isDestroyed()) {
-      if (t.view.webContents.debugger.isAttached()) {
-        t.view.webContents.debugger.detach()
+  if (t.view) {
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.contentView.removeChildView(t.view)
       }
-      t.view.webContents.close()
-    }
-  } catch (_e) {}
+    } catch (_e) {}
+    try {
+      if (!t.view.webContents.isDestroyed()) {
+        if (t.view.webContents.debugger.isAttached()) {
+          t.view.webContents.debugger.detach()
+        }
+        t.view.webContents.close()
+      }
+    } catch (_e) {}
+  }
 
   if (!tabOrder.length) {
-    createTab(DEFAULT_HOME, true)
+    if (viewport.visible || coPanel.open) {
+      createTab(DEFAULT_HOME, true)
+    } else {
+      createDormantTab(DEFAULT_HOME, true)
+    }
   } else if (activeTabId === targetId) {
     const pick = tabOrder[Math.min(idx, tabOrder.length - 1)]
     activeTabId = pick
@@ -1254,6 +1324,9 @@ function waitForLoad(wc, timeoutMs = 8000) {
 }
 
 async function evalInTab(t, expression, awaitPromise = true) {
+  if (!t || !t.view || t.view.webContents.isDestroyed()) {
+    throw new Error('tab view is not hydrated')
+  }
   await ensureDebugger(t)
   const wc = t.view.webContents
   const res = await wc.debugger.sendCommand('Runtime.evaluate', {
@@ -1469,7 +1542,7 @@ async function ensureAiCursorInTab(t) {
 }
 
 async function animateAiCursor(t, opts = {}, isClick = false) {
-  if (!t || t.view.webContents.isDestroyed()) return
+  if (!t || !t.view || t.view.webContents.isDestroyed()) return
   await ensureAiCursorInTab(t)
   const payload = JSON.stringify(opts)
   const fn = isClick ? 'clickAt' : 'moveTo'
@@ -1488,7 +1561,7 @@ async function animateAiCursor(t, opts = {}, isClick = false) {
 }
 
 async function hideAiCursor(t) {
-  if (!t || t.view.webContents.isDestroyed()) return
+  if (!t || !t.view || t.view.webContents.isDestroyed()) return
   await evalInTab(
     t,
     `(() => {
@@ -1888,7 +1961,7 @@ async function handleControlAction(body) {
     return { ok: true }
   }
   if (action === 'status' || action === 'tabs') {
-    if (!tabOrder.length) createTab(DEFAULT_HOME, true)
+    if (!tabOrder.length) createDormantTab(DEFAULT_HOME, true)
     return getPublicState()
   }
 
@@ -1917,7 +1990,7 @@ async function handleControlAction(body) {
         t = createTab(url, true, true)
         loadPromise = t.view.webContents.loadURL(url).catch(() => {})
       } else {
-        t = resolveTab(body.tab_id || body.tabId)
+        t = resolveTab(body.tab_id || body.tabId, { hydrate: true, skipAutoLoad: true })
         activeTabId = t.id
         applyViewport()
         t.url = url
@@ -1962,7 +2035,12 @@ async function handleControlAction(body) {
       return closeTab(body.tab_id || body.tabId)
     }
 
-    const t = resolveTab(body.tab_id || body.tabId)
+    const t = resolveTab(body.tab_id || body.tabId, { hydrate: true })
+    if (t._hydrationLoadPromise) {
+      const p = t._hydrationLoadPromise
+      t._hydrationLoadPromise = null
+      await Promise.race([p, new Promise((r) => setTimeout(r, 6000))])
+    }
     const wc = t.view.webContents
     await ensureDebugger(t)
     await ensureTabMetrics(t)
@@ -2775,7 +2853,7 @@ async function ensureBackendServer() {
 
 function setupIpc() {
   ipcMain.handle('o2-browser:get-state', () => {
-    if (!tabOrder.length) createTab(DEFAULT_HOME, true)
+    if (!tabOrder.length) createDormantTab(DEFAULT_HOME, true)
     return getPublicState()
   })
 
@@ -2821,7 +2899,7 @@ function setupIpc() {
 
   ipcMain.handle('o2-browser:navigate', (_ev, payload) => {
     const url = normalizeInputUrl(payload && payload.url)
-    const t = resolveTab(payload && payload.tabId)
+    const t = resolveTab(payload && payload.tabId, { hydrate: true, skipAutoLoad: true })
     t.url = url
     t.view.webContents.loadURL(url).catch(() => {})
     broadcastState()
@@ -2870,7 +2948,7 @@ function setupIpc() {
 
   ipcMain.handle('o2-browser:capture-preview', async () => {
     const t = tabs.get(activeTabId)
-    if (!t || t.view.webContents.isDestroyed()) return { dataUrl: '' }
+    if (!t || !t.view || t.view.webContents.isDestroyed()) return { dataUrl: '' }
     try {
       const img = await t.view.webContents.capturePage()
       if (img.isEmpty()) return { dataUrl: '' }
@@ -2953,18 +3031,19 @@ async function createMainWindow() {
   // Load UI immediately without blocking on bridge registration or background tab restoration
   mainWindow.loadURL(targetUrl)
 
+  // Lazy-restore saved tabs as lightweight dormant stubs (zero WebContentsView / Chromium renderers at boot)
   const saved = loadSavedTabs()
   if (saved && saved.tabs && saved.tabs.length) {
     let preferredIndex = 0
     saved.tabs.slice(0, 8).forEach((item, idx) => {
       if (item.id === saved.activeTabId) preferredIndex = idx
-      createTab(item.url || DEFAULT_HOME, false)
+      createDormantTab(item.url || DEFAULT_HOME, false, item.title || '')
     })
     if (tabOrder[preferredIndex]) {
       activeTabId = tabOrder[preferredIndex]
     }
   } else {
-    createTab(DEFAULT_HOME, true)
+    createDormantTab(DEFAULT_HOME, true)
   }
 
   registerBridgeWithBackend().catch(() => {})

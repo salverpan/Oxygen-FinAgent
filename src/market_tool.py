@@ -4,29 +4,22 @@ import json
 import time
 
 PROMPT = (
-    "\n\n【金融数据基座、宏观地缘与量化回测】\n"
-    "涉及全球/A/港/美股行情、日线及分钟 K 线、个股全景档案（PIT 财报/资金流/官方公告）、板块异动时优先调 `market_query`；"
-    "美债利率、汇率、地缘赔率与航运数据调 `macro_query`；"
-    "策略真实回测（含手续费/滑点/涨跌停/T+1）调 `quant_backtest`，Alphalens 因子 IC/分层体检调 `quant_factor_eval`。\n"
+    "- **Markets, Macro & Quant**: Prefer `market_query` over external APIs for CN/HK/US/global quotes, K-lines, "
+    "symbol profiles (PIT financials/flows/filings), and sectors; use `macro_query` for yields/FX/geopolitics/shipping; "
+    "use `quant_backtest` and `quant_factor_eval` for realistic backtests and Alphalens factor diagnostics."
 )
-
-PROMPT_EN = (
-    "\n\n[Financial Data Hub, Macro/Geopolitics & Quantitative Backtesting]\n"
-    "Prefer `market_query` for global/CN/HK/US equities, daily/intraday K-lines, symbol profiles (PIT financials/flows/filings), and sector movers; "
-    "call `macro_query` for US Treasury yields, FX, geopolitical odds, and shipping chokepoints; "
-    "call `quant_backtest` for realistic strategy backtests (commissions/slippage/limits) and `quant_factor_eval` for Alphalens IC/quantile evaluation.\n"
-)
+PROMPT_EN = PROMPT
 
 
-def prompt_for(lang: str = "zh") -> str:
-    return PROMPT_EN if str(lang or "").lower().startswith("en") else PROMPT
+def prompt_for(lang: str = "en") -> str:
+    return PROMPT
 
 TOOLS = [
     {
         "type": "function",
         "function": {
             "name": "market_query",
-            "description": "统一多源金融数据基座查询（全球/A/港/美股/商品/外汇/加密行情、K线、个股全景、PIT财报、资金流、公告、板块与量化诊断）。",
+            "description": "Unified multi-source financial data hub (global/CN/HK/US equities, commodities, FX, crypto quotes, K-lines, profiles, PIT financials, flows, filings, sectors, quant scans).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -37,19 +30,19 @@ TOOLS = [
                             "moneyflow", "announcements", "health", "sectors", "movers",
                             "search", "barcode", "formula", "analog", "factors", "divergence",
                         ],
-                        "description": "context=个股全景; fundamentals=PIT财报; moneyflow=资金流; announcements=巨潮/SEC公告; health=多源健康度",
+                        "description": "context=full profile; fundamentals=PIT financials; moneyflow=flows; announcements=CNINFO/SEC filings; health=source status",
                     },
                     "secid": {
                         "type": "string",
-                        "description": "标准代码（600519.SH/0700.HK/NVDA/GC=F）或 EastMoney secid（1.000001/100.SPX/105.NVDA/CBR.USDRUB/CG.bitcoin）",
+                        "description": "Ticker (600519.SH, 0700.HK, NVDA, GC=F) or EastMoney secid (1.000001, 100.SPX, 105.NVDA, CBR.USDRUB, CG.bitcoin)",
                     },
                     "preset": {
                         "type": "string",
-                        "description": "formula: gold_oil|copper_gold|ship_oil|csi_bond|us_cn_tech；factors: oversold_reversal|squeeze_breakout|macd_golden_trend|liquidity_impulse",
+                        "description": "formula: gold_oil|copper_gold|ship_oil|csi_bond|us_cn_tech; factors: oversold_reversal|squeeze_breakout|macd_golden_trend|liquidity_impulse",
                     },
-                    "query": {"type": "string", "description": "搜索关键词或简称"},
-                    "interval": {"type": "string", "enum": ["5m", "15m", "30m", "60m", "1d", "1w", "1M"], "description": "默认 1d"},
-                    "limit": {"type": "integer", "description": "返回条数，默认 40"},
+                    "query": {"type": "string", "description": "Search keyword or symbol name"},
+                    "interval": {"type": "string", "enum": ["5m", "15m", "30m", "60m", "1d", "1w", "1M"], "description": "Default 1d"},
+                    "limit": {"type": "integer", "description": "Max bars/items (default 40)"},
                 },
             },
         },
@@ -58,14 +51,11 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "macro_query",
-            "description": "获取美债利率、全球/俄央行汇率、FRED 增强数据及地缘预测赔率与港口航运数据。",
+            "description": "US Treasury yields, global/CBR FX rates, FRED macro series, geopolitical prediction odds, and shipping chokepoints.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["overview", "treasury", "fx", "geopolitics"],
-                    },
+                    "action": {"type": "string", "enum": ["overview", "treasury", "fx", "geopolitics"]},
                 },
             },
         },
@@ -74,7 +64,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "quant_backtest",
-            "description": "运行量化回测（VectorBT 择时/ETF轮动，或 Qlib+LightGBM A股多因子选股），返回收益/夏普/回撤与最新持仓信号。",
+            "description": "Run realistic backtest with fees/slippage/limits (VectorBT timing/ETF rotation or Qlib+LightGBM CN multi-factor); returns KPIs and latest signals.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -82,15 +72,15 @@ TOOLS = [
                     "strategy": {
                         "type": "string",
                         "enum": ["dual_ma", "macd_trend", "rsi_boll_reversion", "turtle_breakout", "etf_momentum_rotation", "factor_timing", "custom_code", "custom_portfolio", "qlib_multifactor"],
-                        "description": "custom_code=单标的多空/杠杆 Python 策略(entries/exits 或 weights)；custom_portfolio=多腿/配对/统计套利(输入 closes/opens/highs/lows/volumes/rets DataFrame，输出 weights DataFrame)",
+                        "description": "custom_code=single-asset Python (entries/exits or weights); custom_portfolio=multi-leg DataFrame (closes/opens/highs/lows/volumes/rets -> weights)",
                     },
-                    "symbol": {"type": "string", "description": "单标的代码，如 510300.SH、GC=F、NVDA"},
-                    "symbols": {"type": "array", "items": {"type": "string"}, "description": "多腿/多资产标的列表"},
+                    "symbol": {"type": "string", "description": "Single ticker, e.g. 510300.SH, GC=F, NVDA"},
+                    "symbols": {"type": "array", "items": {"type": "string"}, "description": "Multi-asset ticker list"},
                     "universe": {"type": "string", "enum": ["hs300", "etf_pool", "global_core", "all_cn_stocks"]},
                     "start_date": {"type": "string", "description": "YYYY-MM-DD"},
                     "end_date": {"type": "string", "description": "YYYY-MM-DD"},
-                    "interval": {"type": "string", "enum": ["1d", "5m", "15m", "30m", "60m"], "description": "默认 1d"},
-                    "strategy_params": {"type": "object", "description": "策略参数；custom_* 传 {code_name, code, leverage, margin_rate, borrow_rate}"},
+                    "interval": {"type": "string", "enum": ["1d", "5m", "15m", "30m", "60m"], "description": "Default 1d"},
+                    "strategy_params": {"type": "object", "description": "Strategy params; custom_* accepts {code_name, code, leverage, margin_rate, borrow_rate}"},
                 },
                 "required": ["engine", "strategy"],
             },
@@ -100,12 +90,12 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "quant_factor_eval",
-            "description": "Alphalens 因子横截面 IC/RankIC/ICIR 与五分层收益体检。",
+            "description": "Alphalens cross-sectional factor IC/RankIC/ICIR and 5-quantile spread evaluation.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "factor_id": {"type": "string", "description": "如 wq_alpha006、q158_std20、ta_rsi14、fund_ep_ttm 或 custom"},
-                    "custom_expr": {"type": "string", "description": "factor_id=custom 时的公式，如 -ts_corr(open, volume, 10)"},
+                    "factor_id": {"type": "string", "description": "e.g. wq_alpha006, q158_std20, ta_rsi14, fund_ep_ttm, or custom"},
+                    "custom_expr": {"type": "string", "description": "Formula when factor_id=custom, e.g. -ts_corr(open, volume, 10)"},
                     "universe": {"type": "string", "enum": ["hs300", "etf_pool", "all_cn_stocks"]},
                 },
                 "required": ["factor_id"],

@@ -336,6 +336,10 @@ class State:
         except Exception:
             pass
         try:
+            prov_mod.close_http_pool()
+        except Exception:
+            pass
+        try:
             with self.db() as con:
                 con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         except Exception:

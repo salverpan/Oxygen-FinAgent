@@ -129,34 +129,33 @@ def _cache_pop_doc(tmp_id: str) -> ex.Doc | None:
         return None
     return doc
 
-META_SYS = """你是企业级多模态文档结构化元数据抽取器。只返回 JSON，不要解释。
-输出 JSON 结构：
+META_SYS = """Document metadata extractor. Return ONLY valid JSON (no markdown or explanation) in the document's language (default Chinese):
 {
   "doc_type": "regulation | finance | contract | report | spreadsheet | image | general",
-  "dept": "所属部门或业务归口（无则留空）",
-  "title": "规范化文档标题（不要书名号与扩展名）",
-  "doc_no": "文号或编号，无则留空",
-  "issued_date": "YYYY-MM-DD，无则留空",
+  "dept": "owning department/org or empty",
+  "title": "clean title (no quotes/brackets/file extension)",
+  "doc_no": "document number or empty",
+  "issued_date": "YYYY-MM-DD or empty",
   "status": "现行 | 试行 | 已废止",
-  "summary": "40字以内的一句话核心摘要",
-  "tags": ["标签1", "标签2", "标签3"],
-  "meta": {
-    // 根据 doc_type 填入对应专属字段：
-    // regulation(政策法规): {"dept":"发布机构/部门","doc_no":"文号","issued_date":"发布日期","status":"现行/试行/已废止","scope":"适用范围"}
-    // finance(财报数据): {"entity":"公司主体","period":"报告期如2025Q3/2025年报","audit_status":"已审计/合并口径/预算","currency":"币种单位","metrics":"核心指标摘要"}
-    // contract(合同协议): {"party_a":"甲方","party_b":"乙方","amount":"合同金额","sign_date":"签订日期","contract_status":"履行中/已完结"}
-    // report(研报方案): {"stage":"可研/尽调/方案/纪要/汇报","author":"编制单位或作者","topic":"核心主题","issued_date":"日期"}
-    // spreadsheet(表格台账): {"sheets":"工作表名","row_count":"行数","columns":"关键表头字段","stat_period":"统计周期"}
-    // image(图片图纸): {"image_type":"流程图/规划图/架构图/图表/照片","visual_summary":"视觉要素描述"}
-    // general(通用文档): {"topic":"主题分类","author":"来源或作者","issued_date":"日期"}
-  }
-}"""
+  "summary": "1-sentence core summary (<=40 chars)",
+  "tags": ["tag1", "tag2", "tag3"],
+  "meta": {}
+}
+Fill `meta` keys matching `doc_type`:
+- regulation: dept, doc_no, issued_date, status, scope
+- finance: entity, period (e.g. 2025Q3), audit_status, currency, metrics
+- contract: party_a, party_b, amount, sign_date, contract_status
+- report: stage, author, topic, issued_date
+- spreadsheet: sheets, row_count, columns, stat_period
+- image: image_type, visual_summary
+- general: topic, author, issued_date"""
 
-VISION_SYS = """请详细识别并描述这张图片/图纸/图表中的所有内容：
-1. 如果是流程图、架构图或工程图纸：按逻辑顺序列出所有节点、连线、区域标注和文字说明；
-2. 如果是统计图表或表格截图：完整转写表头、数据趋势与关键数值；
-3. 如果是公文、证照或现场照片：提取所有可见文字、印章及画面关键要素。
-直接输出结构化中文描述与原文转写，不要寒暄。"""
+VISION_SYS = (
+    "Transcribe and describe this image/diagram/chart in structured Chinese (matching original text language for labels) with no filler: "
+    "for flowcharts/architectures/drawings list nodes, edges, zones, and annotations in logical order; "
+    "for charts/tables transcribe headers, trends, and key values; "
+    "for documents/certificates/photos extract all visible text, seals, and key visual facts."
+)
 
 
 def require_keys(cfg, ext: str = ".pdf", has_native_text: bool = False) -> str | None:
@@ -735,9 +734,10 @@ def ai_organize_project(cfg, db_path: str, project: str) -> dict:
     import providers as prov_mod
     if prov_mod.any_key(cfg.data):
         sys_p = (
-            "你是项目资料归档专家。请将以下项目中的文件按业务主题与文件性质智能归入结构清晰的子文件夹（可使用多级路径如 '01-政策规范'、'02-财务报表'、'03-合同协议'、'04-方案与汇报' 或按部门/专题划分），"
-            "同时核对每个文件的 doc_type (regulation/finance/contract/report/spreadsheet/image/general)。"
-            "只返回 JSON：{\"items\": [{\"id\": 1, \"folder\": \"子文件夹名\", \"doc_type\": \"性质\"}]}"
+            "Project archive organizer. Group these files into clear Chinese topic/type subfolders "
+            "(e.g. '01-政策规范', '02-财务报表', '03-合同协议', '04-方案与汇报' or by department/topic) "
+            "and verify each `doc_type` (regulation|finance|contract|report|spreadsheet|image|general). "
+            "Return ONLY JSON: {\"items\": [{\"id\": 1, \"folder\": \"subfolder\", \"doc_type\": \"type\"}]}"
         )
         try:
             res = _chat_json(cfg, json.dumps({"project": project, "files": items_desc}, ensure_ascii=False), sys_prompt=sys_p)

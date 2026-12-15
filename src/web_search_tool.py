@@ -86,41 +86,31 @@ PRESETS = {
     },
 }
 
-PROMPT_NATIVE = """
-11. 【联网搜索（最高优先级）】当前会话已开启官方内置联网搜索与读页能力（由服务端原生执行，不会出现在外部自定义 function 列表里；切勿因为外部函数列表里没看到 search 工具就误判不可用）。只要用户要求「搜索」「查一下」「联网查」、询问任何外部/实时/公开信息，或消息中包含公开网页链接，必须直接使用内置联网搜索与读页能力获取信息并作答，不要对网页结果伪造本地知识库的〔n〕编号。严禁为了普通搜索去调用 browser 打开必应/百度/谷歌等搜索引擎网页，也不要去打开聊天网站主页。"""
+PROMPT_NATIVE = (
+    "- **Web Search (Built-in, Highest Priority)**: Native server-side web search & page fetch are enabled "
+    "(not listed in custom tool schemas—do not assume unavailable). Use them directly for external/real-time/public "
+    "queries or public URLs; never open search engines via `browser`."
+)
+PROMPT_NATIVE_EN = PROMPT_NATIVE
 
-PROMPT_NATIVE_EN = """
-11. [Web Search — Highest Priority] Official built-in web search and page reading are enabled for this session (executed natively server-side, so they will not appear in custom function schemas — never assume search is unavailable). Whenever the user asks to search, look up external/real-time/public info, or shares a public URL, use built-in web search/fetch directly and cite web sources with Markdown links (never fabricate local knowledge-base `[n]` citations). Never open search engines like Google/Bing/Baidu via `browser` for ordinary searches."""
-
-PROMPT_API = """
-11. 【联网搜索（最高优先级）】当前会话已开启联网搜索工具 `web_search` 与网页正文抓取工具 `web_fetch`。只要用户要求「搜索」「查一下」「联网查」、询问任何外部/实时/公开信息，或需要阅读公开网页正文，必须优先调用 `web_search` 和 `web_fetch` 获取信息，并用 Markdown 链接标注来源（不得伪造本地知识库的〔n〕编号）。严禁为了普通搜索去调用 `browser` 打开必应/百度/谷歌等搜索引擎网页。"""
-
-PROMPT_API_EN = """
-11. [Web Search — Highest Priority] `web_search` and `web_fetch` are enabled for this session. Whenever the user asks to search, look up external/real-time/public info, or read public web pages, prefer `web_search` and `web_fetch`, citing sources with Markdown links (never fabricate local knowledge-base `[n]` citations). Never use `browser` to open search engine pages for ordinary searches."""
-
-
-def prompt_native(lang: str = "zh") -> str:
-    return PROMPT_NATIVE_EN if str(lang or "").lower().startswith("en") else PROMPT_NATIVE
+PROMPT_API = (
+    "- **Web Search (Highest Priority)**: Prefer `web_search` and `web_fetch` for external/real-time/public "
+    "queries or reading public pages; never open search engines via `browser`."
+)
+PROMPT_API_EN = PROMPT_API
 
 
-def prompt_api(provider_name: str = "", lang: str = "zh") -> str:
+def prompt_native(lang: str = "en") -> str:
+    return PROMPT_NATIVE
+
+
+def prompt_api(provider_name: str = "", lang: str = "en") -> str:
     label = (provider_name or "").strip()
-    if str(lang or "").lower().startswith("en"):
-        if not label:
-            return PROMPT_API_EN
-        return (
-            f"\n11. [Web Search — Highest Priority] `web_search` (provider: {label}) and `web_fetch` are enabled. "
-            "Whenever the user asks to search, look up external/real-time/public info, or read public web pages, "
-            "prefer `web_search` and `web_fetch`, citing sources with Markdown links (never fabricate local knowledge-base `[n]` citations). "
-            "Never use `browser` to open search engine pages for ordinary searches."
-        )
     if not label:
         return PROMPT_API
     return (
-        f"\n11. 【联网搜索（最高优先级）】当前会话已开启联网搜索工具 `web_search`（引擎：{label}）"
-        "与网页正文抓取工具 `web_fetch`。只要用户要求「搜索」「查一下」「联网查」、询问任何外部/实时/公开信息，"
-        "或需要阅读公开网页正文，必须优先调用 `web_search` 和 `web_fetch` 获取信息，并用 Markdown 链接标注来源"
-        "（不得伪造本地知识库的〔n〕编号）。严禁为了普通搜索去调用 `browser` 打开必应/百度/谷歌等搜索引擎网页。"
+        f"- **Web Search (Highest Priority)**: Prefer `web_search` (engine: {label}) and `web_fetch` "
+        "for external/real-time/public queries or reading public pages; never open search engines via `browser`."
     )
 
 
@@ -129,25 +119,13 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "web_search",
-            "description": (
-                "调用当前已配置的联网搜索引擎实时搜索互联网公开信息，返回排序后的标题、URL、摘要、发布日期与站点信息。"
-                "适合查最新资讯、官方文档、政策公告与外部事实核查。"
-            ),
+            "description": "Search the live public web via the configured search engine; returns ranked titles, URLs, snippets, dates, and sites.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {
-                        "type": "string",
-                        "description": "搜索关键词或检索式（1-128 字符，支持 site: / -site: / \"短语\"）",
-                    },
-                    "count": {
-                        "type": "integer",
-                        "description": "返回结果条数（1-20，不填则使用系统默认配置）",
-                    },
-                    "need_content": {
-                        "type": "boolean",
-                        "description": "是否尽量直接返回网页正文（默认 false，仅在需立刻细读原文时设为 true）",
-                    },
+                    "query": {"type": "string", "description": "Search query (1-128 chars; supports site:, -site:, \"phrase\")"},
+                    "count": {"type": "integer", "description": "Number of results (1-20; defaults to config)"},
+                    "need_content": {"type": "boolean", "description": "Include full page text when available (default false)"},
                 },
                 "required": ["query"],
             },
@@ -157,17 +135,11 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "web_fetch",
-            "description": (
-                "抓取单个公开网页（http/https）并返回清洗后的正文与标题。"
-                "比启动完整浏览器更轻快，适合阅读文章、文档与公告详情。"
-            ),
+            "description": "Fetch a single public http/https URL and return cleaned title and body text (lighter than `browser`).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "url": {
-                        "type": "string",
-                        "description": "要读取的网页完整 URL（必须为 http:// 或 https://）",
-                    },
+                    "url": {"type": "string", "description": "Full http:// or https:// URL"},
                 },
                 "required": ["url"],
             },
@@ -656,7 +628,6 @@ def _http_json(
     req_headers = {
         "Accept": "application/json",
         "User-Agent": prov_mod.USER_AGENT,
-        "Connection": "close",
     }
     if headers:
         req_headers.update(headers)
@@ -960,7 +931,6 @@ def _fetch_local_http(url: str, timeout: float = 28.0) -> dict:
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-            "Connection": "close",
         },
         method="GET",
     )
