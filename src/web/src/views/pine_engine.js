@@ -56,9 +56,13 @@ export function pineEngineKey(code, bars, overrides = {}, opts = {}) {
   return [
     barsVersion(arr), arr.length,
     first ? first.time : '', last ? last.time : '', last ? last.close : '',
-    opts.timeframe || '', opts.symbol || opts.secid || '',
+    opts.timeframe || '', opts.symbol || opts.secid || '', opts.lang || '',
     String(code || ''), stableOverrides(overrides),
   ].join('|')
+}
+
+function engineText(opts, zh, en) {
+  return opts && opts.lang === 'en' ? en : zh
 }
 
 function pruneCache() {
@@ -465,8 +469,8 @@ function buildShapeStats(shapes, bars) {
 export async function executePineScriptPineTS(code, bars, overrides = {}, opts = {}) {
   const t0 = (typeof performance !== 'undefined' ? performance.now() : Date.now())
   const source = String(code || '')
-  if (!source.trim()) throw new Error('请先输入 Pine 脚本代码')
-  if (!Array.isArray(bars) || !bars.length) throw new Error('暂无 K 线数据，无法执行 Pine 脚本')
+  if (!source.trim()) throw new Error(engineText(opts, '请先输入 Pine 脚本代码', 'Enter Pine Script code first'))
+  if (!Array.isArray(bars) || !bars.length) throw new Error(engineText(opts, '暂无 K 线数据，无法执行 Pine 脚本', 'No K-line data available to run the Pine script'))
 
   const timeframe = opts.timeframe || '1d'
   const candles = barsToCandles(bars, timeframe)
@@ -483,7 +487,7 @@ export async function executePineScriptPineTS(code, bars, overrides = {}, opts =
   try {
     ctx = await engine.run(script)
   } catch (err) {
-    const raw = String((err && err.message) || err || 'PineTS 执行失败')
+    const raw = String((err && err.message) || err || engineText(opts, 'PineTS 执行失败', 'PineTS execution failed'))
     const e = new Error(raw)
     e.cause = err
     throw e
@@ -498,7 +502,7 @@ export async function executePineScriptPineTS(code, bars, overrides = {}, opts =
   const { plots, hlines, shapes, invalidPlots } = buildPlotsAndShapes(ctx, bars, candles)
   if (invalidPlots > 0 && plots.length === 0 && hlines.length === 0 && shapes.length === 0 &&
     /(^|\n)\s*(plot|plotshape|plotchar|plotarrow|hline)\s*\(/.test(source)) {
-    throw new Error('PineTS 未生成有效绘图输出（可能是元组未解包或参数类型不匹配）')
+    throw new Error(engineText(opts, 'PineTS 未生成有效绘图输出（可能是元组未解包或参数类型不匹配）', 'PineTS produced no valid drawable output (check tuple unpacking and argument types)'))
   }
   const inputs = buildInputsMeta(metaList, overrides || {})
   let strategyStats = buildStrategyStats(strategyState, bars)
@@ -551,12 +555,12 @@ function makePendingResult(code) {
   }
 }
 
-function makeErrorResult(code, err, fallbackErr) {
+function makeErrorResult(code, err, fallbackErr, opts = {}) {
   const decl = parseDeclMeta(code)
-  const primary = String((err && err.message) || err || 'Pine Script 执行失败')
+  const primary = String((err && err.message) || err || engineText(opts, 'Pine Script 执行失败', 'Pine Script execution failed'))
   const fallbackMsg = fallbackErr ? String((fallbackErr && fallbackErr.message) || fallbackErr) : ''
   const message = fallbackMsg && fallbackMsg !== primary
-    ? `${primary}（本地降级解释器也无法执行：${fallbackMsg}）`
+    ? engineText(opts, `${primary}（本地降级解释器也无法执行：${fallbackMsg}）`, `${primary} (local fallback interpreter also failed: ${fallbackMsg})`)
     : primary
   return {
     meta: {
@@ -636,7 +640,7 @@ export function ensurePineResult(code, bars, overrides = {}, opts = {}, onReady 
           legacy.degraded = true
           res = legacy
         } else {
-          res = makeErrorResult(code, err, legacyErr)
+          res = makeErrorResult(code, err, legacyErr, opts || {})
         }
       }
       resultCache.set(key, res)

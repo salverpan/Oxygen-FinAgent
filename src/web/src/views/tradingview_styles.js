@@ -417,15 +417,20 @@ export function ensureTradingViewStyles() {
   .tvw-pine-head-r .tvw-btn-ghost,
   .tvw-pine-head-r .tvw-btn-primary { height: 28px; padding: 0 6px; font-size: 12px; gap: 4px; }
   .tvw-pine-head-r .tvw-btn.icon-only { width: 28px; height: 28px; padding: 0; }
-  .tvw-pine-head-r .tvw-pine-save-btn,
-  .tvw-pine-head-r .tvw-pine-remove-btn { width: 28px; padding: 0; justify-content: center; }
-  .tvw-pine-head-r .tvw-pine-save-btn span,
-  .tvw-pine-head-r .tvw-pine-remove-btn span { display: none; }
   .tvw-pine-tab { padding: 0 7px; font-size: 12px; }
 }
-@container tvwcenter (max-width: 300px) {
-  .tvw-pine-head { grid-template-columns: minmax(0, 1fr); grid-template-areas: "tabs" "tpl" "actions"; }
-  .tvw-pine-head-r { justify-self: end; }
+@container tvwcenter (max-width: 360px) {
+  .tvw-pine-head {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-areas: "tabs save remove close" "tpl tpl tpl run";
+  }
+  .tvw-pine-head-l, .tvw-pine-head-r { display: contents; }
+  .tvw-pine-tabs { grid-area: tabs; justify-self: start; }
+  .tvw-pine-tpl-trigger, .tvw-pine-head-l .tvw-tpl-trigger { grid-area: tpl; width: 100%; max-width: none; }
+  .tvw-pine-save-btn { grid-area: save; }
+  .tvw-pine-remove-btn { grid-area: remove; }
+  .tvw-pine-head [data-el="btn-pine-run"] { grid-area: run; justify-self: end; }
+  .tvw-pine-head [data-el="btn-pine-close"] { grid-area: close; }
 }
 
 .tvw-tpl-menu { padding: 4px; }
@@ -448,8 +453,9 @@ export function ensureTradingViewStyles() {
   transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .tvw-tpl-del:hover { background: rgba(220, 38, 38, 0.12); color: var(--tv-danger); }
-.tvw-pine-save-btn { gap: 6px; }
-.tvw-pine-save-btn svg { width: 14px; height: 14px; flex: none; }
+.tvw-pine-save-btn, .tvw-pine-remove-btn { width: 28px; padding: 0; justify-content: center; }
+.tvw-pine-save-btn span, .tvw-pine-remove-btn span { display: none; }
+.tvw-pine-save-btn svg, .tvw-pine-remove-btn svg { width: 14px; height: 14px; flex: none; }
 .tvw-kbd {
   display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px;
   border: 1px solid var(--tv-border); border-radius: 4px; background: var(--tv-panel-subtle);

@@ -153,7 +153,7 @@ export const TradingViewWorkbench = {
         const raw = JSON.parse(localStorage.getItem('o2-pine-user-scripts') || '[]')
         if (Array.isArray(raw)) {
           userPineTemplates = raw.filter((x) => x && x.id && x.code != null).map((x) => ({
-            id: String(x.id), name: String(x.name || '未命名脚本'), code: String(x.code || ''),
+            id: String(x.id), name: String(x.name || (i18nStore.lang === 'zh' ? '未命名脚本' : 'Untitled Script')), code: String(x.code || ''),
             tag: { zh: '我的', en: 'Mine' }, user: true, updatedAt: Number(x.updatedAt) || 0,
           }))
         }
@@ -1849,7 +1849,7 @@ export const TradingViewWorkbench = {
 
     // Pine Script Drawer & Multi-Strategy Stacking
     function pineRunOpts() {
-      return { timeframe: st.interval, symbol: st.symbol || st.secid || 'O2', secid: st.secid || '' }
+      return { timeframe: st.interval, symbol: st.symbol || st.secid || 'O2', secid: st.secid || '', lang: lang() }
     }
     function onPineResultReady() {
       if (componentUnmounted) return
@@ -1892,7 +1892,7 @@ export const TradingViewWorkbench = {
         }
         menu.innerHTML = `
           <div class="tvw-tpl-section">
-            <div class="tvw-tpl-section-label">${lang() === 'zh' ? '新建' : 'NEW'}</div>
+            <div class="tvw-tpl-section-label">${lang() === 'zh' ? '新建' : 'New'}</div>
             ${blank.map(itemHtml).join('')}
           </div>
           ${userPineTemplates.length ? `<div class="tvw-tpl-sep"></div>
@@ -1902,7 +1902,7 @@ export const TradingViewWorkbench = {
           </div>` : ''}
           <div class="tvw-tpl-sep"></div>
           <div class="tvw-tpl-section">
-            <div class="tvw-tpl-section-label">${lang() === 'zh' ? '策略模板' : 'STRATEGY TEMPLATES'}<span>${templates.length}</span></div>
+            <div class="tvw-tpl-section-label">${lang() === 'zh' ? '策略模板' : 'Strategy templates'}<span>${templates.length}</span></div>
             ${templates.map(itemHtml).join('')}
           </div>`
       }
@@ -2148,6 +2148,7 @@ export const TradingViewWorkbench = {
       const ps = q('[data-el="pine-status-msg"]'); if (ps && !ps.textContent) ps.textContent = t('pine_ready')
       qa('[data-i18n-ph]').forEach((el) => { el.placeholder = t(el.dataset.i18nPh) })
       qa('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle) })
+      qa('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nAria)) })
       syncThemeAndSchemeAttrs(); buildLeftRail(); renderStyleButtonAndMenu(); renderPineTemplatesMenu()
       renderWatchlistAndDetail(); renderStrategyPanel(); updateDrawingCountsAndHud(); renderChart()
     }
@@ -2661,8 +2662,8 @@ export const TradingViewWorkbench = {
       }
       if (act === 'set_pine') {
         const code = String(a.code || '').trim()
-        if (!code) throw new Error('set_pine 需要 code')
-        if (!st.bars.length) throw new Error('图表尚无 K 线数据，无法执行 Pine 脚本')
+        if (!code) throw new Error(lang() === 'zh' ? 'set_pine 需要 code' : 'set_pine requires code')
+        if (!st.bars.length) throw new Error(lang() === 'zh' ? '图表尚无 K 线数据，无法执行 Pine 脚本' : 'No chart bars available to run Pine script')
         const res = await executePineScriptAsync(code, st.bars, a.params || {}, pineRunOpts())
         if (res.meta && res.meta.error) throw new Error(res.meta.error)
         const title = res.meta.title || String(a.title || 'Pine Script')
@@ -2699,7 +2700,7 @@ export const TradingViewWorkbench = {
       }
       if (act === 'update_pine_params') {
         const inst = findIndicatorBySelector(a) || st.indicators.find((x) => x.type === 'pine' && x.id === st.activePineIndId)
-        if (!inst || inst.type !== 'pine') throw new Error('未找到 Pine 脚本')
+        if (!inst || inst.type !== 'pine') throw new Error(lang() === 'zh' ? '未找到 Pine 脚本' : 'Pine script not found')
         if (a.params && typeof a.params === 'object') {
           inst.paramOverrides = a.replace ? { ...a.params } : { ...(inst.paramOverrides || {}), ...a.params }
         }
@@ -2712,7 +2713,7 @@ export const TradingViewWorkbench = {
         if (a.all) st.indicators = st.indicators.filter((x) => x.type !== 'pine')
         else {
           const inst = findIndicatorBySelector(a) || st.indicators.find((x) => x.type === 'pine' && x.id === st.activePineIndId)
-          if (!inst || inst.type !== 'pine') throw new Error('未找到 Pine 脚本')
+          if (!inst || inst.type !== 'pine') throw new Error(lang() === 'zh' ? '未找到 Pine 脚本' : 'Pine script not found')
           st.indicators = st.indicators.filter((x) => x.id !== inst.id)
         }
         const rem = st.indicators.filter((x) => x.type === 'pine')
@@ -3604,16 +3605,16 @@ export const TradingViewWorkbench = {
             </button>
           </div>
           <div class="tvw-pine-head-r">
-            <button type="button" class="tvw-btn-ghost tvw-pine-save-btn" data-el="btn-pine-save" data-i18n-title="pine_save_title" title="保存脚本">
+            <button type="button" class="tvw-btn-ghost tvw-pine-save-btn" data-el="btn-pine-save" data-i18n-title="pine_save_title" data-i18n-aria="pine_save_title" title="保存脚本" aria-label="保存脚本">
               <svg width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h9l3 3v9H3z"/><path d="M6 3v4h5V3"/><path d="M6 15v-4h6v4"/></svg>
               <span data-i18n="pine_save">保存</span>
             </button>
-            <button type="button" class="tvw-btn-ghost tvw-pine-remove-btn" data-el="btn-pine-remove" data-i18n-title="pine_remove_title" title="移除脚本">
+            <button type="button" class="tvw-btn-ghost tvw-pine-remove-btn" data-el="btn-pine-remove" data-i18n-title="pine_remove_title" data-i18n-aria="pine_remove_title" title="移除脚本" aria-label="移除脚本">
               <svg width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5h11M7 5V3.5h4V5M5 5l.8 9.5h6.4L13 5"/></svg>
               <span data-i18n="pine_remove">移除</span>
             </button>
             <button type="button" class="tvw-btn-primary" data-el="btn-pine-run" data-i18n="pine_add_chart">添加到图表</button>
-            <button type="button" class="tvw-btn icon-only" data-el="btn-pine-close">
+            <button type="button" class="tvw-btn icon-only" data-el="btn-pine-close" data-i18n-title="pine_collapse" data-i18n-aria="pine_collapse" title="收起 Pine 编辑器" aria-label="收起 Pine 编辑器">
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
             </button>
           </div>
