@@ -128,15 +128,23 @@ class TushareExternalProvider(BaseDataProvider):
             return []
         af_map: dict[str, float] = {}
         if raw_with_factor and api_name == "daily":
-            af_rows, _ = self.call_api("adj_factor", p, fields="trade_date,adj_factor")
+            # Fetch a lookback window so the cumulative factor for recent dates can be
+            # carried forward when the vendor's adj_factor table lags behind daily bars.
+            af_params = dict(p)
+            lookback = start_date - datetime.timedelta(days=120)
+            af_params["start_date"] = lookback.strftime("%Y%m%d")
+            af_rows, _ = self.call_api("adj_factor", af_params, fields="trade_date,adj_factor")
             for r in af_rows:
                 td = normalize_date_str(r.get("trade_date"))
                 af = safe_float(r.get("adj_factor"), None)
                 if td and af and af > 0:
                     af_map[td] = af
 
+        af_dates = sorted(af_map)
         rows.sort(key=lambda r: str(r.get("trade_date") or ""))
         out: list[UnifiedBar] = []
+        last_af = 0.0
+        af_cursor = 0
         for r in rows:
             dt = normalize_date_str(r.get("trade_date"))
             c = safe_float(r.get("close"), None)
@@ -148,7 +156,13 @@ class TushareExternalProvider(BaseDataProvider):
             v = safe_float(r.get("vol"), 0.0) or 0.0
             amt = (safe_float(r.get("amount"), 0.0) or 0.0) * 1000.0
             pct = safe_float(r.get("pct_chg"), 0.0) or 0.0
-            af = af_map.get(dt, 1.0)
+            while af_cursor < len(af_dates) and af_dates[af_cursor] <= dt:
+                last_af = af_map[af_dates[af_cursor]]
+                af_cursor += 1
+            af_ok = dt in af_map or last_af > 0
+            # Never silently default a missing factor to 1.0: that poisons latest_af and
+            # makes every older qfq price jump by the full cumulative adjustment ratio.
+            af = af_map.get(dt, last_af if last_af > 0 else 1.0)
             out.append(
                 UnifiedBar(
                     symbol=sym,
@@ -166,7 +180,7 @@ class TushareExternalProvider(BaseDataProvider):
                     market=mkt,
                     name=sym,
                     source="ext:tushare",
-                    is_raw=(api_name == "daily" and raw_with_factor),
+                    is_raw=(api_name == "daily" and raw_with_factor and af_ok),
                 )
             )
         if limit and len(out) > limit:

@@ -25,6 +25,7 @@ import attach as attach_mod
 import browser_tool as browser_mod
 import catalog as catalog_mod
 import config as cfg_mod
+import chart_bridge as chart_bridge_mod
 import build as build_mod
 import ingest as ingest_mod
 import market_data as market_mod
@@ -686,6 +687,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._market_watchlist_get()
         if path == "/api/market/drawings":
             return self._market_drawings_get(qs)
+        if path == "/api/chart/state":
+            return self._chart_state_get(qs)
+        if path == "/api/chart/commands":
+            return self._chart_commands_get()
         if path == "/api/stream/terminal":
             return self._terminal_stream()
         if path == "/api/stream/status":
@@ -850,6 +855,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._market_watchlist_post()
         if u.path == "/api/market/drawings":
             return self._market_drawings_post()
+        if u.path == "/api/chart/state":
+            return self._chart_state_post()
+        if u.path == "/api/chart/command_result":
+            return self._chart_command_result_post()
+        if u.path == "/api/chart/command":
+            return self._chart_command_post()
         if u.path == "/api/portfolio":
             return self._portfolio_post()
         if u.path == "/api/market/test_proxy":
@@ -1097,6 +1108,7 @@ class Handler(BaseHTTPRequestHandler):
         web_search = None if raw_ws is None else bool(raw_ws)
         raw_bw_ctx = body.get("browser_context")
         browser_context = raw_bw_ctx if isinstance(raw_bw_ctx, dict) else None
+        chat_surface = str(body.get("chat_surface") or "").strip().lower()
         if not isinstance(messages, list) or not messages:
             return self._err("消息为空")
         if not isinstance(prior_sources, list):
@@ -1142,6 +1154,7 @@ class Handler(BaseHTTPRequestHandler):
                     provider_id=provider_id or None,
                     web_search=web_search,
                     browser_context=browser_context,
+                    chat_surface=chat_surface,
                     news_mgr=STATE.news,
                     market_mgr=STATE.market,
                     quant_mgr=STATE.quant,
@@ -2536,13 +2549,26 @@ class Handler(BaseHTTPRequestHandler):
         interval = (qs.get("interval") or ["1d"])[0]
         adj = (qs.get("adj") or ["qfq"])[0]
         name = (qs.get("name") or [""])[0]
+        before = (qs.get("before") or [""])[0].strip()
         force = (qs.get("force") or ["0"])[0] in ("1", "true", "yes")
+        include_news = (qs.get("include_news") or ["1"])[0] not in ("0", "false", "no")
         try:
             limit = int((qs.get("limit") or ["160"])[0] or 160)
         except ValueError:
             limit = 160
         try:
-            return self._json(STATE.market.kline(secid, interval=interval, limit=limit, name=name, force=force, adj=adj))
+            return self._json(
+                STATE.market.kline(
+                    secid,
+                    interval=interval,
+                    limit=limit,
+                    name=name,
+                    force=force,
+                    include_news=include_news,
+                    adj=adj,
+                    before=before,
+                )
+            )
         except Exception as e:
             return self._err(str(e))
 
@@ -2681,6 +2707,43 @@ class Handler(BaseHTTPRequestHandler):
     def _market_watchlist_get(self) -> None:
         return self._json({"ok": True, "items": STATE.market.store.list_watchlist()})
 
+    def _spawn_watchlist_quote_enrich(self, secid: str, symbol: str, name: str) -> None:
+        """Non-blocking background single-symbol quote lookup so starring a stock never stalls."""
+        def _run() -> None:
+            try:
+                from data_hub.symbols import canonicalize
+                mode = str(STATE.config.data.get("market_source_mode") or "auto").strip().lower()
+                STATE.market.hub_mgr.set_proxy(STATE.market.resolve_proxy())
+                quotes = STATE.market.hub_mgr.fetch_realtime_quotes([secid], mode=mode)
+                csym, _m, _ac = canonicalize(secid)
+                uq = quotes.get(csym) or quotes.get(secid)
+                if uq is None or uq.price is None:
+                    return
+                spark = list(uq.spark) if uq.spark else (
+                    [uq.prev_close, uq.price] if (uq.prev_close and uq.price is not None) else []
+                )
+                qobj = {
+                    "secid": secid,
+                    "symbol": symbol or uq.symbol or secid,
+                    "name": name or uq.name or symbol or secid,
+                    "price": uq.price,
+                    "chg": uq.chg,
+                    "pct": uq.pct,
+                    "spark": spark,
+                }
+                cached = STATE.market.store.cache_get("overview", allow_stale=True)
+                if isinstance(cached, dict):
+                    qmap = dict(cached.get("_qmap") or {})
+                    qmap[secid] = qobj
+                    updated = dict(cached)
+                    updated["_qmap"] = qmap
+                    STATE.market.store.cache_set("overview", updated, ttl=25)
+                STATE.bus.publish("watchlist_quote", {"ok": True, "secid": secid, "quote": qobj})
+            except Exception:
+                pass
+
+        threading.Thread(target=_run, daemon=True, name="o2-wl-quote").start()
+
     def _market_watchlist_post(self) -> None:
         body = self._body()
         act = str(body.get("action") or "add").strip().lower()
@@ -2688,16 +2751,81 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if act == "remove":
                 items = STATE.market.store.remove_watchlist(secid)
-            elif act == "pin":
+                return self._json({"ok": True, "items": items})
+            if act == "pin":
                 items = STATE.market.store.pin_watchlist(secid)
-            else:
-                items = STATE.market.store.add_watchlist(
-                    secid,
-                    str(body.get("symbol") or secid),
-                    str(body.get("name") or secid),
-                    str(body.get("market_group") or "custom"),
-                )
-            return self._json({"ok": True, "items": items})
+                return self._json({"ok": True, "items": items})
+            sym = str(body.get("symbol") or secid)
+            nm = str(body.get("name") or secid)
+            items = STATE.market.store.add_watchlist(
+                secid,
+                sym,
+                nm,
+                str(body.get("market_group") or "custom"),
+            )
+            quote = None
+            try:
+                cached = STATE.market.store.cache_get("overview", allow_stale=True)
+                qmap = (cached or {}).get("_qmap") if isinstance(cached, dict) else None
+                if isinstance(qmap, dict) and secid in qmap:
+                    quote = qmap[secid]
+            except Exception:
+                quote = None
+            if quote is None and secid:
+                self._spawn_watchlist_quote_enrich(secid, sym, nm)
+            return self._json({"ok": True, "items": items, "quote": quote})
+        except Exception as e:
+            return self._err(str(e))
+
+    def _chart_state_get(self, qs: dict) -> None:
+        target = (qs.get("target") or ["active"])[0]
+        include_all = (qs.get("all") or ["0"])[0] in ("1", "true", "yes")
+        try:
+            return self._json(chart_bridge_mod.BRIDGE.snapshot(target=target, include_all=include_all))
+        except Exception as e:
+            return self._err(str(e))
+
+    def _chart_state_post(self) -> None:
+        body = self._body()
+        try:
+            res = chart_bridge_mod.BRIDGE.update_state(
+                str(body.get("instance_id") or "main"),
+                body.get("state") if isinstance(body.get("state"), dict) else {},
+                active=bool(body.get("active")),
+            )
+            return self._json(res)
+        except Exception as e:
+            return self._err(str(e))
+
+    def _chart_commands_get(self) -> None:
+        try:
+            cmds = chart_bridge_mod.BRIDGE.poll_commands()
+            return self._json({"ok": True, "commands": cmds})
+        except Exception as e:
+            return self._err(str(e))
+
+    def _chart_command_result_post(self) -> None:
+        body = self._body()
+        try:
+            res = chart_bridge_mod.BRIDGE.post_result(
+                str(body.get("id") or ""),
+                bool(body.get("ok")),
+                body.get("result"),
+                str(body.get("error") or ""),
+            )
+            return self._json(res)
+        except Exception as e:
+            return self._err(str(e))
+
+    def _chart_command_post(self) -> None:
+        body = self._body()
+        try:
+            action = str(body.get("action") or "get_state")
+            args = body.get("args") if isinstance(body.get("args"), dict) else {}
+            target = str(body.get("target") or "active")
+            timeout = float(body.get("timeout") or 6.0)
+            res = chart_bridge_mod.BRIDGE.request(action, args, target=target, timeout=timeout)
+            return self._json(res)
         except Exception as e:
             return self._err(str(e))
 

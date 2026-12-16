@@ -51,6 +51,10 @@ export function useCoreShell(ctx) {
 
   const dashMarketsMode = ref(false)
 
+  // Main SuperChart is always mounted (hidden when inactive) so the AI control bridge
+  // can observe and operate the single chart source at any time.
+  const tradingViewAlive = ref(true)
+
   const catalogViewMode = ref('files') // 'files' | 'search'
 
   const antdLocale = computed(() => (i18nStore.lang === 'zh' ? zhCN : enUS))
@@ -187,7 +191,7 @@ export function useCoreShell(ctx) {
         colorBgContainer: '#19191b',
         colorBgLayout: '#141415',
         borderRadius: 8,
-        fontFamily: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", Inter, sans-serif',
+        fontFamily: '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", Inter, sans-serif',
         controlHeight: 36,
         controlHeightLG: 40,
       } : {
@@ -198,7 +202,7 @@ export function useCoreShell(ctx) {
         colorBgContainer: '#ffffff',
         colorBgLayout: '#fafafa',
         borderRadius: 8,
-        fontFamily: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", Inter, sans-serif',
+        fontFamily: '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", Inter, sans-serif',
         controlHeight: 36,
         controlHeightLG: 40,
       },
@@ -209,6 +213,7 @@ export function useCoreShell(ctx) {
     const list = [
       { key: 'ask', label: L('Ask', '问答'), icon: ICO.ask, group: 'ai' },
     ]
+    list.push({ key: 'tradingview', label: L('TradingView', '超级图表'), icon: ICO.chart, group: 'research' })
     if (ctx.cfg.news_enabled) {
       list.push({ key: 'dashboard', label: L('Dashboard', '看板'), icon: ICO.dashboard, group: 'research' })
       list.push({ key: 'backtest', label: L('Backtest', '回测'), icon: ICO.backtest, group: 'research' })
@@ -269,6 +274,7 @@ export function useCoreShell(ctx) {
     const map = {
       search: L('Search', '检索'),
       ask: L('Ask', '问答'),
+      tradingview: L('TradingView', '超级图表'),
       dashboard: dashMarketsMode.value ? L('Markets', '行情') : L('Dashboard', '看板'),
       backtest: L('Backtest', '回测'),
       news: L('News', '新闻流'),
@@ -451,9 +457,11 @@ export function useCoreShell(ctx) {
       searchInputEl.value && searchInputEl.value.focus && searchInputEl.value.focus()
       return
     }
-    if (tab.value !== 'ask') tab.value = 'ask'
+    const railActive = !!(ctx.activeChatHost && ctx.activeChatHost.value === 'rail')
+    if (tab.value !== 'ask' && !railActive) tab.value = 'ask'
     nextTick(() => {
-      askInputEl.value && askInputEl.value.focus && askInputEl.value.focus()
+      if (typeof ctx.focusActiveChatInput === 'function') ctx.focusActiveChatInput()
+      else askInputEl.value && askInputEl.value.focus && askInputEl.value.focus()
     })
   }
 
@@ -537,7 +545,9 @@ export function useCoreShell(ctx) {
     }
     if (combo === getShortcutCombo('toggle_history')) {
       e.preventDefault()
-      if (tab.value !== 'ask') {
+      if (ctx.activeChatHost && ctx.activeChatHost.value === 'rail') {
+        if (typeof ctx.toggleRailHistory === 'function') ctx.toggleRailHistory()
+      } else if (tab.value !== 'ask') {
         tab.value = 'ask'
         chatSiderOpen.value = true
       } else {
@@ -558,6 +568,7 @@ export function useCoreShell(ctx) {
     pulseChunks,
     stats,
     dashMarketsMode,
+    tradingViewAlive,
     catalogViewMode,
     navTab,
     railHovered,

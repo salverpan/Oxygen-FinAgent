@@ -491,9 +491,7 @@ export function useChat(ctx) {
       ctx.citedNews.value = [...ctx.citedNews.value, ...item.citedNews]
     }
     nextTick(() => {
-      const el = ctx.askInputEl.value && (ctx.askInputEl.value.$el || ctx.askInputEl.value)
-      const ta = el && el.querySelector ? el.querySelector('textarea') : el
-      if (ta && typeof ta.focus === 'function') ta.focus()
+      if (typeof focusActiveChatInput === 'function') focusActiveChatInput()
     })
   }
 
@@ -514,6 +512,66 @@ export function useChat(ctx) {
   let arming = false
 
   const chatlog = ref(null)
+
+  // Multi-host chat surfaces (homepage Q&A + narrow side panel) share one state.
+  // Each mounted surface registers its own DOM refs here so the active host
+  // receives scroll/focus/model-menu operations without cross-talk.
+  const chatHostEls = new Map()
+
+  const activeChatHost = ref('main')
+
+  let activeChatHostId = 'main'
+
+  function syncActiveChatDom() {
+    const els = chatHostEls.get(activeChatHostId) || {}
+    chatlog.value = els.chatlog || null
+    if (ctx.askInputEl) ctx.askInputEl.value = els.askInput || null
+    attachInput.value = els.attachInput || null
+    modelWrap.value = els.modelWrap || null
+  }
+
+  function setActiveChatHost(id) {
+    const next = id || 'main'
+    if (next === activeChatHostId) {
+      syncActiveChatDom()
+      return
+    }
+    activeChatHostId = next
+    activeChatHost.value = next
+    menuOpen.value = false
+    menuPanel.value = ''
+    syncActiveChatDom()
+    resetChatlogStickState()
+    nextTick(() => {
+      const el = chatlog.value
+      if (el && messages.value.length) {
+        setChatlogScrollTopProgrammatic(el, el.scrollHeight)
+      }
+    })
+  }
+
+  function registerChatHost(host, els) {
+    if (!host) return
+    chatHostEls.set(host, els || {})
+    if (host === activeChatHostId) syncActiveChatDom()
+  }
+
+  function unregisterChatHost(host) {
+    if (!host) return
+    chatHostEls.delete(host)
+    if (host === activeChatHostId) syncActiveChatDom()
+  }
+
+  function focusActiveChatInput() {
+    const el = ctx.askInputEl && ctx.askInputEl.value
+    if (!el) return
+    if (typeof el.focus === 'function') {
+      el.focus()
+      return
+    }
+    const ta = el.querySelector && el.querySelector('textarea')
+    if (ta && typeof ta.focus === 'function') ta.focus()
+  }
 
   const chatlogStickBottom = ref(true)
 
@@ -1682,14 +1740,15 @@ export function useChat(ctx) {
     return html
   }
 
+  // message -> Map<hostId, state>, so the same streamed answer can render in
+  // both the homepage chat and the narrow side panel without overwriting.
   const answerHosts = new Map()
 
   const answerDirty = new Set()
 
   let answerRaf = 0
 
-  function paintAnswer(m) {
-    const st = answerHosts.get(m)
+  function paintAnswerState(m, st) {
     if (!st || !st.el) return
     const el = st.el
     const live = !!(m.streaming && !m.ask)
@@ -1735,6 +1794,12 @@ export function useChat(ctx) {
     st.lastContent = rawContent
   }
 
+  function paintAnswer(m) {
+    const hosts = answerHosts.get(m)
+    if (!hosts) return
+    for (const st of hosts.values()) paintAnswerState(m, st)
+  }
+
   function flushAnswers() {
     answerRaf = 0
     const list = [...answerDirty]
@@ -1748,22 +1813,35 @@ export function useChat(ctx) {
     if (!answerRaf) answerRaf = requestAnimationFrame(flushAnswers)
   }
 
-  function bindAnswer(m, el) {
+  function bindAnswer(m, el, host = 'main') {
+    const key = host || 'main'
+    let hosts = answerHosts.get(m)
     if (!el) {
-      const st = answerHosts.get(m)
-      if (st) answerHosts.delete(m)
+      if (hosts) {
+        hosts.delete(key)
+        if (!hosts.size) answerHosts.delete(m)
+      }
       return
     }
-    for (const [other, st] of answerHosts) {
-      if (other !== m && st.el === el) answerHosts.delete(other)
+    if (!hosts) {
+      hosts = new Map()
+      answerHosts.set(m, hosts)
     }
-    const st = answerHosts.get(m)
+    for (const [other, otherHosts] of answerHosts) {
+      if (other === m) continue
+      for (const [h, st] of otherHosts) {
+        if (st.el === el) otherHosts.delete(h)
+      }
+      if (!otherHosts.size) answerHosts.delete(other)
+    }
+    const st = hosts.get(key)
     if (st && st.el === el) {
       if (m.streaming || st.lastContent !== (m.content || '')) scheduleAnswer(m)
       return
     }
-    answerHosts.set(m, { el, tokens: [], ready: false, cacheKey: '', lastContent: '' })
-    paintAnswer(m)
+    const nextState = { el, tokens: [], ready: false, cacheKey: '', lastContent: '' }
+    hosts.set(key, nextState)
+    paintAnswerState(m, nextState)
   }
 
   function blockDelay(i) {
@@ -1813,7 +1891,8 @@ export function useChat(ctx) {
     stopRun(chatId.value)
   }
 
-  function newChat() {
+  function newChat(opts = {}) {
+    const stay = opts && opts.stay !== undefined ? !!opts.stay : activeChatHostId === 'rail'
     saveChat()
     flushPersistConversations(false)
     // 若顶部已经存在一个空白的新对话草稿，直接切过去；否则新建一个会话项保留在会话列表中
@@ -1844,7 +1923,7 @@ export function useChat(ctx) {
     asking.value = false
     resetChatlogStickState()
     try { localStorage.setItem(CHAT_ID_KEY, chatId.value) } catch (e) { /* ignore */ }
-    ctx.tab.value = 'ask'
+    if (!stay) ctx.tab.value = 'ask'
   }
 
   function restoreConversationsSnapshot(entries, prevChatId, extraRestore) {
@@ -2124,8 +2203,9 @@ export function useChat(ctx) {
     histMode.value = 'browse'
   }
 
-  function openHistChat(c) {
+  function openHistChat(c, opts = {}) {
     if (!c) return
+    const stay = opts && opts.stay !== undefined ? !!opts.stay : activeChatHostId === 'rail'
     if (c.id !== chatId.value) {
       saveChat()
       flushPersistConversations(false)
@@ -2134,7 +2214,7 @@ export function useChat(ctx) {
       asking.value = runs.has(c.id)
       try { localStorage.setItem(CHAT_ID_KEY, c.id) } catch (e) { /* ignore */ }
     }
-    ctx.tab.value = 'ask'
+    if (!stay) ctx.tab.value = 'ask'
     if (histMode.value === 'browse') histMode.value = ''
     scrollChat(true)
   }
@@ -2394,10 +2474,11 @@ export function useChat(ctx) {
 
   async function send(preset) {
     if (arming) return
+    const isSilentContinue = Boolean(preset && typeof preset === 'object' && preset._silentContinue)
     const isQueuedObj = preset && typeof preset === 'object' && preset._queued
     const homeId = (isQueuedObj && preset.convId) || chatId.value
     if (homeId && runs.has(homeId)) {
-      if (isQueuedObj) return
+      if (isQueuedObj || isSilentContinue) return
       const rawFollow = (typeof preset === 'string' ? preset : (question.value || '')).trim()
       const hasAttach = attachments.value.length > 0
       const hasCited = ctx.citedNews.value.length > 0
@@ -2430,6 +2511,73 @@ export function useChat(ctx) {
     let hist = null
     let priorSources = null
     try {
+    if (isSilentContinue) {
+      convId = chatId.value
+      const list = messages.value || []
+      const last = list[list.length - 1]
+      if (!convId || !last || last.role !== 'assistant' || last.streaming) return
+      const conv = conversations.value.find((x) => x.id === convId)
+      if (conv) {
+        if (!conv._live) conv._live = messages.value
+        else if (messages.value !== conv._live) messages.value = conv._live
+      }
+      cur = last
+      const prevText = (cur.content || '').trim()
+      cur.interrupted = false
+      cur.stopped = false
+      cur.error = ''
+      cur.streaming = true
+      cur._convId = convId
+      cur._resumePrefix = prevText ? cur.content : ''
+      cur._resumeJoined = false
+      cur._stashedContent = ''
+      ctrl = new AbortController()
+      runs.set(convId, ctrl)
+      runningIds[convId] = true
+      asking.value = chatId.value === convId
+      scrollChat(true)
+
+      hist = messages.value
+        .filter((m) => {
+          if (m === cur) return false
+          if (m.role === 'user' && ((m.packed || m.content || '').trim() || (m.files && m.files.length))) return true
+          if (m.role === 'assistant' && ((m.content || '').trim() || (m.ask && m.ask.questions && m.ask.questions.length))) return true
+          return false
+        })
+        .map((m) => {
+          const o = {
+            role: m.role,
+            content: (m.packed || m.content || '').trim() || (m.ask ? L('Please provide the missing details first.', '请补充关键条件后再作答。') : ''),
+          }
+          if (m.role === 'user' && m.images && m.images.length) o.images = m.images
+          if (m.role === 'assistant' && Array.isArray(m.serverToolCalls) && m.serverToolCalls.length) {
+            o.server_tool_calls = m.serverToolCalls
+          }
+          return o
+        })
+      if (prevText) {
+        const partialAst = { role: 'assistant', content: cur.content }
+        if (Array.isArray(cur.serverToolCalls) && cur.serverToolCalls.length) {
+          partialAst.server_tool_calls = cur.serverToolCalls
+        }
+        hist.push(partialAst)
+        hist.push({
+          role: 'user',
+          content: isEn.value
+            ? 'Continue seamlessly from where you stopped above. Do not repeat already generated content or add filler preambles.'
+            : '请直接从上面的中断处无缝继续输出，不要重复已输出的内容，也不要加“好的/继续”等开场白。',
+        })
+      }
+      if (!hist.length) {
+        cur.streaming = false
+        runs.delete(convId)
+        delete runningIds[convId]
+        asking.value = false
+        ctrl = null
+        return
+      }
+      priorSources = collectSources(messages.value)
+    } else {
     const activeAttachments = isQueuedObj ? (preset.attachments || []) : attachments.value
     if (activeAttachments.some((a) => a.state === 'parsing')) return
     const vision = modelHasVision.value
@@ -2548,6 +2696,7 @@ export function useChat(ctx) {
         return o
       })
     priorSources = collectSources(messages.value)
+    }
     } finally {
       arming = false
     }
@@ -2593,6 +2742,7 @@ export function useChat(ctx) {
           effort: ctx.cfg.effort,
           web_search: !!ctx.cfg.web_search,
           browser_context: browserContext,
+          chat_surface: activeChatHostId === 'rail' ? 'rail' : 'main',
         }),
         signal: ctrl.signal,
       })
@@ -2620,6 +2770,8 @@ export function useChat(ctx) {
       if (!cur.content && cur._stashedContent) {
         cur.content = cur._stashedContent
       }
+      cur._resumePrefix = ''
+      cur._resumeJoined = false
       cur.streaming = false
       scheduleAnswer(cur)
       runs.delete(convId)
@@ -2681,13 +2833,7 @@ export function useChat(ctx) {
 
   function continueInterruptedChat() {
     if (asking.value) return
-    const list = messages.value || []
-    const last = list[list.length - 1]
-    if (last && last.role === 'assistant') {
-      last.interrupted = false
-      last.stopped = false
-    }
-    send('请从中断处继续完成上面的回答，不要重复已输出的内容。')
+    send({ _silentContinue: true })
   }
 
   function noteStream(cur) {
@@ -2699,7 +2845,15 @@ export function useChat(ctx) {
   function applyEvent(ev, cur) {
     if (ev.type === 'delta') {
       finishThink(cur)
-      cur.content += ev.text
+      let chunk = ev.text || ''
+      if (cur._resumePrefix && !cur._resumeJoined && chunk) {
+        cur._resumeJoined = true
+        const curText = cur.content || ''
+        if (curText && !/\n\s*$/.test(curText) && /^\s*(#{1,6}\s|[-*+]\s|\d+\.\s|\||```)/.test(chunk)) {
+          chunk = '\n\n' + chunk.replace(/^\s+/, '')
+        }
+      }
+      cur.content += chunk
       scheduleAnswer(cur)
       noteStream(cur)
     } else if (ev.type === 'thinking') {
@@ -2712,7 +2866,10 @@ export function useChat(ctx) {
       if (ev.text) cur.reasoning = ev.text
       finishThink(cur)
     } else if (ev.type === 'reset') {
-      if ((cur.content || '').trim().length >= 60) {
+      if (cur._resumePrefix) {
+        cur.content = cur._resumePrefix.trimEnd() + '\n\n'
+        cur._resumeJoined = true
+      } else if ((cur.content || '').trim().length >= 60) {
         cur.content = cur.content.trimEnd() + '\n\n'
       } else {
         if ((cur.content || '').trim()) cur._stashedContent = cur.content
@@ -3083,8 +3240,12 @@ export function useChat(ctx) {
   const filteredModels = groupedModels
 
   function onDocClick(e) {
-    const el = modelWrap.value
-    if (menuOpen.value && el && !el.contains(e.target)) {
+    if (!menuOpen.value) return
+    const wraps = []
+    for (const els of chatHostEls.values()) {
+      if (els && els.modelWrap) wraps.push(els.modelWrap)
+    }
+    if (!wraps.some((el) => el.contains(e.target))) {
       menuOpen.value = false
       menuPanel.value = ''
     }
@@ -3352,6 +3513,11 @@ export function useChat(ctx) {
     chatlogStickBottom,
     setChatlogScrollTopProgrammatic,
     syncScrollBottomBtn,
+    activeChatHost,
+    setActiveChatHost,
+    registerChatHost,
+    unregisterChatHost,
+    focusActiveChatInput,
     clearChatlogSmooth,
     messages,
     saveChat,

@@ -202,6 +202,34 @@ def guard_adjustment_seam(
                                 "ratio": round(ratio, 4),
                                 "rows": int(len(newer)),
                             })
+
+            # Rule C: raw+adj_factor history must keep a monotonic cumulative factor.
+            # A vendor's adj_factor table can lag intraday daily rows; never let a missing
+            # factor fall back to 1.0 on dates newer than the stored history.
+            raw_grp = grp[inc_is_raw]
+            if not raw_grp.empty and last_af > 0:
+                raw_dates = raw_grp[time_col].astype(str).str.slice(0, 10)
+                newer_raw = raw_grp[raw_dates > last_date].sort_values(time_col)
+                floor_af = last_af
+                fixed_raw = 0
+                for ix in newer_raw.index:
+                    try:
+                        af_v = float(out.at[ix, "adj_factor"])
+                    except (TypeError, ValueError, KeyError):
+                        af_v = 0.0
+                    if not np.isfinite(af_v) or af_v <= 0.0 or af_v < floor_af * 0.999999:
+                        out.at[ix, "adj_factor"] = round(floor_af, 6)
+                        fixed_raw += 1
+                    else:
+                        floor_af = af_v
+                if fixed_raw:
+                    seam_report["seam_stitched_rows"] += int(fixed_raw)
+                    if len(seam_report["seam_warnings"]) < 30:
+                        seam_report["seam_warnings"].append({
+                            "symbol": str(sym),
+                            "type": "raw_adj_factor_carried_forward",
+                            "rows": int(fixed_raw),
+                        })
         else:
             # Rule B: Existing symbol is non-raw (e.g. Yahoo / EastMoney fqt=1 / Global).
             # Guard against extreme split-mismatch seam cliffs (>2.5x or <0.35x) on append.

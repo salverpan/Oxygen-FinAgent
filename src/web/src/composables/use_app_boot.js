@@ -44,6 +44,9 @@ export function useAppBoot(ctx) {
         if (!ctx.mktKlineData.value) runWithTtl('mkt_kline_init', 30000, () => ctx.loadMarketKline(ctx.mktSelectedSecid.value, false))
         runWithTtl('mkt_movers', 45000, () => ctx.loadMarketMovers(false))
       }
+    } else if (next === 'tradingview') {
+      ctx.tradingViewAlive.value = true
+      ctx.ensureMarketBoot()
     } else if (next === 'backtest') {
       ctx.backtestAlive.value = true
     } else if (next === 'markets') {

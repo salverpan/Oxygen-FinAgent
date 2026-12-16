@@ -41,6 +41,7 @@ from ..symbols import (
 # 1. Tencent Finance (腾讯财经)
 # ---------------------------------------------------------------------------
 class TencentProvider(BaseDataProvider):
+    native_adj = True
     name = "tencent"
     label = "腾讯财经 (内置免费)"
     is_builtin = True
@@ -62,6 +63,8 @@ class TencentProvider(BaseDataProvider):
         tc = to_tencent_code(sym)
         if not tc:
             return []
+        adj_k = str(kwargs.get("adj") or "qfq").strip().lower()
+        adj_k = "none" if adj_k in ("none", "raw") else ("hfq" if adj_k == "hfq" else "qfq")
         secid = to_eastmoney_secid(sym)
         cnt = max(limit, 800) if limit else 1200
         if start_date and end_date:
@@ -69,11 +72,11 @@ class TencentProvider(BaseDataProvider):
             cnt = max(cnt, min(est, 1600))
         sd_s = start_date.isoformat() if start_date else ""
         ed_s = end_date.isoformat() if end_date else ""
-        param = f"{tc},day,{sd_s},{ed_s},{min(cnt, 1600)},qfq"
+        param = f"{tc},day,{sd_s},{ed_s},{min(cnt, 1600)},{'' if adj_k == 'none' else adj_k}"
         url = f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={urllib.parse.quote(param)}"
         d = http_get_json(url, timeout=10.0)
         node = ((d or {}).get("data") or {}).get(tc) or {}
-        rows = node.get("qfqday") or node.get("day") or []
+        rows = node.get(f"{adj_k}day") or node.get("day") or node.get("qfqday") or []
         nm = ""
         qt_node = (node.get("qt") or {}).get(tc)
         if isinstance(qt_node, list) and len(qt_node) > 1:
@@ -115,7 +118,7 @@ class TencentProvider(BaseDataProvider):
                     market=mkt,
                     name=nm or sym,
                     source="tencent",
-                    is_raw=False,
+                    is_raw=(adj_k == "none"),
                 )
             )
         if limit and len(out) > limit:
@@ -136,11 +139,17 @@ class TencentProvider(BaseDataProvider):
         if not tc or mkt not in ("CN_STOCK", "CN_ETF", "CN_INDEX", "HK_STOCK"):
             return []
         secid = to_eastmoney_secid(sym)
+        iv = str(kwargs.get("interval") or "5m").strip().lower()
+        bar_key = {"15m": "m15", "30m": "m30", "60m": "m60", "1h": "m60"}.get(iv, "m5")
         cnt = max(limit, 320) if limit else 320
-        url = f"https://ifzq.gtimg.cn/appstock/app/kline/mkline?param={urllib.parse.quote(tc)},m5,,{min(cnt, 640)}"
+        url = f"https://ifzq.gtimg.cn/appstock/app/kline/mkline?param={urllib.parse.quote(tc)},{bar_key},,{min(cnt, 640)}"
         d = http_get_json(url, timeout=10.0)
         node = ((d or {}).get("data") or {}).get(tc) or {}
-        rows = node.get("m5") or []
+        rows = node.get(bar_key) or node.get("m5") or []
+        if bar_key == "m5":
+            out_iv = "5m"
+        else:
+            out_iv = {"m15": "15m", "m30": "30m", "m60": "60m"}.get(bar_key, "5m")
         out: list[UnifiedBar] = []
         prev_c: float | None = None
         for r in rows:
@@ -165,7 +174,7 @@ class TencentProvider(BaseDataProvider):
                     symbol=sym,
                     secid=secid,
                     trade_time=dt_str,
-                    interval="5m",
+                    interval=out_iv,
                     open=round(o if o is not None else c, 4),
                     high=round(h if h is not None else c, 4),
                     low=round(l if l is not None else c, 4),
@@ -177,7 +186,7 @@ class TencentProvider(BaseDataProvider):
                     market=mkt,
                     name=sym,
                     source="tencent",
-                    is_raw=False,
+                    is_raw=True,
                 )
             )
         if limit and len(out) > limit:
@@ -314,7 +323,9 @@ class SinaProvider(BaseDataProvider):
         if not sc or sc.startswith("bj"):
             return []
         secid = to_eastmoney_secid(sym)
-        datalen = max(limit, 1000) if scale == 5 else max(limit, 1200)
+        intraday = scale in (5, 15, 30, 60)
+        iv = {5: "5m", 15: "15m", 30: "30m", 60: "60m"}.get(scale, "1d")
+        datalen = max(limit, 1000) if intraday else max(limit, 1200)
         qs = urllib.parse.urlencode({
             "symbol": sc,
             "scale": str(scale),
@@ -325,12 +336,11 @@ class SinaProvider(BaseDataProvider):
         rows = http_get_json(url, headers=self._HEADERS, timeout=10.0)
         if not isinstance(rows, list):
             return []
-        iv = "5m" if scale == 5 else "1d"
         out: list[UnifiedBar] = []
         prev_c: float | None = None
         for r in rows:
             dt_raw = r.get("day") or ""
-            dt_str = convert_tz_datetime_str(normalize_datetime_str(dt_raw), 8.0) if scale == 5 else normalize_date_str(dt_raw)
+            dt_str = convert_tz_datetime_str(normalize_datetime_str(dt_raw), 8.0) if intraday else normalize_date_str(dt_raw)
             c = safe_float(r.get("close"), None)
             if not dt_str or c is None or c <= 0:
                 continue
@@ -388,7 +398,9 @@ class SinaProvider(BaseDataProvider):
         limit: int = 0,
         **kwargs: Any,
     ) -> list[UnifiedBar]:
-        return self._fetch_sina_kline(symbol, 5, start_date, end_date, limit=limit)
+        iv = str(kwargs.get("interval") or "5m").strip().lower()
+        scale = {"15m": 15, "30m": 30, "60m": 60, "1h": 60}.get(iv, 5)
+        return self._fetch_sina_kline(symbol, scale, start_date, end_date, limit=limit)
 
     def fetch_realtime_quotes(self, symbols: list[str], **kwargs: Any) -> dict[str, UnifiedQuote]:
         code_map: dict[str, tuple[str, str]] = {}

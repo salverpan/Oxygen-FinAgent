@@ -10,9 +10,13 @@ export function useMarket(ctx) {
 
   const marketSectors = shallowRef([])
 
-  const sectorRegion = ref('us') // us | global | cn
+  const sectorsLoading = ref(false)
 
-  const marketSectorsMeta = reactive({ source: '', is_live: false, trade_date: '', quote_time: '', taxonomy: '', region: 'us' })
+  const sectorRegion = ref('cn') // cn | us | global
+
+  const marketSectorsMeta = reactive({ source: '', is_live: false, trade_date: '', quote_time: '', taxonomy: '', region: 'cn' })
+
+  let sectorReqSeq = 0
 
   const marketMovers = reactive({ gainers: [], losers: [], active: [] })
 
@@ -383,11 +387,14 @@ export function useMarket(ctx) {
   }
 
   async function loadMarketSectors(force, regionOverride) {
-    const reg = (regionOverride || sectorRegion.value || 'us').toLowerCase()
+    const reg = (regionOverride || sectorRegion.value || 'cn').toLowerCase()
     if (regionOverride && sectorRegion.value !== reg) sectorRegion.value = reg
+    const seq = ++sectorReqSeq
+    sectorsLoading.value = true
     try {
       const qs = `limit=36&region=${encodeURIComponent(reg)}` + (force ? '&force=1' : '')
       const res = await api.get('/api/market/sectors?' + qs)
+      if (seq !== sectorReqSeq) return
       if (res && res.ok) {
         marketSectors.value = res.items || []
         marketSectorsMeta.source = res.source || ''
@@ -397,7 +404,9 @@ export function useMarket(ctx) {
         marketSectorsMeta.taxonomy = res.taxonomy || ''
         marketSectorsMeta.region = res.region || reg
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) { /* ignore */ } finally {
+      if (seq === sectorReqSeq) sectorsLoading.value = false
+    }
   }
 
   async function loadEconCalendar(force) {
@@ -617,6 +626,8 @@ export function useMarket(ctx) {
           marketOverview.watchlist = d.watchlist || marketOverview.watchlist
           marketOverview.stats = d.stats || marketOverview.stats
           if (d._meta && d._meta.open_markets) terminalBusState.openMarkets = d._meta.open_markets
+        } else if (msg.topic === 'watchlist_quote' && d && d.secid && d.quote) {
+          patchWatchlistQuote(d.secid, d.quote)
         } else if (msg.topic === 'bar_ticks' && d) {
           applyBarTicks(d)
         } else if (msg.topic === 'movers' && d && d.ok) {
@@ -1013,19 +1024,30 @@ export function useMarket(ctx) {
 
   async function pinWatchlistSymbol(it) {
     if (!it || !it.secid) return
+    const prevList = (marketOverview.watchlist || []).slice()
+    const idx = prevList.findIndex((w) => w.secid === it.secid)
+    if (idx > 0) {
+      const next = prevList.slice()
+      const [item] = next.splice(idx, 1)
+      next.unshift(item)
+      marketOverview.watchlist = next
+    }
+    message.success(`已置顶「${it.name || it.symbol}」`)
     try {
       const res = await api.post('/api/market/watchlist', { action: 'pin', secid: it.secid })
-      if (res && res.ok) {
-        await loadMarketOverview(true)
-        message.success(`已置顶「${it.name || it.symbol}」`)
+      if (!res || !res.ok) {
+        marketOverview.watchlist = prevList
+        message.error((res && res.error) || '置顶失败')
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+      marketOverview.watchlist = prevList
+    }
   }
 
-  async function addSymbolToWatchlistAndPick(it, w) {
+  function addSymbolToWatchlistAndPick(it, w) {
     if (!it || !it.secid) return
     if (!isInWatchlist(it.secid)) {
-      await toggleWatchlistSymbol(it)
+      toggleWatchlistSymbol(it)
     }
     if (w && w.type === 'watchlist_slot') {
       selectDashWatchItemFor(w, it)
@@ -1105,8 +1127,27 @@ export function useMarket(ctx) {
     }, 220)
   }
 
+  const watchlistSet = computed(() => new Set((marketOverview.watchlist || []).map((w) => w.secid)))
+  const _wlPending = new Set()
+
   function isInWatchlist(secid) {
-    return (marketOverview.watchlist || []).some((w) => w.secid === secid)
+    return watchlistSet.value.has(secid)
+  }
+
+  function patchWatchlistQuote(secid, q) {
+    if (!secid || !q) return
+    const cur = marketOverview.watchlist || []
+    const idx = cur.findIndex((w) => w.secid === secid)
+    if (idx < 0) return
+    const next = cur.slice()
+    next[idx] = {
+      ...next[idx],
+      price: q.price ?? next[idx].price,
+      chg: q.chg ?? next[idx].chg,
+      pct: q.pct ?? next[idx].pct,
+      spark: (q.spark && q.spark.length) ? q.spark : (next[idx].spark || []),
+    }
+    marketOverview.watchlist = next
   }
 
   function closeMktDetail() {
@@ -1123,6 +1164,7 @@ export function useMarket(ctx) {
 
   async function toggleWatchlistSymbol(it) {
     if (!it || !it.secid) return
+    if (_wlPending.has(it.secid)) return
     const remove = isInWatchlist(it.secid)
     const prevList = (marketOverview.watchlist || []).slice()
     if (remove) {
@@ -1157,9 +1199,18 @@ export function useMarket(ctx) {
       })
       return
     }
-    const existingQuote = (marketOverview.panels || [])
-      .flatMap((p) => p.items || [])
-      .find((x) => x.secid === it.secid)
+    let existingQuote = null
+    const panels = marketOverview.panels || []
+    for (let pi = 0; pi < panels.length && !existingQuote; pi++) {
+      const pItems = panels[pi] && panels[pi].items
+      if (!pItems) continue
+      for (let ii = 0; ii < pItems.length; ii++) {
+        if (pItems[ii] && pItems[ii].secid === it.secid) {
+          existingQuote = pItems[ii]
+          break
+        }
+      }
+    }
     const entry = existingQuote
       ? { ...existingQuote }
       : {
@@ -1171,8 +1222,8 @@ export function useMarket(ctx) {
           pct: it.pct ?? null,
           spark: it.spark || [],
         }
-    marketOverview.watchlist = [entry, ...prevList]
-    message.success('已加入自选')
+    marketOverview.watchlist = [entry, ...prevList.filter((w) => w.secid !== it.secid)]
+    _wlPending.add(it.secid)
     try {
       const res = await api.post('/api/market/watchlist', {
         action: 'add',
@@ -1185,13 +1236,14 @@ export function useMarket(ctx) {
         message.error((res && res.error) || '自选更新失败')
         return
       }
-      const added = (marketOverview.watchlist || []).find((w) => w.secid === it.secid)
-      if (!added || added.price == null) {
-        loadMarketOverview(false)
+      if (res.quote) {
+        patchWatchlistQuote(it.secid, res.quote)
       }
     } catch (e) {
       marketOverview.watchlist = prevList
       message.error('自选更新失败')
+    } finally {
+      _wlPending.delete(it.secid)
     }
   }
 
@@ -1228,6 +1280,7 @@ export function useMarket(ctx) {
     refreshMarketAll,
     pinWatchlistSymbol,
     marketSectors,
+    sectorsLoading,
     sectorRegion,
     marketSectorsMeta,
     macroData,

@@ -7,8 +7,6 @@ button:focus-visible,
 a:focus-visible,
 .ws-tab:focus-visible,
 .nav-item:focus-visible,
-.att-nav-btn:focus-visible,
-.att-tab:focus-visible,
 .oc-nav-item:focus-visible,
 .oc-layout-card:focus-visible,
 .oc-chip:focus-visible,
@@ -42,9 +40,6 @@ a:focus-visible,
 
 /* B4: 全站按钮/标签/控件统一弹簧按压反馈 (scale.press = 0.97) */
 .nav-item,
-.att-nav-btn,
-.att-tab,
-.att-new-btn,
 .oc-nav-item,
 .oc-back-btn,
 .hist-item,
@@ -95,9 +90,6 @@ a:focus-visible,
     transform var(--aui-spring-press);
 }
 .nav-item:active:not(:disabled),
-.att-nav-btn:active:not(:disabled),
-.att-tab:active:not(:disabled),
-.att-new-btn:active:not(:disabled),
 .oc-nav-item:active:not(:disabled),
 .oc-back-btn:active:not(:disabled),
 .oc-chip:active:not(:disabled),
@@ -1238,9 +1230,6 @@ html[data-theme="dark"] .sider-search-input:focus {
 html[data-theme="dark"] .hist-pick:hover,
 html[data-theme="dark"] .hist-pick.on {
   background: rgba(255, 255, 255, 0.08);
-}
-html[data-theme="dark"] .shell.density-topbar > .sider.sider-hist {
-  background: var(--card);
 }
 html[data-theme="dark"] .provider-form,
 html[data-theme="dark"] .ingest-drop .ant-upload-drag,

@@ -1080,7 +1080,7 @@ export function useSettings(ctx) {
     cfg.auto_check_updates = c.auto_check_updates !== false
     cfg.app_version = c.app_version || '0.1.0'
     if (c.app_version) updateState.current_version = c.app_version
-    cfg.ui_density = c.ui_density || 'default'
+    cfg.ui_density = (!c.ui_density || c.ui_density === 'topbar') ? 'default' : c.ui_density
     cfg.ui_theme = c.ui_theme === 'dark' ? 'dark' : 'light'
     document.documentElement.dataset.theme = cfg.ui_theme
     document.documentElement.classList.toggle('dark', cfg.ui_theme === 'dark')
@@ -1155,7 +1155,7 @@ export function useSettings(ctx) {
       browser_download_mode: cfg.browser_download_mode || 'sandbox',
       auto_clean_temp: !!cfg.auto_clean_temp,
       auto_check_updates: !!cfg.auto_check_updates,
-      ui_density: cfg.ui_density || 'default',
+      ui_density: (!cfg.ui_density || cfg.ui_density === 'topbar') ? 'default' : cfg.ui_density,
       ui_theme: cfg.ui_theme === 'dark' ? 'dark' : 'light',
       ui_language: cfg.ui_language === 'zh' ? 'zh' : (cfg.ui_language === 'en' ? 'en' : (readSavedLocalLang() || '')),
       default_tab: cfg.default_tab || 'ask',

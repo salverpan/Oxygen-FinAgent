@@ -131,24 +131,7 @@ export const SettingsView = {
                           </div>
                           <div class="oc-row-ctrl">
                             <div class="oc-layout-cards">
-                              <!-- Card 1: 顶部标签页 (topbar) -->
-                              <button type="button" :class="['oc-layout-card', cfg.ui_density === 'topbar' ? 'on' : '']"
-                                      @click="cfg.ui_density = 'topbar'">
-                                <div class="oc-layout-preview oc-prev-topbar">
-                                  <div class="oc-prev-topstrip">
-                                    <span class="oc-wire-pill on"></span>
-                                    <span class="oc-wire-pill"></span>
-                                    <span class="oc-wire-pill"></span>
-                                  </div>
-                                  <div class="oc-prev-body">
-                                    <span class="oc-wire-line"></span>
-                                    <span class="oc-wire-line short"></span>
-                                  </div>
-                                </div>
-                                <span class="oc-layout-label">{{ L('Top Tabs', '顶部标签页') }}</span>
-                              </button>
-
-                              <!-- Card 2: 侧边标签页 (default / sidebar) -->
+                              <!-- 侧边标签页 (default / sidebar) -->
                               <button type="button" :class="['oc-layout-card', (!cfg.ui_density || cfg.ui_density === 'default' || cfg.ui_density === 'comfortable') ? 'on' : '']"
                                       @click="cfg.ui_density = 'default'">
                                 <div class="oc-layout-preview oc-prev-sidebar">

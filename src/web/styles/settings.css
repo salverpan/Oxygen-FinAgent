@@ -198,7 +198,7 @@ html.dark .oc-subtab.on {
 }
 .oc-row-title {
   font-size: 13.5px; font-weight: 500; color: #18181b; line-height: 1.4;
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
 }
 .oc-row-desc {
   font-size: 12.5px; color: #71717a; line-height: 1.5;
@@ -208,6 +208,16 @@ html.dark .oc-subtab.on {
 }
 .oc-row-ctrl.oc-ctrl-wide {
   width: min(360px, 52%);
+}
+.oc-row-ctrl .field-with-action {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+}
+.oc-row-ctrl .field-with-action .ant-input-affix-wrapper,
+.oc-row-ctrl .field-with-action .ant-input {
+  flex: 1; min-width: 0;
+}
+.oc-row-ctrl .field-with-action .ant-btn {
+  flex: none; white-space: nowrap;
 }
 .oc-layout-cards {
   display: flex; align-items: stretch; gap: 10px;
@@ -242,17 +252,7 @@ html.dark .oc-subtab.on {
 .oc-layout-card.on .oc-layout-label {
   color: #1d4ed8; font-weight: 600;
 }
-/* Wireframe 1: Topbar */
-.oc-prev-topbar .oc-prev-topstrip {
-  display: flex; align-items: center; gap: 4px;
-  padding: 5px 6px; border-bottom: 1px solid #f1f1ef;
-  background: #fafafa;
-}
-.oc-prev-topbar .oc-prev-body {
-  flex: 1; padding: 7px 8px;
-  display: flex; flex-direction: column; gap: 5px;
-}
-/* Wireframe 2: Sidebar */
+/* Wireframe 1: Sidebar */
 .oc-prev-sidebar {
   flex-direction: row;
 }

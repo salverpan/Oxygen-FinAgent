@@ -337,6 +337,9 @@ class BaostockProvider(BaseDataProvider):
         if not bs_code:
             return []
         secid = to_eastmoney_secid(sym)
+        raw_iv = str(kwargs.get("interval") or "5m").strip().lower()
+        freq = {"5m": "5", "15m": "15", "30m": "30", "60m": "60", "1h": "60"}.get(raw_iv, "5")
+        out_iv = {"5": "5m", "15": "15m", "30": "30m", "60": "60m"}.get(freq, "5m")
 
         with _BS_LOCK:
             if time.monotonic() < _BS_5M_COOLDOWN_UNTIL:
@@ -353,7 +356,7 @@ class BaostockProvider(BaseDataProvider):
                     "date,time,code,open,high,low,close,volume,amount",
                     start_date=start_date.isoformat(),
                     end_date=end_date.isoformat(),
-                    frequency="5",
+                    frequency=freq,
                     adjustflag=adj_flag,
                 )
                 err_code = str(getattr(rs, "error_code", "1"))
@@ -372,7 +375,7 @@ class BaostockProvider(BaseDataProvider):
                         "date,time,code,open,high,low,close,volume,amount",
                         start_date=start_date.isoformat(),
                         end_date=end_date.isoformat(),
-                        frequency="5",
+                        frequency=freq,
                         adjustflag=adj_flag,
                     )
                     if str(getattr(rs, "error_code", "1")) != "0":
@@ -422,7 +425,7 @@ class BaostockProvider(BaseDataProvider):
                     symbol=sym,
                     secid=secid,
                     trade_time=dt_str,
-                    interval="5m",
+                    interval=out_iv,
                     open=round(o if o is not None else c, 4),
                     high=round(h if h is not None else c, 4),
                     low=round(l if l is not None else c, 4),

@@ -200,13 +200,16 @@ class YahooProvider(BaseDataProvider):
         if not yf_sym:
             return []
         secid = to_eastmoney_secid(sym)
+        raw_iv = str(kwargs.get("interval") or "5m").strip().lower()
+        out_iv = raw_iv if raw_iv in ("5m", "15m", "30m", "60m", "1h") else "5m"
+        api_iv = "1h" if out_iv in ("60m", "1h") else out_iv
         today = datetime.date.today()
         eff_end = min(end_date, today) if end_date else today
-        earliest_yf = today - datetime.timedelta(days=58)
+        earliest_yf = today - datetime.timedelta(days=(720 if api_iv == "1h" else 58))
         eff_start = max(start_date, earliest_yf) if start_date else earliest_yf
         if eff_start > eff_end:
             return []
-        r0 = self._fetch_chart(yf_sym, interval="5m", start_date=eff_start, end_date=eff_end)
+        r0 = self._fetch_chart(yf_sym, interval=api_iv, start_date=eff_start, end_date=eff_end)
         if not r0:
             return []
         meta = r0.get("meta") or {}
@@ -242,7 +245,7 @@ class YahooProvider(BaseDataProvider):
                     symbol=sym,
                     secid=secid,
                     trade_time=dt_str,
-                    interval="5m",
+                    interval=("60m" if out_iv == "1h" else out_iv),
                     open=round(o, 4),
                     high=round(h, 4),
                     low=round(l, 4),
@@ -939,14 +942,25 @@ class BinanceProvider(BaseDataProvider):
                 return m, pair, secid, nm
         return None
 
-    def _fetch_klines(self, symbol: str, interval: str, limit: int = 200) -> list[UnifiedBar]:
+    def _fetch_klines(
+        self, symbol: str, interval: str, limit: int = 200,
+        start_date: datetime.date | None = None, end_date: datetime.date | None = None,
+    ) -> list[UnifiedBar]:
         hit = self._resolve_pair(symbol)
         if not hit:
             return []
         sym, pair, secid, nm = hit
         lim = max(10, min(1000, int(limit or 200)))
-        url = f"https://api.binance.com/api/v3/klines?symbol={pair}&interval={interval}&limit={lim}"
-        rows = http_get_json(url, timeout=6.0, proxy_url=self.proxy_url)
+        api_iv = {"60m": "1h", "1h": "1h", "15m": "15m", "30m": "30m", "5m": "5m", "1d": "1d"}.get(str(interval or "5m").lower(), str(interval or "5m"))
+        params: dict[str, Any] = {"symbol": pair, "interval": api_iv, "limit": lim}
+        if end_date is not None:
+            end_ts = int(datetime.datetime(end_date.year, end_date.month, end_date.day, 23, 59, 59).timestamp() * 1000)
+            params["endTime"] = str(end_ts)
+        elif start_date is not None:
+            start_ts = int(datetime.datetime(start_date.year, start_date.month, start_date.day, 0, 0, 0).timestamp() * 1000)
+            params["startTime"] = str(start_ts)
+        url = f"https://api.binance.com/api/v3/klines?{urllib.parse.urlencode(params)}"
+        rows = http_get_json(url, timeout=8.0, proxy_url=self.proxy_url)
         if not isinstance(rows, list):
             return []
         out: list[UnifiedBar] = []
@@ -963,7 +977,7 @@ class BinanceProvider(BaseDataProvider):
             amt = safe_float(r[7], 0.0) if len(r) > 7 else (c or 0.0) * v
             if ts_ms is None or c is None or c <= 0:
                 continue
-            t_str = epoch_to_local_date(ts_ms / 1000.0) if interval == "1d" else epoch_to_local_datetime(ts_ms / 1000.0)
+            t_str = epoch_to_local_date(ts_ms / 1000.0) if api_iv == "1d" else epoch_to_local_datetime(ts_ms / 1000.0)
             pct = round((c / prev_c - 1.0) * 100.0, 4) if (prev_c and prev_c > 0) else 0.0
             prev_c = c
             out.append(
@@ -993,12 +1007,17 @@ class BinanceProvider(BaseDataProvider):
         self, symbol: str, start_date: datetime.date, end_date: datetime.date, *, limit: int = 0, **kwargs: Any
     ) -> list[UnifiedBar]:
         days = max(60, min(1000, ((end_date - start_date).days + 5) if (start_date and end_date) else 365))
-        return self._fetch_klines(symbol, "1d", limit=limit or days)
+        return self._fetch_klines(
+            symbol, "1d", limit=min(1000, limit or days),
+            start_date=start_date, end_date=end_date,
+        )
 
     def fetch_5m_bars(
         self, symbol: str, start_date: datetime.date, end_date: datetime.date, *, limit: int = 0, **kwargs: Any
     ) -> list[UnifiedBar]:
-        return self._fetch_klines(symbol, "5m", limit=limit or 300)
+        raw_iv = str(kwargs.get("interval") or "5m").strip().lower()
+        iv = {"60m": "1h", "1h": "1h", "30m": "30m", "15m": "15m", "5m": "5m"}.get(raw_iv, "5m")
+        return self._fetch_klines(symbol, iv, limit=limit or 300, start_date=start_date, end_date=end_date)
 
     def fetch_realtime_quotes(self, symbols: list[str], **kwargs: Any) -> dict[str, UnifiedQuote]:
         wanted: dict[str, tuple[str, str, str]] = {}
@@ -1073,19 +1092,48 @@ class OkxProvider(BaseDataProvider):
             return sym, inst, secid, nm
         return None
 
-    def _fetch_candles(self, symbol: str, bar: str, limit: int = 200) -> list[UnifiedBar]:
+    def _fetch_candles(
+        self, symbol: str, bar: str, limit: int = 200,
+        start_date: datetime.date | None = None, end_date: datetime.date | None = None,
+    ) -> list[UnifiedBar]:
         hit = self._resolve_inst(symbol)
         if not hit:
             return []
         sym, inst, secid, nm = hit
-        lim = max(10, min(300, int(limit or 200)))
-        url = f"https://www.okx.com/api/v5/market/candles?instId={urllib.parse.quote(inst)}&bar={bar}&limit={lim}"
-        res = http_get_json(url, timeout=6.0, proxy_url=self.proxy_url)
-        rows = (res or {}).get("data") or []
-        if not isinstance(rows, list):
+        # OKX history-candles only returns 100 rows per request; fetch enough pages to cover
+        # the requested window plus same-day bars that the caller may filter out.
+        lim = max(10, min(600, int(limit or 200)))
+        endpoint = "/api/v5/market/candles"
+        params: dict[str, str] = {"instId": inst, "bar": bar, "limit": str(min(lim, 300))}
+        if end_date is not None:
+            endpoint = "/api/v5/market/history-candles"
+            after_ms = int(datetime.datetime(end_date.year, end_date.month, end_date.day, 23, 59, 59).timestamp() * 1000) + 1000
+            params["after"] = str(after_ms)
+            params["limit"] = str(min(lim, 100))
+        rows_all: list[Any] = []
+        max_pages = 8 if endpoint == "/api/v5/market/history-candles" else 1
+        for _page in range(max_pages):
+            url = f"https://www.okx.com{endpoint}?{urllib.parse.urlencode(params)}"
+            res = http_get_json(url, timeout=8.0, proxy_url=self.proxy_url)
+            batch = (res or {}).get("data") or []
+            if not isinstance(batch, list) or not batch:
+                break
+            rows_all.extend(batch)
+            if len(rows_all) >= lim:
+                break
+            if endpoint != "/api/v5/market/history-candles":
+                break
+            ts_vals = [safe_float(r[0], None) for r in batch if isinstance(r, list) and len(r) > 0]
+            ts_valid = [v for v in ts_vals if v and v > 0]
+            if not ts_valid:
+                break
+            oldest = min(ts_valid)
+            params["after"] = str(int(oldest))
+        rows = rows_all[:lim]
+        if not rows:
             return []
         out: list[UnifiedBar] = []
-        iv = "1d" if bar == "1D" else "5m"
+        iv = "1d" if bar == "1D" else ({"1H": "60m", "60m": "60m", "30m": "30m", "15m": "15m"}.get(bar, "5m"))
         prev_c: float | None = None
         for r in reversed(rows):
             if not isinstance(r, list) or len(r) < 6:
@@ -1128,12 +1176,17 @@ class OkxProvider(BaseDataProvider):
     def fetch_daily_bars(
         self, symbol: str, start_date: datetime.date, end_date: datetime.date, *, limit: int = 0, **kwargs: Any
     ) -> list[UnifiedBar]:
-        return self._fetch_candles(symbol, "1D", limit=limit or 300)
+        return self._fetch_candles(
+            symbol, "1D", limit=limit or 300,
+            start_date=start_date, end_date=end_date,
+        )
 
     def fetch_5m_bars(
         self, symbol: str, start_date: datetime.date, end_date: datetime.date, *, limit: int = 0, **kwargs: Any
     ) -> list[UnifiedBar]:
-        return self._fetch_candles(symbol, "5m", limit=limit or 300)
+        raw_iv = str(kwargs.get("interval") or "5m").strip().lower()
+        bar = {"60m": "1H", "1h": "1H", "30m": "30m", "15m": "15m", "5m": "5m"}.get(raw_iv, "5m")
+        return self._fetch_candles(symbol, bar, limit=limit or 300, start_date=start_date, end_date=end_date)
 
     def fetch_realtime_quotes(self, symbols: list[str], **kwargs: Any) -> dict[str, UnifiedQuote]:
         out: dict[str, UnifiedQuote] = {}

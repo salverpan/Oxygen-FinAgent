@@ -110,6 +110,7 @@ const EXACT_MAP = {
   '终端看板': 'Dashboard',
   '行情': 'Markets',
   '行情终端': 'Markets',
+  '超级图表': 'TradingView',
   '回测': 'Backtest',
   '新闻流': 'News',
   '检索': 'Search',

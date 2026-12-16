@@ -124,24 +124,7 @@ import{b as e}from"./chunk-5DD6MXUE.js";import"./chunk-D4K3IWQY.js";import"./chu
                           </div>
                           <div class="oc-row-ctrl">
                             <div class="oc-layout-cards">
-                              <!-- Card 1: \u9876\u90E8\u6807\u7B7E\u9875 (topbar) -->
-                              <button type="button" :class="['oc-layout-card', cfg.ui_density === 'topbar' ? 'on' : '']"
-                                      @click="cfg.ui_density = 'topbar'">
-                                <div class="oc-layout-preview oc-prev-topbar">
-                                  <div class="oc-prev-topstrip">
-                                    <span class="oc-wire-pill on"></span>
-                                    <span class="oc-wire-pill"></span>
-                                    <span class="oc-wire-pill"></span>
-                                  </div>
-                                  <div class="oc-prev-body">
-                                    <span class="oc-wire-line"></span>
-                                    <span class="oc-wire-line short"></span>
-                                  </div>
-                                </div>
-                                <span class="oc-layout-label">{{ L('Top Tabs', '\u9876\u90E8\u6807\u7B7E\u9875') }}</span>
-                              </button>
-
-                              <!-- Card 2: \u4FA7\u8FB9\u6807\u7B7E\u9875 (default / sidebar) -->
+                              <!-- \u4FA7\u8FB9\u6807\u7B7E\u9875 (default / sidebar) -->
                               <button type="button" :class="['oc-layout-card', (!cfg.ui_density || cfg.ui_density === 'default' || cfg.ui_density === 'comfortable') ? 'on' : '']"
                                       @click="cfg.ui_density = 'default'">
                                 <div class="oc-layout-preview oc-prev-sidebar">

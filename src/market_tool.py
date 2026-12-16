@@ -42,7 +42,7 @@ TOOLS = [
                     },
                     "query": {"type": "string", "description": "Search keyword or symbol name"},
                     "interval": {"type": "string", "enum": ["5m", "15m", "30m", "60m", "1d", "1w", "1M"], "description": "Default 1d"},
-                    "limit": {"type": "integer", "description": "Max bars/items (default 40)"},
+                    "limit": {"type": "integer", "description": "Max bars/items (default 40; kline supports up to 1000 and prints all returned bars with OHLCV+quality metadata)"},
                 },
             },
         },
@@ -448,7 +448,7 @@ def run_market_tool(name: str, args: dict, market_mgr) -> tuple[str, bool, str, 
         if not sid:
             return "请提供有效的 secid 或标的关键词 query。", False, "缺参数", 0
         iv = str(args.get("interval") or "1d")
-        lim = max(10, min(180, int(args.get("limit") or 40)))
+        lim = max(10, min(1000, int(args.get("limit") or 40)))
         kl = market_mgr.kline(
             sid,
             interval=iv,
@@ -461,16 +461,28 @@ def run_market_tool(name: str, args: dict, market_mgr) -> tuple[str, bool, str, 
         ind = kl.get("indicators") or {}
         ma5 = ind.get("ma5")[-1]["value"] if ind.get("ma5") else "-"
         ma20 = ind.get("ma20")[-1]["value"] if ind.get("ma20") else "-"
+        ma120 = ind.get("ma120")[-1]["value"] if ind.get("ma120") else "-"
+        ma250 = ind.get("ma250")[-1]["value"] if ind.get("ma250") else "-"
         rsi = ind.get("rsi14")[-1]["value"] if ind.get("rsi14") else "-"
         macd = ind.get("macd")[-1] if ind.get("macd") else {}
         last_dt = bars[-1]["time"] if bars else "-"
+        dq = kl.get("data_quality") or {}
+        dq_adj = dq.get("adjustment") or {}
+        quality_line = (
+            f"质量: source={kl.get('source')} | volume_unit={kl.get('volume_unit', dq.get('volume_unit', 'unknown'))} | "
+            f"adj={dq_adj.get('actual', kl.get('adj_actual', 'n/a'))}({dq_adj.get('method', kl.get('adj_method', ''))}, applicable={dq_adj.get('applicable', kl.get('adj_applicable', False))}) | "
+            f"last_bar_closed={kl.get('last_bar_closed', dq.get('last_bar_closed', False))} | "
+            f"gaps={dq.get('gap_count', 0)}(est missing={dq.get('missing_bars_est', 0)}, {dq.get('gap_policy', 'n/a')}) | "
+            f"fallback_used={dq.get('fallback_used', False)}"
+        )
         lines = [
-            f"标的: {kl.get('name')} ({kl.get('secid')}) | 数据源: {kl.get('source')} | 周期: {iv} | 最新K线日期: {last_dt}",
+            f"标的: {kl.get('name')} ({kl.get('secid')}) | 数据源: {kl.get('source')} | 周期: {iv} | 返回K线: {len(bars)} 根 ({bars[0]['time'] if bars else '-'} → {last_dt}) | 请求limit={lim}",
             f"最新收盘: {kl.get('price')} ({kl.get('pct', 0):+.2f}% / {kl.get('chg', 0):+.4f})",
-            f"技术指标: MA5={ma5}, MA20={ma20}, RSI14={rsi}, MACD(DIF={macd.get('dif','-')}, DEA={macd.get('dea','-')}, HIST={macd.get('hist','-')})",
-            "\n近期 K 线 (最新12根):",
+            quality_line,
+            f"技术指标: MA5={ma5}, MA20={ma20}, MA120={ma120}, MA250={ma250}, RSI14={rsi}, MACD(DIF={macd.get('dif','-')}, DEA={macd.get('dea','-')}, HIST={macd.get('hist','-')})",
+            f"\nK 线明细 (全部 {len(bars)} 根，已按时间升序返回):",
         ]
-        for b in bars[-12:]:
+        for b in bars:
             lines.append(f"{b['time']} | O:{b['open']} H:{b['high']} L:{b['low']} C:{b['close']} V:{b['volume']}")
         try:
             from .market_data import compute_kline_pivots

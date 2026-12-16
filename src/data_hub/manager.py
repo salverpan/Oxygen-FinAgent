@@ -19,6 +19,7 @@ import threading
 import time
 from typing import Any
 
+from .adjust import apply_adjustment, normalize_adj
 from .base import BaseDataProvider
 from .circuit_breaker import CircuitBreaker
 from .providers import (
@@ -187,6 +188,7 @@ class DataProviderManager:
         self._lock = threading.RLock()
         self.breaker = CircuitBreaker(failure_threshold=failure_threshold, base_cooldown_sec=cooldown_sec)
         self._providers: dict[str, BaseDataProvider] = {}
+        self._last_daily_attempts: list[dict[str, Any]] = []
         self._register_builtins()
         self.reload_external_providers(api_connectors, explicit_tushare=explicit_tushare)
 
@@ -336,20 +338,26 @@ class DataProviderManager:
         mode: str = "auto",
         min_bars: int = 1,
         exclude: set[str] | None = None,
+        adj: str = "",
     ) -> tuple[list[UnifiedBar], str]:
         sym, mkt, ac = canonicalize(symbol)
         cands = self._ordered_candidates("bars_1d", mkt, mode=mode, exclude=exclude)
         best: list[UnifiedBar] = []
         best_src = ""
+        attempts: list[dict[str, Any]] = []
         for p in cands:
-            rows, _err = self._exec_with_breaker(
-                p, p.fetch_daily_bars, sym, start_date, end_date, limit=limit
+            kw = {"adj": adj} if (adj and getattr(p, "native_adj", False)) else {}
+            rows, err = self._exec_with_breaker(
+                p, p.fetch_daily_bars, sym, start_date, end_date, limit=limit, **kw
             )
+            got = len(rows) if isinstance(rows, list) else 0
+            attempts.append({"provider": p.name, "ok": got > 0, "bars": got, "error": (err or "")[:160]})
             if isinstance(rows, list) and len(rows) > len(best):
                 best = rows
                 best_src = p.name
                 if len(best) >= max(1, min_bars):
                     break
+        self._last_daily_attempts = attempts
         return best, best_src
 
     def fetch_5m_bars(
@@ -361,6 +369,8 @@ class DataProviderManager:
         limit: int = 0,
         mode: str = "auto",
         exclude: set[str] | None = None,
+        adj: str = "",
+        interval: str = "",
     ) -> tuple[list[UnifiedBar], str]:
         sym, mkt, ac = canonicalize(symbol)
         span_days = (end_date - start_date).days if (start_date and end_date) else 30
@@ -369,8 +379,11 @@ class DataProviderManager:
         best: list[UnifiedBar] = []
         best_src = ""
         for p in cands:
+            kw = {"adj": adj} if (adj and getattr(p, "native_adj", False)) else {}
+            if interval:
+                kw["interval"] = interval
             rows, _err = self._exec_with_breaker(
-                p, p.fetch_5m_bars, sym, start_date, end_date, limit=limit
+                p, p.fetch_5m_bars, sym, start_date, end_date, limit=limit, **kw
             )
             if isinstance(rows, list) and len(rows) > len(best):
                 best = rows
@@ -679,6 +692,7 @@ class DataHub:
         adj: str = "qfq",
         start_date: str = "",
         end_date: str = "",
+        before: str = "",
         limit: int = 200,
         prefer_local: bool = True,
         auto_fetch: bool = True,
@@ -687,6 +701,8 @@ class DataHub:
     ) -> dict[str, Any]:
         sym, mkt, ac = canonicalize(symbol)
         iv = (interval or "1d").strip()
+        adj = adj_n = normalize_adj(adj)
+        before_s = str(before or "").strip()
         meta = resolve_symbol_from_db(self.db_path, sym)
         name = meta.get("name") or sym
         secid = meta.get("secid") or to_eastmoney_secid(sym)
@@ -694,65 +710,107 @@ class DataHub:
 
         # 1. Try local Parquet+DuckDB data foundation first when available
         qs = self._qstore()
-        stale_local: tuple[str, list[dict[str, Any]]] | None = None
+        stale_local: tuple[str, list[dict[str, Any]], bool] | None = None
+        before_local_hold: tuple[str, list[dict[str, Any]]] | None = None
         is_intraday = iv in ("5m", "15m", "30m", "60m")
+        probe_limit = (limit + 1) if limit and limit > 0 else 0
         if prefer_local and qs is not None:
             try:
-                raw_lim = limit if iv in ("1d", "5m") else (limit * {"1w": 6, "1M": 24, "15m": 3, "30m": 6, "60m": 12}.get(iv, 1))
                 lname, lbars = qs.query_symbol_bars(
                     self.store_dir,
                     sym,
                     start_date=start_date,
                     end_date=end_date,
+                    before=before_s,
                     interval=iv,
                     adj=adj,
                     alt_symbols=local_cands,
                     market=mkt,
-                    limit=limit if iv in ("1d", "5m") else raw_lim,
+                    limit=probe_limit,
                 )
-                if lbars and len(lbars) >= min(5, max(1, limit // 4)):
-                    last_raw = str(lbars[-1].get("time") or "").strip()
-                    last_d = last_raw[:10]
-                    now_loc = datetime.datetime.now().astimezone()
-                    today_loc = now_loc.date()
-                    fresh = False
-                    if end_date and end_date[:10] < today_loc.isoformat():
-                        fresh = bool(last_d and last_d >= end_date[:10])
-                    elif last_d:
-                        try:
-                            if is_intraday and len(last_raw) >= 16:
-                                iso = last_raw[:19].replace(" ", "T")
-                                if len(iso) == 16:
-                                    iso += ":00"
-                                last_dt = datetime.datetime.fromisoformat(iso).replace(tzinfo=now_loc.tzinfo)
-                                fresh = (now_loc - last_dt).total_seconds() <= 900.0
-                            else:
-                                last_date = datetime.date.fromisoformat(last_d)
-                                wd = today_loc.weekday()
-                                if ac == "CRYPTO":
-                                    fresh = last_date >= today_loc
-                                elif wd == 5:  # Saturday
-                                    fresh = last_date >= (today_loc - datetime.timedelta(days=1))
-                                elif wd == 6 and ac not in ("COMMODITY", "FX"):  # Sunday (non-24h)
-                                    fresh = last_date >= (today_loc - datetime.timedelta(days=2))
-                                else:
-                                    fresh = last_date >= today_loc
-                        except ValueError:
-                            fresh = False
-                    if fresh or not auto_fetch:
+                if lbars:
+                    local_has_more = bool(limit and len(lbars) > limit)
+                    # Historical cursor pages: if local Parquet still has older bars beyond this page,
+                    # serve it immediately. If local history is exhausted (<= limit rows), keep those
+                    # bars and try upstream feeds to extend deeper history.
+                    if before_s:
                         bars_out = lbars[-limit:] if limit and len(lbars) > limit else lbars
-                        return {
-                            "ok": True,
-                            "symbol": sym,
-                            "secid": secid,
-                            "name": lname or name,
-                            "market": mkt,
-                            "interval": iv,
-                            "adj": adj,
-                            "source": "local_warehouse",
-                            "bars": bars_out,
-                        }
-                    stale_local = (lname or name, lbars)
+                        if local_has_more or not limit:
+                            return {
+                                "ok": True,
+                                "symbol": sym,
+                                "secid": secid,
+                                "name": lname or name,
+                                "market": mkt,
+                                "interval": iv,
+                                "adj": adj,
+                                "source": "local_warehouse",
+                                "has_more": local_has_more,
+                                "bars": bars_out,
+                            }
+                        if auto_fetch:
+                            before_local_hold = (lname or name, bars_out)
+                        else:
+                            return {
+                                "ok": True,
+                                "symbol": sym,
+                                "secid": secid,
+                                "name": lname or name,
+                                "market": mkt,
+                                "interval": iv,
+                                "adj": adj,
+                                "source": "local_warehouse",
+                                "has_more": False,
+                                "bars": bars_out,
+                            }
+                    elif len(lbars) >= min(5, max(1, limit // 4)):
+                        last_raw = str(lbars[-1].get("time") or "").strip()
+                        last_d = last_raw[:10]
+                        now_loc = datetime.datetime.now().astimezone()
+                        today_loc = now_loc.date()
+                        fresh = False
+                        if end_date and end_date[:10] < today_loc.isoformat():
+                            fresh = bool(last_d and last_d >= end_date[:10])
+                        elif last_d:
+                            try:
+                                if is_intraday and len(last_raw) >= 16:
+                                    iso = last_raw[:19].replace(" ", "T")
+                                    if len(iso) == 16:
+                                        iso += ":00"
+                                    last_dt = datetime.datetime.fromisoformat(iso).replace(tzinfo=now_loc.tzinfo)
+                                    fresh = (now_loc - last_dt).total_seconds() <= 900.0
+                                else:
+                                    last_date = datetime.date.fromisoformat(last_d)
+                                    wd = today_loc.weekday()
+                                    if ac == "CRYPTO":
+                                        fresh = last_date >= today_loc
+                                    elif wd == 5:  # Saturday
+                                        fresh = last_date >= (today_loc - datetime.timedelta(days=1))
+                                    elif wd == 6 and ac not in ("COMMODITY", "FX"):  # Sunday (non-24h)
+                                        fresh = last_date >= (today_loc - datetime.timedelta(days=2))
+                                    else:
+                                        fresh = last_date >= today_loc
+                            except ValueError:
+                                fresh = False
+                        # Only short-circuit when local history is deep enough for the requested window.
+                        # If the caller asks for more bars (e.g. 1000) than local Parquet currently holds,
+                        # fall through to upstream to extend deeper history instead of pinning a fixed window.
+                        local_short = bool(limit and auto_fetch and not local_has_more and len(lbars) < limit)
+                        if (fresh or not auto_fetch) and not local_short:
+                            bars_out = lbars[-limit:] if limit and len(lbars) > limit else lbars
+                            return {
+                                "ok": True,
+                                "symbol": sym,
+                                "secid": secid,
+                                "name": lname or name,
+                                "market": mkt,
+                                "interval": iv,
+                                "adj": adj,
+                                "source": "local_warehouse",
+                                "has_more": local_has_more,
+                                "bars": bars_out,
+                            }
+                        stale_local = (lname or name, lbars, local_has_more)
             except Exception:
                 pass
 
@@ -761,26 +819,61 @@ class DataHub:
 
         # 2. Fetch live via multi-source circuit-breaker chain
         today = datetime.datetime.now().astimezone().date()
-        ed = datetime.date.fromisoformat(end_date[:10]) if end_date else today
+        if end_date:
+            ed = datetime.date.fromisoformat(end_date[:10])
+        elif before_s and len(before_s) >= 10:
+            try:
+                ed = datetime.date.fromisoformat(before_s[:10])
+                if not is_intraday:
+                    ed = ed - datetime.timedelta(days=1)
+            except ValueError:
+                ed = today
+        else:
+            ed = today
         if start_date:
             sd = datetime.date.fromisoformat(start_date[:10])
         elif is_intraday:
             mult = {"5m": 1, "15m": 3, "30m": 6, "60m": 12}.get(iv, 1)
-            sd = ed - datetime.timedelta(days=max(15, min(90, int(limit * mult / 30) + 10)))
+            sd = ed - datetime.timedelta(days=max(15, min(365, int(limit * mult / 30) + 10)))
         else:
             mult = {"1d": 1, "1w": 7, "1M": 31}.get(iv, 1)
             sd = ed - datetime.timedelta(days=max(60, int(limit * mult * 1.55) + 30))
 
+        # When historical `before` has no local Parquet coverage on intraday, public feeds rarely serve older windows;
+        # still allow daily/weekly/monthly historical backfill from Yahoo/EastMoney/Tencent.
         if is_intraday:
-            raw_lim = limit * {"5m": 1, "15m": 3, "30m": 6, "60m": 12}.get(iv, 1)
-            ubars, src = self.manager.fetch_5m_bars(sym, sd, ed, limit=min(raw_lim + 20, 4000), mode=mode)
+            raw_lim = (limit + 2) * {"5m": 1, "15m": 3, "30m": 6, "60m": 12}.get(iv, 1)
+            day_buffer = {"5m": 320, "15m": 110, "30m": 60, "60m": 40}.get(iv, 80)
+            ubars, src = self.manager.fetch_5m_bars(sym, sd, ed, limit=min(raw_lim + day_buffer, 4000), mode=mode, adj=adj_n, interval=iv)
+            daily_attempts: list[dict[str, Any]] = []
         else:
-            raw_lim = limit * {"1d": 1, "1w": 6, "1M": 24}.get(iv, 1)
-            ubars, src = self.manager.fetch_daily_bars(sym, sd, ed, limit=min(raw_lim + 20, 4000), mode=mode)
+            raw_lim = (limit + 2) * {"1d": 1, "1w": 6, "1M": 24}.get(iv, 1)
+            need_probe = min(raw_lim + 20, 4000)
+            min_bars_probe = max(1, min(int(limit or 0), 160)) if limit else 1
+            ubars, src = self.manager.fetch_daily_bars(
+                sym, sd, ed, limit=need_probe, mode=mode, adj=adj_n, min_bars=min_bars_probe
+            )
+            daily_attempts = list(getattr(self.manager, "_last_daily_attempts", []) or [])
 
         if not ubars:
-            if stale_local is not None:
-                lname_fb, lbars_fb = stale_local
+            if before_s and before_local_hold is not None:
+                lname_h, lbars_h = before_local_hold
+                return {
+                    "ok": True,
+                    "symbol": sym,
+                    "secid": secid,
+                    "name": lname_h or name,
+                    "market": mkt,
+                    "interval": iv,
+                    "adj": adj,
+                    "adj_actual": adj,
+                    "adj_method": "warehouse",
+                    "source": "local_warehouse",
+                    "has_more": False,
+                    "bars": lbars_h,
+                }
+            if stale_local is not None and not before_s:
+                lname_fb, lbars_fb, lmore_fb = stale_local
                 bars_out = lbars_fb[-limit:] if limit and len(lbars_fb) > limit else lbars_fb
                 return {
                     "ok": True,
@@ -791,7 +884,21 @@ class DataHub:
                     "interval": iv,
                     "adj": adj,
                     "source": "local_warehouse",
+                    "has_more": lmore_fb,
                     "bars": bars_out,
+                }
+            if before_s:
+                return {
+                    "ok": True,
+                    "symbol": sym,
+                    "secid": secid,
+                    "name": name,
+                    "market": mkt,
+                    "interval": iv,
+                    "adj": adj,
+                    "source": "none",
+                    "has_more": False,
+                    "bars": [],
                 }
             return {"ok": False, "symbol": sym, "error": f"多源获取 {sym} ({iv}) K线失败"}
 
@@ -799,7 +906,7 @@ class DataHub:
             name = ubars[-1].name
 
         # Optional write-through persistence into Parquet warehouse
-        if persist and qs is not None:
+        if persist and qs is not None and not before_s:
             try:
                 rows_d = [b.to_dict() for b in ubars]
                 if is_intraday:
@@ -821,12 +928,78 @@ class DataHub:
             }
             for b in ubars
         ]
-        if iv not in ("1d", "5m"):
+        adj_actual, adj_method = apply_adjustment(bars_dicts, ubars, adj_n, src, mkt, sym, self.manager)
+        src_iv = str(getattr(ubars[0], "interval", "") or "").strip().lower()
+        if iv in ("1w", "1M"):
+            need_resample = src_iv in ("", "1d")
+        elif iv in ("15m", "30m", "60m"):
+            need_resample = src_iv in ("", "5m")
+        else:
+            need_resample = False
+        if need_resample:
             bars_dicts = resample_bars_list(bars_dicts, iv)
+
+        if before_s:
+            cmp_key = before_s[:19] if (is_intraday and len(before_s) >= 16) else before_s[:10]
+            bars_dicts = [b for b in bars_dicts if str(b.get("time") or "")[: len(cmp_key)] < cmp_key]
+            if before_local_hold is not None:
+                lname_h, lbars_h = before_local_hold
+                merged_by_t: dict[str, dict[str, Any]] = {}
+                for b in bars_dicts:
+                    merged_by_t[str(b.get("time") or "")] = b
+                for b in lbars_h:
+                    merged_by_t[str(b.get("time") or "")] = b
+                combined = [merged_by_t[k] for k in sorted(merged_by_t.keys()) if k]
+                combined_has_more = bool(limit and len(combined) > limit)
+                if limit and len(combined) > limit:
+                    combined = combined[-limit:]
+                if lname_h and (not name or name == sym):
+                    name = lname_h
+                if src:
+                    src = f"local_warehouse+{src}"
+                return {
+                    "ok": True,
+                    "symbol": sym,
+                    "secid": secid,
+                    "name": name,
+                    "market": mkt,
+                    "interval": iv,
+                    "adj": adj,
+                    "adj_actual": adj_actual,
+                    "adj_method": adj_method,
+                    "source": src or "local_warehouse",
+                    "has_more": combined_has_more,
+                    "bars": combined,
+                }
+
+        # Cold + Hot merge: combine local Parquet history with live remote tail (remote wins on overlap).
+        # This keeps deeper local history when the live window is shorter and extends local when it is stale.
+        has_more = bool(limit and len(bars_dicts) > limit)
+        if not before_s and stale_local is not None:
+            lname_st, lbars_st, lmore_st = stale_local
+            if lname_st and (not name or name == sym):
+                name = lname_st
+            merged_by_t: dict[str, dict[str, Any]] = {}
+            for b in lbars_st:
+                if b and b.get("time"):
+                    merged_by_t[str(b["time"])] = b
+            for b in bars_dicts:
+                if b and b.get("time"):
+                    merged_by_t[str(b["time"])] = b
+            merged = [merged_by_t[k] for k in sorted(merged_by_t.keys())]
+            local_added = len(merged) > len(bars_dicts)
+            bars_dicts = merged
+            has_more = bool(lmore_st or (limit and len(merged) > limit))
+            if src and local_added:
+                src = f"local+{src}"
+        elif not before_s and not has_more and limit:
+            # Conservative hint for remote-only symbols so user can attempt one left-scroll fetch
+            has_more = len(bars_dicts) >= max(10, int(limit * 0.8))
+
         if limit and len(bars_dicts) > limit:
             bars_dicts = bars_dicts[-limit:]
 
-        return {
+        ret = {
             "ok": True,
             "symbol": sym,
             "secid": secid,
@@ -834,9 +1007,18 @@ class DataHub:
             "market": mkt,
             "interval": iv,
             "adj": adj,
+            "adj_actual": adj_actual,
+            "adj_method": adj_method,
             "source": src,
+            "has_more": has_more,
             "bars": bars_dicts,
         }
+        if daily_attempts:
+            ret["provider_attempts"] = daily_attempts
+            ret["fallback_used"] = any(not a.get("ok") for a in daily_attempts[:-1]) or (
+                bool(daily_attempts) and daily_attempts[-1].get("provider") != daily_attempts[0].get("provider")
+            )
+        return ret
 
     def get_fundamentals(self, symbol: str, *, limit: int = 12, prefer_local: bool = True, persist: bool = True) -> dict[str, Any]:
         sym, mkt, ac = canonicalize(symbol)

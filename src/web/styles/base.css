@@ -42,8 +42,8 @@
   --sidebar-w: 256px;
   --topbar-h: 56px;
   --pad: 24px;
-  --font: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", Inter,
-          "Source Han Sans SC", -apple-system, "Segoe UI", sans-serif;
+  --font: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC",
+          "Source Han Sans SC", Inter, -apple-system, "Segoe UI", sans-serif;
   /* Animate UI Motion Tokens (tempo=1 defaults from css-timing.mjs; live-synced by syncMotionCssVars) */
   --aui-tempo: 1;
   --aui-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -121,6 +121,13 @@ body {
   margin: 0;
   line-break: strict;
   -webkit-font-smoothing: antialiased;
+}
+/* Never fall back to SimSun/Songti for Chinese UI text or required marks. */
+html, body, button, input, select, textarea, pre, code, kbd, samp {
+  font-family: var(--font);
+}
+.ant-form-item-required:not(.ant-form-item-required-mark-optional)::before {
+  font-family: var(--font) !important;
 }
 h1, h2, h3, h4 {
   text-wrap: balance;
@@ -344,6 +351,7 @@ h1, h2, h3, h4 {
 .content.pane-settings { padding: 0; display: flex; overflow: hidden; }
 .content.pane-news { padding: 0; display: flex; overflow: hidden; }
 .content.pane-dashboard { padding: 0; display: flex; overflow: hidden; }
+.content.pane-tradingview { padding: 0; display: flex; overflow: hidden; }
 .content.pane-backtest { padding: 0; display: flex; overflow: hidden; }
 .content.pane-catalog {
   display: flex; flex-direction: column; overflow: hidden;
@@ -354,6 +362,7 @@ h1, h2, h3, h4 {
 .content.pane-settings > .pane-stage,
 .content.pane-news > .pane-stage,
 .content.pane-dashboard > .pane-stage,
+.content.pane-tradingview > .pane-stage,
 .content.pane-backtest > .pane-stage,
 .content.pane-catalog > .pane-stage {
   flex: 1; min-height: 0; height: 100%;
@@ -429,80 +438,6 @@ h1, h2, h3, h4 {
   background: #4ade80; color: #fff;
   font-size: 10.5px; font-weight: 700; line-height: 1;
   display: inline-grid; place-items: center; flex: none;
-}
-
-/* Layout 1: 顶部标签页 */
-.shell.density-topbar {
-  flex-direction: column;
-  background: #f3f3f2;
-}
-.app-top-tabbar {
-  height: 44px; flex: none; width: 100%;
-  background: #f3f3f2;
-  border-bottom: 1px solid #e4e4e2;
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 0 12px; gap: 10px;
-  user-select: none;
-}
-.att-left, .att-right {
-  display: flex; align-items: center; gap: 4px; flex: none;
-}
-.att-divider {
-  width: 1px; height: 16px; background: #dcdcd9; margin: 0 4px;
-}
-.att-nav-btn {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 30px; padding: 0 10px;
-  border: 0; border-radius: 6px; background: transparent;
-  font-size: 12.5px; font-weight: 500; color: #52525b;
-  cursor: pointer; transition: background .14s, color .14s;
-}
-.att-nav-btn:hover { background: #e6e6e3; color: #18181b; }
-.att-nav-btn.on { background: #e2e8f0; color: #1e3a8a; font-weight: 600; }
-.att-nav-btn .nav-ico { width: 15px; height: 15px; }
-.att-nav-btn .nav-ico svg { width: 15px; height: 15px; }
-.att-tabs {
-  flex: 1; min-width: 0;
-  display: flex; align-items: center; gap: 4px;
-  overflow-x: auto; scrollbar-width: none;
-}
-.att-tabs::-webkit-scrollbar { display: none; }
-.att-tab {
-  display: inline-flex; align-items: center; gap: 7px;
-  height: 31px; padding: 0 10px; max-width: 210px;
-  border-radius: 7px; border: 1px solid transparent;
-  background: transparent; color: #52525b;
-  font-size: 12.5px; cursor: pointer; flex: none;
-  transition: background .14s, border-color .14s, color .14s;
-}
-.att-tab:hover { background: #e9e9e6; color: #18181b; }
-.att-tab.on {
-  background: #ffffff; border-color: #e2e2df; color: #18181b; font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-}
-.att-tab-title {
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px;
-}
-.att-tab-close {
-  width: 16px; height: 16px; border: 0; border-radius: 4px;
-  background: transparent; color: #a1a1aa; cursor: pointer;
-  display: inline-grid; place-items: center; padding: 0; font-size: 13px; line-height: 1;
-  opacity: 0; transition: opacity .12s, background .12s, color .12s;
-}
-.att-tab:hover .att-tab-close,
-.att-tab.on .att-tab-close { opacity: 1; }
-.att-tab-close:hover { background: #e4e4e7; color: #18181b; }
-.att-new-btn {
-  width: 28px; height: 28px; border: 0; border-radius: 6px;
-  background: transparent; color: #52525b; cursor: pointer;
-  display: inline-grid; place-items: center; flex: none;
-}
-.att-new-btn:hover { background: #e6e6e3; color: #18181b; }
-.att-new-btn svg { width: 15px; height: 15px; }
-.shell.density-topbar > .sider.sider-hist {
-  position: fixed; left: 0; top: 44px; bottom: 0; width: 300px; z-index: 60;
-  background: #fff; border-right: 1px solid var(--border);
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
 }
 
 /* Sidebar quick actions (新建会话 / 搜索会话) for Layout 2 & Layout 3 */
@@ -642,12 +577,6 @@ html[data-theme="dark"] .nav-switch .nav-item.on:hover {
   background: rgba(59, 130, 246, 0.22);
   color: #93c5fd;
 }
-html[data-theme="dark"] .app-top-tabbar { background: var(--sidebar); border-bottom-color: var(--border); }
-html[data-theme="dark"] .att-tab { background: var(--card); border-color: var(--border); color: var(--muted-foreground); }
-html[data-theme="dark"] .att-tab.on { background: var(--muted); color: var(--foreground); border-color: var(--input); }
-html[data-theme="dark"] .att-nav-btn { color: var(--muted-foreground); }
-html[data-theme="dark"] .att-nav-btn:hover,
-html[data-theme="dark"] .att-nav-btn.on { background: var(--sidebar-accent); color: var(--foreground); }
 html[data-theme="dark"] .sider-search-row,
 html[data-theme="dark"] .sider-newchat-btn { background: var(--card); border-color: var(--border); color: var(--foreground); }
 html[data-theme="dark"] .sider-newchat-btn:hover { background: var(--muted); }
@@ -723,12 +652,30 @@ html[data-theme="dark"] .tree-node.on { background: rgba(59, 130, 246, 0.16); co
 html[data-theme="dark"] .poly-pill { background: var(--muted); border-color: var(--border); color: var(--muted-foreground); }
 html[data-theme="dark"] .poly-pill-v { color: var(--foreground); }
 html[data-theme="dark"] .ask-bw-window,
+html[data-theme="dark"] .ask-bw-clip,
 html[data-theme="dark"] .bw-shell { background: var(--sidebar); border-color: var(--border); }
 html[data-theme="dark"] .ask-bw-top,
 html[data-theme="dark"] .bw-tabs,
-html[data-theme="dark"] .bw-bar { background: var(--card); border-bottom-color: var(--border); }
+html[data-theme="dark"] .bw-bar { background: var(--card); border-bottom-color: var(--border); color: var(--foreground); }
 html[data-theme="dark"] .ask-bw-url,
 html[data-theme="dark"] .bw-url { background: var(--background); border-color: var(--border); color: var(--foreground); }
+html[data-theme="dark"] .ask-bw-url::placeholder { color: var(--muted-foreground); }
+html[data-theme="dark"] .ask-bw-frame { background: var(--background); }
+html[data-theme="dark"] .ask-bw-stage { background: var(--card); border-color: var(--border); }
+html[data-theme="dark"] .ask-bw-zoom { background: var(--background); border-color: var(--border); }
+html[data-theme="dark"] .ask-bw-zoom-btn,
+html[data-theme="dark"] .ask-bw-zoom-val { color: var(--muted-foreground); }
+html[data-theme="dark"] .ask-bw-zoom-btn:hover:not(:disabled),
+html[data-theme="dark"] .ask-bw-zoom-val:hover { background: var(--muted); color: var(--foreground); }
+html[data-theme="dark"] .ask-bw-tabpill { color: var(--muted-foreground); }
+html[data-theme="dark"] .ask-bw-tabpill:hover { background: var(--muted); color: var(--foreground); }
+html[data-theme="dark"] .ask-bw-tabpill.on { background: var(--muted); border-color: var(--border); color: var(--foreground); box-shadow: none; }
+html[data-theme="dark"] .ask-bw-tabpill-x:hover { background: var(--muted); color: var(--foreground); }
+html[data-theme="dark"] .ask-bw-top .bw-btn { color: var(--muted-foreground); }
+html[data-theme="dark"] .ask-bw-top .bw-btn:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+html[data-theme="dark"] .ask-bw-human-bar { background: rgba(245, 158, 11, 0.12); border-bottom-color: rgba(245, 158, 11, 0.28); color: #fbbf24; }
+html[data-theme="dark"] .ask-bw-human-btn { background: #f59e0b; color: #172033; }
+html[data-theme="dark"] .ask-bw-human-btn:hover { background: #fbbf24; }
 
 .sider-foot-row {
   display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 8px;
@@ -742,7 +689,6 @@ html[data-theme="dark"] .bw-url { background: var(--background); border-color: v
 }
 .theme-toggle-btn:hover { background: var(--sidebar-accent); border-color: var(--primary); color: var(--primary); }
 .theme-toggle-btn svg { width: 16px; height: 16px; }
-.att-right { display: flex; align-items: center; gap: 6px; }
 
 /* ============== 左侧悬停自动展开应用轨 (App Icon Rail - 非叠层平滑推开) ============== */
 .app-rail {

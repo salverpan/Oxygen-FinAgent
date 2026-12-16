@@ -1104,9 +1104,12 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         effort: str | None = None, provider_id: str | None = None,
         web_search: bool | None = None,
         browser_context: dict | None = None,
+        chat_surface: str | None = None,
         news_mgr=None, market_mgr=None, quant_mgr=None, widget_store=None,
         widget_ctx=None) -> None:
     import catalog as cat_mod
+    surface_mode = str(chat_surface or "").strip().lower()
+    rail_mode = surface_mode in ("rail", "sidebar", "side_panel", "superchart_rail")
 
     ch = prov_mod.resolve(cfg.data, provider_id, model)
     base = (ch or {}).get("base_url") or ""
@@ -1247,6 +1250,16 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         if browser_mod.enabled(cfg)
         else ""
     )
+    surface_runtime_ctx = ""
+    if rail_mode:
+        surface_runtime_ctx = (
+            "## Current Chat Surface: SuperChart Side Panel (rail / sidebar mode)\n"
+            "- The user is chatting inside the narrow AI side panel attached to the main SuperChart (超级图表) workbench; the main SuperChart is visible right next to the chat and is the active workspace.\n"
+            "- In this surface, DO NOT cite or embed a SuperChart/K-line card inside the chat reply. Never call render_visual(mode=\"cite_widget\", widget_type=\"pro_kline\", ...) or duplicate the K-line chart in the conversation.\n"
+            "- Simply read and directly operate the main SuperChart through chart_control (target=\"main\") and kline_draw: change symbol/interval/indicators/Pine/range/compare/drawings on the visible chart, then answer with concise text explaining what changed.\n"
+            "- For chart questions or technical analysis requests in the side panel, inspect the visible chart with chart_control(action=\"state\", target=\"main\"), adjust/annotate the main chart when helpful, and reply in text. Keep other non-SuperChart visuals only when truly necessary."
+        )
+    runtime_ctx = "\n\n".join(x.strip() for x in (bw_runtime_ctx, surface_runtime_ctx) if x and x.strip())
     shell_cwd = shell_mod.session_cwd(cfg)
     convo: list[dict] = [{"role": "system", "content": system}]
     hist: list[dict] = []
@@ -1271,11 +1284,11 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         ):
             item["server_tool_calls"] = m["server_tool_calls"]
         hist.append(item)
-    if bw_runtime_ctx:
+    if runtime_ctx:
         if hist and hist[-1].get("role") == "user":
-            hist[-1] = _attach_runtime_context(hist[-1], bw_runtime_ctx)
+            hist[-1] = _attach_runtime_context(hist[-1], runtime_ctx)
         else:
-            hist.append({"role": "user", "content": f"<runtime_context>\n{bw_runtime_ctx}\n</runtime_context>"})
+            hist.append({"role": "user", "content": f"<runtime_context>\n{runtime_ctx}\n</runtime_context>"})
     if prior:
         note = {
             "role": "user",
@@ -1923,6 +1936,50 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     continue
 
                 if name == "render_visual":
+                    vmode = str(args.get("mode") or "").strip().lower()
+                    vwtype = str(args.get("widget_type") or "").strip()
+                    if rail_mode and vmode == "cite_widget" and vwtype == "pro_kline":
+                        # Sidebar mode: never duplicate SuperChart in chat. Convert the citation
+                        # request into a direct operation on the visible main SuperChart.
+                        vcfg = args.get("config") if isinstance(args.get("config"), dict) else {}
+                        secid_v = str(vcfg.get("secid") or "").strip()
+                        if secid_v:
+                            cc_args = {
+                                "action": "set_symbol",
+                                "target": "main",
+                                "secid": secid_v,
+                                "name": str(vcfg.get("name") or ""),
+                            }
+                            if vcfg.get("interval"):
+                                cc_args["interval"] = str(vcfg.get("interval"))
+                            if vcfg.get("adj"):
+                                cc_args["adj"] = str(vcfg.get("adj"))
+                            label = widget_mod.chart_control_action_label(cc_args, lang=prompt_lang)
+                            emit({"type": "tool", "name": "chart_control", "args": {"query": label}})
+                            try:
+                                text_c, ok_c, note_c, _payload_c = widget_mod.run_chart_control(cc_args, market_mgr=market_mgr)
+                            except Exception as e:
+                                text_c, ok_c, note_c = f"Error: {e}", False, "失败"
+                            text = "[side_panel mode] 侧栏对话不内嵌/引用 K 线卡片，已直接操作主超级图表：\n" + text_c
+                            convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
+                            emit({
+                                "type": "tool_result",
+                                "query": label,
+                                "count": 1 if ok_c else 0,
+                                "exit": 0 if ok_c else 1,
+                                "note": note_c,
+                            })
+                        else:
+                            label = widget_mod.action_label(args, lang=prompt_lang)
+                            emit({"type": "tool", "name": name, "args": {"query": label}})
+                            text = (
+                                "[side_panel mode] 侧栏对话不内嵌/引用 SuperChart K 线卡片。"
+                                "请改用 chart_control(target=\"main\") 直接读取或操作旁边的主超级图表"
+                                "（action=\"state\" / \"set_symbol\" / \"set_interval\" / \"add_indicator\" / \"set_pine\" 等）或 kline_draw，再用文字说明。"
+                            )
+                            convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
+                            emit({"type": "tool_result", "query": label, "count": 0, "exit": 1, "note": "已改为直接操作主图"})
+                        continue
                     label = widget_mod.action_label(args, lang=prompt_lang)
                     emit({"type": "tool", "name": name, "args": {"query": label}})
                     try:
@@ -1966,6 +2023,28 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                         "count": 1 if ok_w else 0,
                         "exit": 0 if ok_w else 1,
                         "note": note_w,
+                    })
+                    continue
+
+                if name == "chart_control":
+                    if rail_mode:
+                        tgt = str((args or {}).get("target") or "").strip().lower()
+                        if not tgt or tgt == "active":
+                            args = dict(args or {})
+                            args["target"] = "main"
+                    label = widget_mod.chart_control_action_label(args, lang=prompt_lang)
+                    emit({"type": "tool", "name": name, "args": {"query": label}})
+                    try:
+                        text_c, ok_c, note_c, payload_c = widget_mod.run_chart_control(args, market_mgr=market_mgr)
+                    except Exception as e:
+                        text_c, ok_c, note_c, payload_c = f"Error: {e}", False, "失败", None
+                    convo.append({"role": "tool", "tool_call_id": call_id, "content": text_c})
+                    emit({
+                        "type": "tool_result",
+                        "query": label,
+                        "count": 1 if ok_c else 0,
+                        "exit": 0 if ok_c else 1,
+                        "note": note_c,
                     })
                     continue
 
@@ -2111,7 +2190,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                         known += "、search_news、entity_brief、news_digest"
                     if market_mgr is not None and market_tool_mod.enabled(cfg):
                         known += "、market_query、macro_query、quant_backtest、quant_factor_eval"
-                    known += "、render_visual、manage_widget、kline_draw"
+                    known += "、render_visual、manage_widget、kline_draw、chart_control"
                     convo.append({"role": "tool", "tool_call_id": call_id,
                                   "content": f"未知工具 {name}。可用 {known}。"})
                     continue

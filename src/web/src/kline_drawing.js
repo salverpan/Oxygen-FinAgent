@@ -609,16 +609,62 @@ export const KlineDrawBar = {
 }
 
 // ---------------------------------------------------------------------------
-// ProKlineV5: Unified Lightweight Charts v5 Multi-Pane K-Line + Drawing Tools
-// Used by pro_kline in Dashboard, Markets, and Chat cite_widget(pro_kline)
+// Legacy non-candlestick utilities (backtest replay drawing controller + live chart helpers)
+// All K-line views now use the unified SuperChart engine in views/tradingview_workbench.js.
 // ---------------------------------------------------------------------------
 function _dedupSortBars(list) {
   const seen = new Set()
-  return (list || []).slice().sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0)).filter((x) => {
-    if (!x || !x.time || seen.has(x.time)) return false
-    seen.add(x.time)
-    return true
+  return (list || [])
+    .filter((x) => x && x.time != null && x.time !== '')
+    .map((x) => {
+      const raw = x._rawTime != null ? x._rawTime : x.time
+      return { ...x, _rawTime: raw, time: _toLwcTime(x.time) }
+    })
+    .filter((x) => x.time != null)
+    .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
+    .filter((x) => {
+      const k = normLwcTimeKey(x.time)
+      if (!k || seen.has(k)) return false
+      seen.add(k)
+      return true
+    })
+}
+
+export function mergeRawKlineBars(olderBars, newerBars) {
+  const map = new Map()
+  for (const b of (olderBars || [])) {
+    if (!b || !b.time) continue
+    const k = String(b._rawTime != null ? b._rawTime : b.time)
+    map.set(k, b)
+  }
+  for (const b of (newerBars || [])) {
+    if (!b || !b.time) continue
+    const k = String(b._rawTime != null ? b._rawTime : b.time)
+    map.set(k, b)
+  }
+  return Array.from(map.entries())
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map((x) => x[1])
+}
+
+export async function fetchOlderKlineBars({ secid, interval = '1d', before = '', limit = 300, adj = 'qfq' }) {
+  if (!secid || !before) return { ok: false, bars: [], has_more: false }
+  const qs = new URLSearchParams({
+    secid: String(secid),
+    interval: String(interval || '1d'),
+    before: String(before),
+    limit: String(limit || 300),
+    adj: String(adj || 'qfq'),
+    include_news: '0',
   })
+  const resp = await fetch('/api/market/kline?' + qs.toString())
+  if (!resp.ok) return { ok: false, bars: [], has_more: false }
+  const data = await resp.json()
+  return {
+    ok: !!(data && data.ok !== false),
+    bars: (data && Array.isArray(data.bars)) ? data.bars : [],
+    has_more: !!(data && data.has_more),
+  }
 }
 
 function _calcSmaPoints(bars, period) {
@@ -644,6 +690,93 @@ function _calcEmaPoints(bars, period) {
   return out
 }
 
+export function computeKlineIndicators(bars) {
+  const n = (bars || []).length
+  if (!n) return { ma5: [], ma10: [], ma20: [], ma60: [], ema12: [], ema26: [], boll: [], macd: [], rsi14: [] }
+  const ma5 = _calcSmaPoints(bars, 5)
+  const ma10 = _calcSmaPoints(bars, 10)
+  const ma20 = _calcSmaPoints(bars, 20)
+  const ma60 = _calcSmaPoints(bars, 60)
+  const ema12 = _calcEmaPoints(bars, 12)
+  const ema26 = _calcEmaPoints(bars, 26)
+
+  // BOLL (20, 2)
+  const boll = []
+  let sum = 0
+  let sumSq = 0
+  for (let i = 0; i < n; i++) {
+    const c = Number(bars[i].close) || 0
+    sum += c
+    sumSq += c * c
+    if (i >= 20) {
+      const old = Number(bars[i - 20].close) || 0
+      sum -= old
+      sumSq -= old * old
+    }
+    if (i >= 19) {
+      const mid = sum / 20
+      const variance = Math.max(0, sumSq / 20 - mid * mid)
+      const sd = Math.sqrt(variance)
+      boll.push({
+        time: bars[i].time,
+        mid: Number(mid.toFixed(4)),
+        upper: Number((mid + 2 * sd).toFixed(4)),
+        lower: Number((mid - 2 * sd).toFixed(4)),
+      })
+    }
+  }
+
+  // MACD (12, 26, 9)
+  const macd = []
+  let e12 = Number(bars[0].close) || 0
+  let e26 = e12
+  let dea = 0
+  const k12 = 2 / 13
+  const k26 = 2 / 27
+  const k9 = 2 / 10
+  for (let i = 0; i < n; i++) {
+    const c = Number(bars[i].close) || 0
+    e12 = i === 0 ? c : (c * k12 + e12 * (1 - k12))
+    e26 = i === 0 ? c : (c * k26 + e26 * (1 - k26))
+    const dif = e12 - e26
+    dea = i === 0 ? dif : (dif * k9 + dea * (1 - k9))
+    const hist = (dif - dea) * 2
+    macd.push({
+      time: bars[i].time,
+      dif: Number(dif.toFixed(4)),
+      dea: Number(dea.toFixed(4)),
+      hist: Number(hist.toFixed(4)),
+    })
+  }
+
+  // Wilder RSI(14)
+  const rsi14 = []
+  let avgGain = 0
+  let avgLoss = 0
+  for (let i = 1; i < n; i++) {
+    const delta = (Number(bars[i].close) || 0) - (Number(bars[i - 1].close) || 0)
+    const gain = delta > 0 ? delta : 0
+    const loss = delta < 0 ? -delta : 0
+    if (i <= 14) {
+      avgGain += gain
+      avgLoss += loss
+      if (i === 14) {
+        avgGain /= 14
+        avgLoss /= 14
+        const rs = avgLoss === 0 ? 100 : (avgGain / avgLoss)
+        rsi14.push({ time: bars[i].time, value: Number((100 - 100 / (1 + rs)).toFixed(2)) })
+      }
+    } else {
+      avgGain = (avgGain * 13 + gain) / 14
+      avgLoss = (avgLoss * 13 + loss) / 14
+      const rs = avgLoss === 0 ? 100 : (avgGain / avgLoss)
+      rsi14.push({ time: bars[i].time, value: Number((100 - 100 / (1 + rs)).toFixed(2)) })
+    }
+  }
+
+  return { ma5, ma10, ma20, ma60, ema12, ema26, boll, macd, rsi14 }
+}
+
 function _toLwcTime(t) {
   if (typeof t === 'number' && Number.isFinite(t)) return t
   if (t && typeof t === 'object' && t.year && t.month && t.day) return t
@@ -662,448 +795,6 @@ export function normLwcTimeKey(t) {
     return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`
   }
   return String(t)
-}
-
-export const ProKlineV5 = {
-  name: 'ProKlineV5',
-  components: { KlineDrawBar },
-  props: {
-    data: { type: Object, default: null },
-    theme: { type: String, default: 'light' },
-    secid: { type: String, default: '' },
-    interval: { type: String, default: '1d' },
-    overlays: { type: Object, default: () => ({ ma5: true, ma20: true, boll: true, vol: true, macd: true, rsi: false }) },
-    redlines: { type: Array, default: () => [] },
-    loading: { type: Boolean, default: false },
-    wantSnapshot: { type: Boolean, default: false },
-  },
-  emits: ['pick-marker', 'snapshot'],
-  setup(props, { emit, expose }) {
-    const elRef = ref(null)
-    const drawCtrl = createKlineDrawingController({ persist: true })
-    let chart = null
-    let candleSeries = null
-    let markersApi = null
-    let markersByTime = {}
-    let seriesMap = {}
-    let activePriceLines = []
-    let ro = null
-    let rafId = 0
-    let snapTimer = 0
-    let lastPaneSig = ''
-    let lastFitKey = ''
-    let lastDrawingKey = ''
-    let lastRenderedBars = []
-    const subPaneLabels = ref([])
-    const activeMarker = ref(null)
-    const pinnedMarker = ref(false)
-
-    function activeSubPanes(height) {
-      const ov = props.overlays || {}
-      const list = []
-      if (ov.vol) list.push('vol')
-      if (ov.macd) list.push('macd')
-      if (ov.rsi) list.push('rsi')
-      const maxSubs = height < 200 ? 1 : (height < 285 ? 2 : 3)
-      return list.slice(0, maxSubs)
-    }
-
-    function updateSubPaneLabels(subs) {
-      if (!subs.length) {
-        subPaneLabels.value = []
-        return
-      }
-      const mainFactor = subs.length === 1 ? 3.5 : (subs.length === 2 ? 2.8 : 2.4)
-      const total = mainFactor + subs.length
-      const nameMap = { vol: 'VOL', macd: 'MACD(12,26,9)', rsi: 'RSI(14)' }
-      const out = []
-      let acc = mainFactor
-      for (const kind of subs) {
-        // Account for bottom time axis (~24px) by mapping within top 92%
-        const topPct = Number(((acc / total) * 92).toFixed(1))
-        out.push({ kind, label: nameMap[kind] || kind.toUpperCase(), topPct })
-        acc += 1
-      }
-      subPaneLabels.value = out
-    }
-
-    function themeOptions() {
-      const dark = props.theme === 'dark'
-      return {
-        layout: {
-          attributionLogo: false,
-          background: { type: ColorType.Solid, color: dark ? '#131924' : '#ffffff' },
-          textColor: dark ? '#94a3b8' : '#64748b',
-          fontSize: 10,
-          fontFamily: O2_CHART_FONT,
-          panes: {
-            separatorColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.09)',
-            separatorHoverColor: dark ? 'rgba(59,130,246,0.35)' : 'rgba(0,122,255,0.28)',
-            enableResize: true,
-          },
-        },
-        grid: {
-          vertLines: { color: dark ? 'rgba(255,255,255,0.045)' : 'rgba(15,23,42,0.045)' },
-          horzLines: { color: dark ? 'rgba(255,255,255,0.045)' : 'rgba(15,23,42,0.045)' },
-        },
-        crosshair: { mode: CrosshairMode.Normal },
-        rightPriceScale: {
-          borderColor: dark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.08)',
-          scaleMargins: { top: 0.14, bottom: 0.08 },
-        },
-        timeScale: {
-          borderColor: dark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.08)',
-          timeVisible: false,
-          rightOffset: Math.max(8, drawCtrl.state.extraRightBars || 0),
-          minBarSpacing: 1.5,
-        },
-      }
-    }
-
-    function destroyChart() {
-      drawCtrl.detach()
-      markersApi = null
-      candleSeries = null
-      seriesMap = {}
-      activePriceLines = []
-      lastPaneSig = ''
-      lastDrawingKey = ''
-      if (chart) {
-        try { chart.remove() } catch (_e) {}
-        chart = null
-      }
-    }
-
-    function buildChart(width, height, subs) {
-      destroyChart()
-      const el = elRef.value
-      if (!el || width <= 0 || height <= 0) return
-      const upHex = marketColorStore.upHex
-      const dnHex = marketColorStore.downHex
-
-      chart = createChart(el, { width, height, ...themeOptions() })
-      candleSeries = chart.addSeries(CandlestickSeries, {
-        upColor: upHex,
-        downColor: dnHex,
-        borderVisible: false,
-        wickUpColor: upHex,
-        wickDownColor: dnHex,
-      }, 0)
-      markersApi = createSeriesMarkers(candleSeries, [])
-      chart.subscribeClick((param) => {
-        if (!param || !param.time) {
-          pinnedMarker.value = false
-          activeMarker.value = null
-          return
-        }
-        const mk = markersByTime[normLwcTimeKey(param.time)]
-        if (mk) {
-          if (mk.events && mk.events.length > 1) {
-            activeMarker.value = mk
-            pinnedMarker.value = true
-          } else {
-            emit('pick-marker', mk)
-          }
-        } else {
-          pinnedMarker.value = false
-          activeMarker.value = null
-        }
-      })
-      chart.subscribeCrosshairMove((param) => {
-        if (pinnedMarker.value) return
-        if (!param || !param.time) {
-          activeMarker.value = null
-          return
-        }
-        const mk = markersByTime[normLwcTimeKey(param.time)]
-        activeMarker.value = mk || null
-      })
-
-      // Overlay line series on pane 0
-      seriesMap.ma5 = chart.addSeries(LineSeries, { color: '#007aff', lineWidth: 1.2, priceLineVisible: false, lastValueVisible: false }, 0)
-      seriesMap.ma10 = chart.addSeries(LineSeries, { color: '#06b6d4', lineWidth: 1.2, priceLineVisible: false, lastValueVisible: false }, 0)
-      seriesMap.ma20 = chart.addSeries(LineSeries, { color: '#f59e0b', lineWidth: 1.2, priceLineVisible: false, lastValueVisible: false }, 0)
-      seriesMap.ma60 = chart.addSeries(LineSeries, { color: '#a855f7', lineWidth: 1.2, priceLineVisible: false, lastValueVisible: false }, 0)
-      seriesMap.ema12 = chart.addSeries(LineSeries, { color: '#14b8a6', lineWidth: 1, lineStyle: 3, priceLineVisible: false, lastValueVisible: false }, 0)
-      seriesMap.ema26 = chart.addSeries(LineSeries, { color: '#f97316', lineWidth: 1, lineStyle: 3, priceLineVisible: false, lastValueVisible: false }, 0)
-      seriesMap.bollUp = chart.addSeries(LineSeries, { color: '#38bdf8', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false }, 0)
-      seriesMap.bollDn = chart.addSeries(LineSeries, { color: '#38bdf8', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false }, 0)
-
-      // Sub-panes (paneIndex 1..N)
-      subs.forEach((kind, idx) => {
-        const pi = idx + 1
-        if (kind === 'vol') {
-          seriesMap.vol = chart.addSeries(HistogramSeries, {
-            priceFormat: { type: 'volume' },
-            priceLineVisible: false,
-            lastValueVisible: false,
-          }, pi)
-        } else if (kind === 'macd') {
-          seriesMap.macdHist = chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, pi)
-          seriesMap.macdDif = chart.addSeries(LineSeries, { color: '#007aff', lineWidth: 1.1, priceLineVisible: false, lastValueVisible: false }, pi)
-          seriesMap.macdDea = chart.addSeries(LineSeries, { color: '#f59e0b', lineWidth: 1.1, priceLineVisible: false, lastValueVisible: false }, pi)
-        } else if (kind === 'rsi') {
-          seriesMap.rsi = chart.addSeries(LineSeries, { color: '#8b5cf6', lineWidth: 1.3, priceLineVisible: false, lastValueVisible: true }, pi)
-          try {
-            seriesMap.rsi.createPriceLine({ price: 70, color: 'rgba(148,163,184,0.45)', lineWidth: 1, lineStyle: 3, axisLabelVisible: false })
-            seriesMap.rsi.createPriceLine({ price: 30, color: 'rgba(148,163,184,0.45)', lineWidth: 1, lineStyle: 3, axisLabelVisible: false })
-          } catch (_e) {}
-        }
-      })
-
-      // Apply balanced stretch factors across panes
-      try {
-        const panes = chart.panes()
-        if (panes && panes.length > 1) {
-          const mainFactor = subs.length === 1 ? 3.5 : (subs.length === 2 ? 2.8 : 2.4)
-          panes[0].setStretchFactor(mainFactor)
-          for (let i = 1; i < panes.length; i++) {
-            panes[i].setStretchFactor(1.0)
-          }
-        }
-      } catch (_e) {}
-
-      updateSubPaneLabels(subs)
-      lastPaneSig = subs.join('|')
-      drawCtrl.attach(chart, candleSeries, () => lastRenderedBars)
-    }
-
-    function renderAll() {
-      const el = elRef.value
-      const d = props.data
-      if (!el || !d || !Array.isArray(d.bars) || !d.bars.length) return
-      const w = el.clientWidth
-      const h = el.clientHeight
-      if (w <= 0 || h <= 0) return
-
-      const subs = activeSubPanes(h)
-      const paneSig = subs.join('|')
-      if (!chart || paneSig !== lastPaneSig) {
-        buildChart(w, h, subs)
-      } else {
-        chart.applyOptions(themeOptions())
-      }
-      if (!chart || !candleSeries) return
-
-      const upHex = marketColorStore.upHex
-      const dnHex = marketColorStore.downHex
-      candleSeries.applyOptions({ upColor: upHex, downColor: dnHex, wickUpColor: upHex, wickDownColor: dnHex })
-
-      const bars = _dedupSortBars(d.bars)
-      lastRenderedBars = bars
-      candleSeries.setData(bars.map((b) => ({
-        time: b.time, open: Number(b.open), high: Number(b.high), low: Number(b.low), close: Number(b.close),
-      })))
-
-      const ov = props.overlays || {}
-      const ind = d.indicators || {}
-      const cleanLine = (arr, key = 'value') => _dedupSortBars(arr || [])
-        .map((x) => ({ time: x.time, value: Number(x[key]) }))
-        .filter((x) => Number.isFinite(x.value))
-
-      seriesMap.ma5.setData(ov.ma5 !== false ? cleanLine(ind.ma5) : [])
-      seriesMap.ma10.setData(ov.ma10 ? _calcSmaPoints(bars, 10) : [])
-      seriesMap.ma20.setData(ov.ma20 !== false ? cleanLine(ind.ma20) : [])
-      seriesMap.ma60.setData(ov.ma60 ? cleanLine(ind.ma60) : [])
-      seriesMap.ema12.setData(ov.ema12 ? _calcEmaPoints(bars, 12) : [])
-      seriesMap.ema26.setData(ov.ema26 ? _calcEmaPoints(bars, 26) : [])
-      const bollArr = ov.boll ? _dedupSortBars(ind.boll || []) : []
-      seriesMap.bollUp.setData(bollArr.map((x) => ({ time: x.time, value: Number(x.upper) })).filter((x) => Number.isFinite(x.value)))
-      seriesMap.bollDn.setData(bollArr.map((x) => ({ time: x.time, value: Number(x.lower) })).filter((x) => Number.isFinite(x.value)))
-
-      const upAlpha = marketColorStore.isCn ? 'rgba(225,29,72,0.52)' : 'rgba(16,185,129,0.52)'
-      const dnAlpha = marketColorStore.isCn ? 'rgba(16,185,129,0.52)' : 'rgba(225,29,72,0.52)'
-      if (seriesMap.vol) {
-        seriesMap.vol.setData(bars.map((b) => ({
-          time: b.time,
-          value: Number(b.volume) || 0,
-          color: b.close >= b.open ? upAlpha : dnAlpha,
-        })))
-      }
-      if (seriesMap.macdHist) {
-        const macdArr = _dedupSortBars(ind.macd || [])
-        seriesMap.macdHist.setData(macdArr.map((x) => {
-          const v = Number(x.hist)
-          return Number.isFinite(v) ? { time: x.time, value: v, color: v >= 0 ? upAlpha : dnAlpha } : null
-        }).filter(Boolean))
-        seriesMap.macdDif.setData(macdArr.map((x) => ({ time: x.time, value: Number(x.dif) })).filter((x) => Number.isFinite(x.value)))
-        seriesMap.macdDea.setData(macdArr.map((x) => ({ time: x.time, value: Number(x.dea) })).filter((x) => Number.isFinite(x.value)))
-      }
-      if (seriesMap.rsi) {
-        seriesMap.rsi.setData(cleanLine(ind.rsi14))
-      }
-
-      // Price redlines
-      for (const pl of activePriceLines) {
-        try { candleSeries.removePriceLine(pl) } catch (_e) {}
-      }
-      activePriceLines = []
-      for (const rl of (props.redlines || [])) {
-        const pr = Number(rl && rl.price)
-        if (!Number.isFinite(pr)) continue
-        try {
-          activePriceLines.push(candleSeries.createPriceLine({
-            price: pr,
-            color: (rl && rl.color) || '#f43f5e',
-            lineWidth: 1.5,
-            lineStyle: 2,
-            axisLabelVisible: true,
-            title: (rl && rl.label) || L('Alert', '预警线'),
-          }))
-        } catch (_e) {}
-      }
-
-      markersByTime = {}
-      const normMarkers = Array.isArray(d.markers)
-        ? d.markers.map((m) => ({ ...m, time: _toLwcTime(m.time) })).filter((m) => m && m.time != null)
-        : []
-      for (const m of normMarkers) {
-        const k = normLwcTimeKey(m.time)
-        if (k && !markersByTime[k]) markersByTime[k] = m
-      }
-      if (markersApi) {
-        markersApi.setMarkers(normMarkers)
-      }
-
-      const sid = props.secid || (d && d.secid) || ''
-      const iv = props.interval || (d && d.interval) || '1d'
-      const drawKey = `${sid}|${iv}`
-      if (sid && drawKey !== lastDrawingKey) {
-        lastDrawingKey = drawKey
-        drawCtrl.load(sid, iv)
-      }
-
-      const fitKey = `${sid}|${iv}|${bars.length}|${bars[bars.length - 1].time}`
-      if (fitKey !== lastFitKey) {
-        lastFitKey = fitKey
-        chart.timeScale().fitContent()
-      }
-      if (props.wantSnapshot && bars.length) {
-        clearTimeout(snapTimer)
-        snapTimer = setTimeout(() => {
-          const url = capturePng()
-          if (url) emit('snapshot', url)
-        }, 420)
-      }
-    }
-
-    function zoomChart(factor) {
-      if (!chart) return
-      const ts = chart.timeScale()
-      const range = ts.getVisibleLogicalRange()
-      if (!range) return
-      const center = (range.from + range.to) / 2
-      const half = Math.max(4, ((range.to - range.from) / 2) * factor)
-      ts.setVisibleLogicalRange({ from: center - half, to: center + half })
-    }
-
-    function resetZoom() {
-      if (chart) chart.timeScale().fitContent()
-    }
-
-    function capturePng() {
-      if (!chart || typeof chart.takeScreenshot !== 'function') return ''
-      try {
-        return chart.takeScreenshot(true, false).toDataURL('image/png')
-      } catch (_e) {
-        return ''
-      }
-    }
-
-    expose({ capturePng })
-
-    onMounted(() => {
-      nextTick(() => {
-        renderAll()
-        if (elRef.value && typeof ResizeObserver !== 'undefined') {
-          ro = new ResizeObserver((entries) => {
-            const cr = entries[0] && entries[0].contentRect
-            if (!cr || cr.width <= 0 || cr.height <= 0) return
-            const w = Math.floor(cr.width)
-            const h = Math.floor(cr.height)
-            if (rafId) cancelAnimationFrame(rafId)
-            rafId = requestAnimationFrame(() => {
-              rafId = 0
-              if (!elRef.value) return
-              const wantSig = activeSubPanes(h).join('|')
-              if (!chart || wantSig !== lastPaneSig) renderAll()
-              else chart.applyOptions({ width: w, height: h })
-            })
-          })
-          ro.observe(elRef.value)
-        }
-      })
-    })
-
-    watch(
-      () => [
-        props.data, props.theme, props.secid, props.interval,
-        props.overlays && JSON.stringify(props.overlays),
-        props.redlines && props.redlines.length,
-        marketColorStore.scheme,
-      ],
-      () => nextTick(renderAll),
-    )
-    watch(
-      () => drawCtrl.state.extraRightBars,
-      (bars) => {
-        if (chart) {
-          chart.applyOptions({ timeScale: { rightOffset: Math.max(8, bars || 0) } })
-          chart.timeScale().fitContent()
-        }
-      },
-    )
-
-    onBeforeUnmount(() => {
-      clearTimeout(snapTimer)
-      if (rafId) { cancelAnimationFrame(rafId); rafId = 0 }
-      if (ro) { ro.disconnect(); ro = null }
-      destroyChart()
-    })
-
-    function onPickClusterEvent(ev) {
-      pinnedMarker.value = false
-      activeMarker.value = null
-      emit('pick-marker', { news_id: ev.id, id: ev.id, time: ev.time, title: ev.title })
-    }
-
-    return { elRef, drawCtrl, subPaneLabels, activeMarker, pinnedMarker, onPickClusterEvent, zoomChart, resetZoom, L, newsTitle }
-  },
-  template: `
-    <div class="kl-wrap" style="position:relative;width:100%;height:100%;min-height:0" @wheel.stop>
-      <div v-if="!data || !data.bars || !data.bars.length" class="hint"
-           style="position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;font-size:12px;pointer-events:none">
-        {{ loading ? L('Loading K-line…', '加载 K 线中…') : ((data && data.error) || L('No K-line data', '暂无 K 线数据')) }}
-      </div>
-      <div ref="elRef" style="width:100%;height:100%;min-height:0"></div>
-      <kline-draw-bar v-if="data && data.bars && data.bars.length" :ctrl="drawCtrl" />
-      <div v-if="activeMarker && activeMarker.events && activeMarker.events.length" class="kl-ev-pop" @click.stop>
-        <div class="kl-ev-head">
-          <span class="ft-mono">{{ activeMarker.time }}</span>
-          <span v-if="activeMarker.anomaly" class="kl-ev-anom">{{ L('Catalyst', '异动催化') }}</span>
-          <span class="hint ft-mono" style="margin-left:auto">{{ activeMarker.events.length }} {{ L('items', '条') }}</span>
-          <button v-if="pinnedMarker" type="button" class="kl-ev-x" @click="pinnedMarker = false; activeMarker = null">×</button>
-        </div>
-        <div v-for="ev in activeMarker.events" :key="ev.id" class="kl-ev-row" @click="onPickClusterEvent(ev)">
-          <span class="kl-ev-dot" :style="{ background: ev.sentiment === 'bullish' ? 'var(--up)' : (ev.sentiment === 'bearish' ? 'var(--down)' : '#3b82f6') }"></span>
-          <span class="kl-ev-ttl">{{ newsTitle(ev) }}</span>
-        </div>
-      </div>
-      <div v-if="data && data.bars && data.bars.length && !drawCtrl.state.expanded && !drawCtrl.state.activeTool" class="kl-ma-legend">
-        <span v-if="overlays && overlays.ma5 !== false" style="color:#007aff">MA5</span>
-        <span v-if="overlays && overlays.ma10" style="color:#06b6d4">MA10</span>
-        <span v-if="overlays && overlays.ma20 !== false" style="color:#f59e0b">MA20</span>
-        <span v-if="overlays && overlays.ma60" style="color:#a855f7">MA60</span>
-        <span v-if="overlays && overlays.boll" style="color:#38bdf8">BOLL</span>
-      </div>
-      <span v-for="sp in subPaneLabels" :key="sp.kind" class="kl-pane-tag" :style="{ top: sp.topPct + '%' }">{{ sp.label }}</span>
-      <div v-if="data && data.bars && data.bars.length" class="kl-zoom-tools">
-        <button type="button" class="kl-z-btn" :title="L('Zoom In', '放大')" :aria-label="L('Zoom In', '放大')" @click.stop="zoomChart(0.72)">+</button>
-        <button type="button" class="kl-z-btn" :title="L('Zoom Out', '缩小')" :aria-label="L('Zoom Out', '缩小')" @click.stop="zoomChart(1.38)">−</button>
-        <button type="button" class="kl-z-btn" style="width:auto;padding:0 5px;font-size:10px" :title="L('Reset View', '还原缩放视图')" :aria-label="L('Reset View', '还原缩放视图')" @click.stop="resetZoom">1:1</button>
-      </div>
-    </div>
-  `,
 }
 
 // ---------------------------------------------------------------------------

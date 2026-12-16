@@ -8,6 +8,7 @@ import os
 import re
 import threading
 import time
+import uuid
 
 _STORE_LOCK = threading.RLock()
 
@@ -40,14 +41,19 @@ BUILTIN_WIDGET_TYPES = {
     "desk_note",
 }
 
-PROMPT = """## Visualization & K-Line (`render_visual` / `kline_draw` / `manage_widget`)
-- **Dual-Engine Routing**:
-  - *Single-symbol K-line & drawings*: Use Lightweight via `render_visual(mode="cite_widget", widget_type="pro_kline")` (NEVER hand-code ECharts `candlestick`), or `mode="live_chart", engine="lightweight"` for custom indicators/signals/external bars.
+PROMPT = """## SuperChart Control Bridge & Visualization (`chart_control` / `render_visual` / `kline_draw` / `manage_widget`)
+- **Single Chart Source — SuperChart**: The main "超级图表" (TradingView workbench), dashboard `pro_kline` widgets and chat `cite_widget(pro_kline)` cards all use the same SuperChart engine.
+  - **Chat-first K-line citation**: Whenever the conversation touches K-line charts, a specific stock/index/crypto, or a chart would help explain the answer, render the complete K-line directly INSIDE the chat reply via `render_visual(mode="cite_widget", widget_type="pro_kline", config={"secid": ..., "name": ..., "interval": ...})`. NEVER auto-switch to or auto-open the main SuperChart tab for ordinary discussion; do NOT call `chart_control(action="open")` unless the user explicitly asks to open the SuperChart page.
+  - When the user explicitly asks about the chart they are currently looking at / their active indicators or Pine strategies / strategy backtest results / drawings / visible range, call `chart_control(action="state")` to read the live chart state. It returns the active instance's symbol, interval, adjustment, style/scale, visible range, all indicators with params + computed latest values, all Pine indicators/strategies with code/inputs/plot values/backtest stats/trades, and drawings/compares. Do not switch tabs as a side effect.
+  - You can fully operate the active chart instance via `chart_control`: `set_symbol`, `set_interval`, `set_adj`, `set_chart_style`, `set_scale_mode`, `add_indicator`, `update_indicator`, `remove_indicator`, `set_indicator_visibility`, `clear_indicators`, `set_indicators`, `set_pine` (add/update a Pine indicator or strategy script), `update_pine_params`, `remove_pine`, `set_range`, `focus_time`, `set_markers_visible`, `set_drawings_visible`, `add_compare`, `remove_compare`. Use `target="active"` by default; the user's last-touched chart instance is active (which may be a chat card or dashboard widget). After acting, report the resulting state/values from the tool result.
+  - `render_visual(mode="cite_widget", widget_type="pro_kline", config={"secid":..., "name":..., "interval":...})` now embeds a complete read/write SuperChart card in chat (never hand-code ECharts `candlestick`). For custom indicators/signals/external bars use `mode="live_chart", engine="lightweight"` only when SuperChart built-ins/Pine cannot express it.
   - *Multi-asset, macro, thematic & custom data*: Follow **L1 `cite_widget` (built-in) -> L2 `live_chart` (dynamic/auto-refresh) -> L3 `echarts` (static JSON only; horizontal bars if >8 items)**.
-  - *Dashboards & updates*: Use `mode="topic_board"` (3-6 `board_widgets`) for thematic boards; edit/refresh existing widgets via `manage_widget(action="list"|"get")` then `update`/`refresh` instead of duplicating.
+  - *Dashboards & updates*: Use `mode="topic_board"` (3-6 `board_widgets`) for thematic boards; edit/refresh existing widgets via `manage_widget(action="list"|"get")` then `update`/`refresh` instead of duplicating. Dashboard users can also add the built-in complete SuperChart K-line module (`widget_type="pro_kline"`).
 - **Minimalist Guardrails**:
   - Use concise noun-only `title`s (2-8 Chinese chars / 2-5 English words; no colons, conclusions, or subtitles). Never repeat card title in `option.title`, never hardcode loud/rainbow colors (use terminal palette), avoid `graphic` text overlays or unnecessary `dataZoom`; keep <=4 lines or <=12 bars. Put rationale in prose, never dump raw JSON/code.
-  - K-line drawings (`kline_draw`): fetch exact `{time, price}` pivots via `market_query(action="kline")` first; keep <=4 shapes (2-3 recommended). For trade setups, draw 1 `long-position`/`short-position` + <=1 structural line (NEVER add duplicate entry/target/stop horizontal lines). Drawing `text` must be short noun labels only (no prices, sentences, or parentheses)."""
+  - K-line drawings (`kline_draw`): fetch exact `{time, price}` pivots via `market_query(action="kline")` first; keep <=4 shapes (2-3 recommended). For trade setups, draw 1 `long-position`/`short-position` + <=1 structural line (NEVER add duplicate entry/target/stop horizontal lines). Drawing `text` must be short noun labels only (no prices, sentences, or parentheses). Drawings persist in the shared store and sync live to the active SuperChart and any open `pro_kline` card.
+  - **Chart self-check workflow (required)**: For any chart inspection/analysis/drawing task, run `chart_control(action="state")` -> `kline_draw(action="list")` -> `kline_draw(add|replace|update)` -> `chart_control(action="state")` in order. `state` returns `visible_bars` (full OHLCV + `closed` for every visible bar), `recent_bars` (full OHLCV), `data_quality` (source/fallback attempts/gaps/adjustment/volume unit/last_bar_closed), and authoritative `drawings` merged from the `kline_draw` store with `rendered` / `drawing_receipt` / `user_modified` flags. Only quote price levels that exist in the current retrieved bars/visible_bars; never invent data or tool limits; say uncertain when data is insufficient.
+  - `kline_draw` validates anchor dates/prices against retrieved bars: dates must exist in the data range, anchor prices must be inside that day's [low, high] unless `points[].projected=true` is explicitly set, and horizontal lines may omit date. Use `kline_draw(action="update", id=..., patch={...})` to change one drawing without replacing the whole set."""
 
 PROMPT_EN = PROMPT
 
@@ -165,8 +171,41 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "chart_control",
+            "description": "Read and operate the active SuperChart instance (single K-line source for 超级图表, dashboard pro_kline widgets and chat pro_kline cards). action='state' observes everything the user sees: symbol/interval/adj/style/scale/visible range, active indicators with computed values, Pine indicators/strategies with code+backtest results, drawings and compares. Other actions control the exact same chart instance: set_symbol, set_interval, set_adj, set_chart_style, set_scale_mode, add_indicator, update_indicator, remove_indicator, set_indicator_visibility, clear_indicators, set_indicators, set_pine, update_pine_params, remove_pine, set_range, focus_time, set_markers_visible, set_drawings_visible, add_compare, remove_compare. This tool never switches the app tab. For ordinary K-line/stock discussion always render the chart directly in chat with render_visual(mode='cite_widget', widget_type='pro_kline', config={...}) instead of opening the SuperChart page. Use kline_draw for AI drawings/positions (synced to this chart).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "state", "instances", "set_symbol", "set_interval", "set_adj",
+                            "set_chart_style", "set_scale_mode", "add_indicator", "update_indicator",
+                            "remove_indicator", "set_indicator_visibility", "clear_indicators",
+                            "set_indicators", "set_pine", "update_pine_params", "remove_pine",
+                            "set_range", "focus_time", "set_markers_visible", "set_drawings_visible",
+                            "add_compare", "remove_compare", "set_bar_limit",
+                        ],
+                        "description": "state=read live chart + indicator/strategy results + visible_bars (full OHLCV+closed for every visible bar) + data_quality (gaps/source/unit/adjustment) + drawings merged from kline_draw store with rendered/user_modified receipt; instances=list active chart instances; set_symbol={secid,name,interval?,adj?}; set_interval={interval}; set_adj={adj}; set_chart_style={style}; set_scale_mode={mode:normal|log|pct}; add_indicator={type,params?,style?,pane?}; update_indicator={id?|type?,params?,style?,visible?,pane?}; remove_indicator={id?|type?}; set_indicator_visibility={id?|type?,visible}; clear_indicators={}; set_indicators={indicators:[...]}; set_pine={code,title?,params?,replace?}; update_pine_params={id?|title?,params}; remove_pine={id?|title?,all?}; set_range={bars?,start_time?,end_time?}; set_bar_limit={limit:500|1000|...}; focus_time={time,padding?}; set_markers_visible={visible}; set_drawings_visible={visible}; add_compare={secid,symbol?,name?,scale_mode?}; remove_compare={secid?|id?}. Never switches app tabs; for ordinary chart discussion use render_visual(pro_kline) inside chat.",
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": "Chart instance id, 'active' (default, last user-touched chart), or 'main' for the main 超级图表 tab.",
+                    },
+                    "args": {
+                        "type": "object",
+                        "description": "Action payload object, e.g. {\"secid\":\"1.600519\",\"interval\":\"1d\"}.",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "kline_draw",
-            "description": "Inspect, draw, or clear technical annotations on a Lightweight K-line chart (synced to terminal & dashboard). Fetch exact {time, price} pivots via market_query(action='kline') first.",
+            "description": "Inspect, add, update, replace, or clear technical annotations (trend lines, horizontal lines, long/short positions, fib, text...) on the SuperChart K-line engine. Shared store syncs live to the active SuperChart and state.drawings merges this store with rendered receipt. Fetch exact {time, price} pivots via market_query(action='kline') first. Anchors are validated against retrieved bars: dates must be in data range and prices must lie inside that day's [low, high] unless points[].projected=true; horizontal-line may omit date.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -174,9 +213,11 @@ TOOLS = [
                     "interval": {"type": "string", "enum": ["1d", "1w", "1M"], "description": "Default 1d"},
                     "action": {
                         "type": "string",
-                        "enum": ["list", "add", "replace", "clear"],
-                        "description": "list=read user/AI drawings (owner='user'|'ai' with pre-computed entry/target/stop/R:R/holdDays); add=append; replace=replace AI drawings (preserves user drawings); clear=remove",
+                        "enum": ["list", "add", "replace", "update", "clear"],
+                        "description": "list=read user/AI drawings (owner='user'|'ai' with pre-computed entry/target/stop/R:R/holdDays); add=append; replace=replace AI drawings (preserves user drawings); update=patch one drawing by id (preserves all other drawings); clear=remove",
                     },
+                    "id": {"type": "string", "description": "Required for action='update': id of the single drawing to modify (e.g. ai_xxx)"},
+                    "patch": {"type": "object", "description": "For action='update': partial fields to change (kind, points, targetPrice, stopPrice, holdDays, text, color, lineStyle, width, extendRight, extendLeft, projected) merged onto the existing drawing"},
                     "clear_all": {"type": "boolean", "description": "With clear, true also removes user drawings (default false)"},
                     "drawings": {
                         "type": "array",
@@ -208,12 +249,14 @@ TOOLS = [
                                     "items": {
                                         "type": "object",
                                         "properties": {
-                                            "time": {"type": "string", "description": "YYYY-MM-DD"},
+                                            "time": {"type": "string", "description": "YYYY-MM-DD; optional/empty only for horizontal-line/horizontal-ray"},
                                             "price": {"type": "number"},
+                                            "projected": {"type": "boolean", "description": "Explicitly mark a projected price that is outside that day's [low, high]; otherwise anchor prices are strictly validated against the bar range"},
                                         },
-                                        "required": ["time", "price"],
+                                        "required": ["price"],
                                     },
                                 },
+                                "projected": {"type": "boolean", "description": "Mark all points as projected prices (outside daily range allowed with explicit marker)"},
                                 "targetPrice": {"type": "number", "description": "Take-profit price for position"},
                                 "stopPrice": {"type": "number", "description": "Stop-loss price for position"},
                                 "holdDays": {"type": "integer", "description": "Expected calendar hold days (when points[1].time omitted)"},
@@ -1174,11 +1217,183 @@ _DRAWING_KIND_COLORS: dict[str, str] = {
 }
 
 
+def chart_control_action_label(args: dict, lang: str = "zh") -> str:
+    act = str((args or {}).get("action") or "state").strip().lower()
+    a = (args or {}).get("args") if isinstance((args or {}).get("args"), dict) else (args or {})
+    labels = {
+        "state": "读取超级图表状态与指标/策略结果",
+        "instances": "查看超级图表实例",
+        "open": "打开超级图表",
+        "set_symbol": f"切换标的 · {a.get('secid') or ''}".strip(" ·"),
+        "set_interval": f"切换周期 · {a.get('interval') or ''}".strip(" ·"),
+        "set_adj": f"切换复权 · {a.get('adj') or ''}".strip(" ·"),
+        "set_chart_style": f"切换图表样式 · {a.get('style') or ''}".strip(" ·"),
+        "set_scale_mode": f"切换坐标 · {a.get('mode') or ''}".strip(" ·"),
+        "add_indicator": f"添加指标 · {a.get('type') or ''}".strip(" ·"),
+        "update_indicator": "调整指标参数",
+        "remove_indicator": "移除指标",
+        "set_indicator_visibility": "切换指标显示",
+        "clear_indicators": "清空指标",
+        "set_indicators": "设置指标组合",
+        "set_pine": f"添加/更新 Pine 脚本 · {a.get('title') or ''}".strip(" ·"),
+        "update_pine_params": "调整 Pine 参数",
+        "remove_pine": "移除 Pine 脚本",
+        "set_range": "调整可视区间",
+        "focus_time": f"定位到时间 · {a.get('time') or ''}".strip(" ·"),
+        "set_markers_visible": "切换事件标记显示",
+        "set_drawings_visible": "切换画线显示",
+        "add_compare": f"叠加对比 · {a.get('secid') or ''}".strip(" ·"),
+        "remove_compare": "移除叠加对比",
+    }
+    return labels.get(act, f"操作超级图表 · {act}")
+
+
+def _merge_store_drawings_into_state(payload: dict, market_mgr) -> None:
+    """Authoritative reconciliation: chart state drawings = kline_draw store + frontend render receipt."""
+    if not isinstance(payload, dict):
+        return
+    store = getattr(market_mgr, "store", None) if market_mgr is not None else None
+    if store is None:
+        return
+    secid = str(payload.get("secid") or "").strip()
+    if not secid:
+        return
+    meta_map = getattr(market_mgr, "_meta_map", None) if market_mgr is not None else None
+    if isinstance(meta_map, dict):
+        known_name = (meta_map.get(secid) or {}).get("name")
+        if known_name:
+            payload["name"] = known_name
+    interval = str(payload.get("interval") or "1d").strip() or "1d"
+    try:
+        stored = store.get_drawings(secid, interval=interval)
+    except Exception:
+        stored = []
+    front_list = payload.get("drawings") if isinstance(payload.get("drawings"), list) else []
+    front_by_id = {str(d.get("id")): d for d in front_list if isinstance(d, dict) and d.get("id")}
+    merged: list[dict] = []
+    seen: set[str] = set()
+    for raw in stored:
+        if not isinstance(raw, dict):
+            continue
+        did = str(raw.get("id") or "")
+        if did:
+            seen.add(did)
+        enriched = _format_drawing_for_ai(raw)
+        fd = front_by_id.get(did) or {}
+        if fd:
+            enriched["p1"] = fd.get("p1")
+            enriched["p2"] = fd.get("p2")
+            if fd.get("stop") is not None:
+                enriched["canvas_stop"] = fd.get("stop")
+            if fd.get("offset_price") is not None:
+                enriched["canvas_offset_price"] = fd.get("offset_price")
+        enriched["rendered"] = bool(fd.get("rendered")) if fd else False
+        enriched["in_frontend"] = bool(fd)
+        enriched["store_synced"] = True
+        enriched["user_modified"] = bool(
+            str(raw.get("owner") or "") != "ai"
+            or raw.get("userModified")
+            or raw.get("user_modified")
+            or fd.get("user_modified")
+        )
+        if raw.get("validation"):
+            enriched["validation"] = raw.get("validation")
+        upd = raw.get("updated_at") or raw.get("updatedAt") or fd.get("updated_at")
+        if upd:
+            enriched["updated_at"] = upd
+        merged.append(enriched)
+    for fd in front_list:
+        if not isinstance(fd, dict):
+            continue
+        did = str(fd.get("id") or "")
+        if did and did in seen:
+            continue
+        item = dict(fd)
+        item["owner"] = item.get("owner") or "user"
+        item["rendered"] = bool(item.get("rendered"))
+        item["store_synced"] = False
+        item["user_modified"] = bool(item.get("user_modified", item.get("owner") != "ai"))
+        merged.append(item)
+    payload["drawings"] = merged
+    payload["drawing_count"] = len(merged)
+    front_receipt = payload.get("drawing_receipt") if isinstance(payload.get("drawing_receipt"), dict) else {}
+    payload["drawing_receipt"] = {
+        "store": "kline_drawings",
+        "store_count": len(stored),
+        "ai_count": sum(1 for d in merged if d.get("owner") == "ai"),
+        "user_count": sum(1 for d in merged if d.get("owner") != "ai"),
+        "rendered_count": sum(1 for d in merged if d.get("rendered")),
+        "rendered_ai_count": sum(1 for d in merged if d.get("owner") == "ai" and d.get("rendered")),
+        "rendered_user_count": sum(1 for d in merged if d.get("owner") != "ai" and d.get("rendered")),
+        "unsynced_frontend_count": sum(1 for d in merged if d.get("store_synced") is False),
+        "user_modified_count": sum(1 for d in merged if d.get("user_modified")),
+        "frontend_receipt": front_receipt,
+        "verified_at": int(time.time() * 1000),
+    }
+
+
+def run_chart_control(args: dict, market_mgr=None) -> tuple[str, bool, str, dict | None]:
+    """Dispatch an AI SuperChart operation through the frontend chart bridge."""
+    from chart_bridge import BRIDGE
+
+    act = str((args or {}).get("action") or "state").strip().lower()
+    target = str((args or {}).get("target") or "active").strip()
+    raw_inner = (args or {}).get("args")
+    cmd_args: dict = {}
+    if isinstance(raw_inner, dict):
+        cmd_args.update(raw_inner)
+    for k, v in (args or {}).items():
+        if k in ("action", "target", "args"):
+            continue
+        if v is not None and k not in cmd_args:
+            cmd_args[k] = v
+    if act in ("state", "get_state", "inspect", "read", "snapshot"):
+        res = BRIDGE.request("get_state", {}, target=target, timeout=2.8)
+        if not res.get("ok"):
+            snap = BRIDGE.snapshot(target=target)
+            if snap.get("ok"):
+                res = {"ok": True, "result": snap, "fallback_snapshot": True}
+    elif act == "instances":
+        res = {"ok": True, "result": BRIDGE.snapshot(target="all")}
+    else:
+        timeout = 9.0 if act in ("set_symbol", "set_interval", "set_adj", "set_pine") else 6.0
+        res = BRIDGE.request(act, cmd_args, target=target, timeout=timeout)
+    ok = bool(res.get("ok"))
+    payload = res.get("result") if ok else None
+    if ok and isinstance(payload, dict) and payload.get("state"):
+        payload = payload.get("state")
+    if ok and isinstance(payload, dict) and act in ("state", "get_state", "inspect", "read", "snapshot"):
+        _merge_store_drawings_into_state(payload, market_mgr)
+    if ok and isinstance(payload, dict) and act == "instances":
+        meta_map = getattr(market_mgr, "_meta_map", None) if market_mgr is not None else None
+        if isinstance(meta_map, dict):
+            for inst in (payload.get("instances") or []):
+                if not isinstance(inst, dict):
+                    continue
+                sid = str(inst.get("secid") or "").strip()
+                nm = (meta_map.get(sid) or {}).get("name")
+                if nm:
+                    inst["name"] = nm
+    out_obj = {
+        "ok": ok,
+        "action": act,
+        "instance_id": res.get("instance_id") or target,
+        "result": payload if ok else None,
+        "error": "" if ok else str(res.get("error") or "SuperChart 操作失败"),
+    }
+    text = json.dumps(out_obj, ensure_ascii=False, default=str)
+    note = "成功" if ok else "失败"
+    return text, ok, note, out_obj
+
+
 def kline_draw_action_label(args: dict, lang: str = "zh") -> str:
     is_en = str(lang or "").lower().startswith("en")
     act = str(args.get("action") or "add").strip().lower()
     sid = str(args.get("secid") or "").strip()
     n = len(args.get("drawings") or []) if isinstance(args.get("drawings"), list) else 0
+    if act == "update":
+        wid = str(args.get("id") or "").strip()
+        return (f"Update K-Line Drawing · {wid or 'id'}" if is_en else f"更新 K 线画线 · {wid or 'id'}")
     if is_en:
         if act == "list":
             return f"View K-Line Drawings · {sid or 'Symbol'}"
@@ -1278,6 +1493,7 @@ def _normalize_ai_drawings(raw_list: list, interval: str = "1d") -> tuple[list[d
         max_pts = 2 if kind in ("long-position", "short-position") else need_pts
         pts: list[dict] = []
         bad_pt = False
+        item_projected = bool(item.get("projected"))
         for p in raw_pts[:max_pts]:
             if not isinstance(p, dict):
                 bad_pt = True
@@ -1289,17 +1505,24 @@ def _normalize_ai_drawings(raw_list: list, interval: str = "1d") -> tuple[list[d
             except (TypeError, ValueError):
                 bad_pt = True
                 break
+            allow_no_date = kind in ("horizontal-line", "horizontal-ray")
             if isinstance(t_raw, (int, float)) and not isinstance(t_raw, bool):
                 t_val = int(t_raw)
             else:
                 ts = str(t_raw or "").strip()[:10]
-                if not re.match(r"^\d{4}-\d{2}-\d{2}$", ts):
+                if not ts and allow_no_date:
+                    t_val = ""
+                elif re.match(r"^\d{4}-\d{2}-\d{2}$", ts):
+                    t_val = ts
+                else:
                     bad_pt = True
                     break
-                t_val = ts
-            pts.append({"time": t_val, "price": price_f})
+            pt_out = {"time": t_val, "price": price_f}
+            if item_projected or p.get("projected") is True:
+                pt_out["projected"] = True
+            pts.append(pt_out)
         if bad_pt or len(pts) < need_pts:
-            errs.append(f"第 {idx+1} 条 ({kind}) 存在无效的 time(YYYY-MM-DD) 或 price 数值")
+            errs.append(f"第 {idx+1} 条 ({kind}) 存在无效的 time(YYYY-MM-DD) 或 price 数值（水平线可省略日期）")
             continue
 
         # Dedup horizontal lines whose price duplicates the position box's entry / target / stop
@@ -1414,12 +1637,15 @@ def _normalize_ai_drawings(raw_list: list, interval: str = "1d") -> tuple[list[d
             style["transparency"] = 86
 
         drw: dict = {
-            "id": f"ai_{base_ts:x}_{len(out)}",
+            "id": f"ai_{base_ts:x}_{len(out)}_{uuid.uuid4().hex[:6]}",
             "kind": kind,
             "points": pts,
             "style": style,
             "owner": "ai",
+            "updated_at": int(time.time() * 1000),
         }
+        if any(isinstance(p, dict) and p.get("projected") for p in pts) or item_projected:
+            drw["projected"] = True
         txt = _clean_short_label(item.get("text") or "")
         if txt and kind not in ("long-position", "short-position"):
             drw["text"] = txt
@@ -1636,6 +1862,167 @@ def _format_drawing_for_ai(d: dict) -> dict:
     return out
 
 
+def _load_anchor_bars(market_mgr, secid: str, interval: str) -> tuple[list[dict], str]:
+    if market_mgr is None or not hasattr(market_mgr, "kline"):
+        return [], ""
+    try:
+        kl = market_mgr.kline(secid, interval=interval, limit=1200, include_news=False, force=False)
+    except Exception:
+        return [], ""
+    if not isinstance(kl, dict) or not kl.get("ok"):
+        return [], ""
+    return list(kl.get("bars") or []), str(kl.get("name") or "")
+
+
+def _validate_drawing_anchors(drw: dict, bars: list[dict], interval: str = "1d") -> tuple[bool, list[str], dict]:
+    """Validate anchored dates/prices against retrieved bars. Projected prices must be explicitly marked."""
+    kind = str(drw.get("kind") or "").strip().lower()
+    pts = drw.get("points") if isinstance(drw.get("points"), list) else []
+    if not bars:
+        return False, ["无可用K线数据，无法校验画线锚点"], {}
+    by_date: dict[str, dict] = {}
+    for b in bars:
+        t = str(b.get("time") or "")[:10]
+        if not t:
+            continue
+        cur = by_date.get(t)
+        if cur is None:
+            by_date[t] = {"time": t, "low": float(b.get("low")), "high": float(b.get("high"))}
+        else:
+            cur["low"] = min(cur["low"], float(b.get("low")))
+            cur["high"] = max(cur["high"], float(b.get("high")))
+    dates = sorted(by_date.keys())
+    first_d, last_d = dates[0], dates[-1]
+    all_low = min(v["low"] for v in by_date.values())
+    all_high = max(v["high"] for v in by_date.values())
+    errors: list[str] = []
+    anchors: list[dict] = []
+
+    def _check_point(pt: dict, idx: int, allow_missing_date: bool = False) -> None:
+        try:
+            price = round(float(pt.get("price")), 4)
+        except (TypeError, ValueError):
+            errors.append(f"锚点#{idx + 1} 价格无效")
+            return
+        projected = bool(pt.get("projected"))
+        t_raw = pt.get("time")
+        t_str = _fmt_drawing_time(t_raw)[:10] if t_raw not in (None, "") else ""
+        if not t_str:
+            if not allow_missing_date:
+                errors.append(f"锚点#{idx + 1} 缺少日期 time(YYYY-MM-DD)")
+                return
+            in_range = all_low - 1e-4 <= price <= all_high + 1e-4
+            if not in_range and not projected:
+                errors.append(
+                    f"锚点#{idx + 1}（无日期横线）价格 {price} 超出数据区间 [{round(all_low, 4)}, {round(all_high, 4)}]；"
+                    "如为投影价请在 points 中显式标注 projected=true"
+                )
+                return
+            anchors.append({
+                "index": idx + 1, "date": "", "price": price,
+                "bar_low": round(all_low, 4), "bar_high": round(all_high, 4),
+                "price_position": "projected" if projected else "within_period", "projected": projected, "valid": True,
+            })
+            return
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", t_str):
+            errors.append(f"锚点#{idx + 1} 日期格式无效: {t_str}")
+            return
+        if t_str < first_d or t_str > last_d:
+            errors.append(f"锚点#{idx + 1} 日期 {t_str} 不在数据范围 {first_d}~{last_d} 内")
+            return
+        bar = by_date.get(t_str)
+        if bar is None:
+            errors.append(f"锚点#{idx + 1} 日期 {t_str} 无对应K线（非交易日或数据缺口）")
+            return
+        lo, hi = bar["low"], bar["high"]
+        eps = max(1e-4, abs(price) * 1e-5)
+        if not (lo - eps <= price <= hi + eps) and not projected:
+            errors.append(
+                f"锚点#{idx + 1} {t_str} 价格 {price} 不在当日区间 [{round(lo, 4)}, {round(hi, 4)}] 内；"
+                "若为投影价请在 points 中显式标注 projected=true"
+            )
+            return
+        pos = "projected"
+        if projected:
+            pos = "projected"
+        elif abs(price - hi) <= eps:
+            pos = "high"
+        elif abs(price - lo) <= eps:
+            pos = "low"
+        else:
+            pos = "within"
+        anchors.append({
+            "index": idx + 1, "date": t_str, "price": price,
+            "bar_low": round(lo, 4), "bar_high": round(hi, 4),
+            "price_position": pos, "projected": projected, "valid": True,
+        })
+
+    if kind in ("long-position", "short-position"):
+        if pts:
+            _check_point(pts[0], 0)
+        if not errors:
+            anchors.append({
+                "role": "target_stop", "projected": True,
+                "note": "仓位目标/止损价属于显式投影价，不要求落在入场当日波动区间内",
+            })
+    elif kind in ("horizontal-line", "horizontal-ray"):
+        if pts:
+            _check_point(pts[0], 0, allow_missing_date=True)
+    else:
+        for i, pt in enumerate(pts):
+            if isinstance(pt, dict):
+                _check_point(pt, i)
+    info = {
+        "ok": not errors,
+        "data_range": {"first": first_d, "last": last_d, "bar_count": len(bars), "interval": interval},
+        "anchors": anchors,
+        "policy": "dates must exist in data range; anchor prices must lie within that day's [low, high] unless points[].projected=true; horizontal-line may omit date",
+    }
+    return not errors, errors, info
+
+
+def _stored_drawing_to_input(d: dict) -> dict:
+    kind = str(d.get("kind") or "").strip().lower()
+    style = d.get("style") if isinstance(d.get("style"), dict) else {}
+    pts = [p for p in (d.get("points") or []) if isinstance(p, dict) and p.get("price") is not None]
+    out_pts = []
+    for p in pts:
+        item = {"time": _fmt_drawing_time(p.get("time"))[:10] if p.get("time") not in (None, "") else "", "price": float(p.get("price"))}
+        if p.get("projected"):
+            item["projected"] = True
+        out_pts.append(item)
+    raw = {
+        "kind": kind,
+        "points": out_pts,
+        "text": d.get("text") or style.get("text") or "",
+        "color": style.get("lineColor") or style.get("color") or "",
+        "lineStyle": style.get("lineStyle") or "solid",
+        "width": style.get("width") or 1.5,
+    }
+    if style.get("extendRight") is True:
+        raw["extendRight"] = True
+    if style.get("extendLeft") is True:
+        raw["extendLeft"] = True
+    if kind in ("long-position", "short-position") and pts:
+        entry = float(pts[0]["price"])
+        is_long = kind == "long-position"
+        try:
+            profit = float(style.get("profitLevel") or 0)
+        except (TypeError, ValueError):
+            profit = 0.0
+        try:
+            stop = float(style.get("stopLevel") or 0)
+        except (TypeError, ValueError):
+            stop = 0.0
+        if profit > 0:
+            raw["targetPrice"] = round(entry + profit if is_long else entry - profit, 4)
+        if stop > 0:
+            raw["stopPrice"] = round(entry - stop if is_long else entry + stop, 4)
+    if d.get("projected"):
+        raw["projected"] = True
+    return raw
+
+
 def run_kline_draw(args: dict, market_mgr) -> tuple[str, bool, str, dict | None]:
     if market_mgr is None or getattr(market_mgr, "store", None) is None:
         return "行情存储未初始化，无法保存 K 线画线。", False, "未就绪", None
@@ -1689,6 +2076,46 @@ def run_kline_draw(args: dict, market_mgr) -> tuple[str, bool, str, dict | None]
             {"secid": secid, "interval": interval, "drawings": saved},
         )
 
+    existing = store.get_drawings(secid, interval=interval)
+
+    if act == "update":
+        upd_id = str(args.get("id") or "").strip()
+        if not upd_id:
+            return "kline_draw(action=update) 必须提供要修改的画线 id。", False, "缺 id", None
+        idx = next((i for i, d in enumerate(existing) if isinstance(d, dict) and str(d.get("id") or "") == upd_id), -1)
+        if idx < 0:
+            ids = [str(d.get("id")) for d in existing if isinstance(d, dict) and d.get("id")]
+            return f"未找到画线 id={upd_id}；当前可用 id: {', '.join(ids) or '无'}", False, "id 不存在", None
+        base_raw = _stored_drawing_to_input(existing[idx])
+        patch = args.get("patch") if isinstance(args.get("patch"), dict) else (args.get("drawing") if isinstance(args.get("drawing"), dict) else {})
+        if patch:
+            base_raw.update(patch)
+        for key in ("kind", "points", "targetPrice", "stopPrice", "holdDays", "text", "color", "lineStyle", "width", "extendRight", "extendLeft", "projected"):
+            if key in args and args.get(key) is not None:
+                base_raw[key] = args.get(key)
+        new_items, errs = _normalize_ai_drawings([base_raw], interval=interval)
+        if not new_items:
+            return "画线更新参数校验失败：" + "；".join(errs[:4]), False, "参数无效", None
+        bars_v, _kl_name = _load_anchor_bars(market_mgr, secid, interval)
+        ok_v, v_errs, v_info = _validate_drawing_anchors(new_items[0], bars_v, interval=interval)
+        if not ok_v:
+            return "锚点校验失败（未保存任何修改）：" + "；".join(v_errs[:4]), False, "锚点无效", None
+        upd = new_items[0]
+        upd["id"] = upd_id
+        upd["owner"] = existing[idx].get("owner") or "ai"
+        upd["validation"] = v_info
+        updated_list = list(existing)
+        updated_list[idx] = upd
+        saved = store.save_drawings(secid, updated_list, interval=interval)
+        msg = (
+            f"已单条更新 {secid} ({interval}) 画线 {upd_id}（其余 {len(saved) - 1} 条保持不变，当前共 {len(saved)} 条），"
+            f"锚点校验通过并已同步至前端图表。"
+        )
+        return msg, True, f"已更新 {upd_id}", {
+            "secid": secid, "interval": interval, "updatedId": upd_id,
+            "drawing": _format_drawing_for_ai(upd), "validation": v_info, "drawings": saved,
+        }
+
     raw_drawings = args.get("drawings")
     if not isinstance(raw_drawings, list) or not raw_drawings:
         return f"kline_draw(action={act}) 需要非空的 drawings 数组。", False, "缺 drawings", None
@@ -1697,7 +2124,19 @@ def run_kline_draw(args: dict, market_mgr) -> tuple[str, bool, str, dict | None]
     if not new_items:
         return "画线参数校验失败：" + "；".join(errs[:4]), False, "参数无效", None
 
-    existing = store.get_drawings(secid, interval=interval)
+    bars_v, _kl_name = _load_anchor_bars(market_mgr, secid, interval)
+    validation_summaries: list[dict] = []
+    validation_errors: list[str] = []
+    for i_d, item_d in enumerate(new_items):
+        ok_v, v_errs, v_info = _validate_drawing_anchors(item_d, bars_v, interval=interval)
+        if not ok_v:
+            validation_errors.extend([f"#{i_d + 1}({item_d.get('kind')}): {e}" for e in v_errs])
+        else:
+            item_d["validation"] = v_info
+            validation_summaries.append(v_info)
+    if validation_errors:
+        return "锚点校验失败（未保存任何画线）：" + "；".join(validation_errors[:5]), False, "锚点无效", None
+
     user_kept = [d for d in existing if str(d.get("owner") or "") != "ai"]
     ai_existing = [d for d in existing if str(d.get("owner") or "") == "ai"]
     if act == "add":
@@ -1710,6 +2149,10 @@ def run_kline_draw(args: dict, market_mgr) -> tuple[str, bool, str, dict | None]
     warn_str = ("；提示：" + "；".join(errs[:2])) if errs else ""
     msg = (
         f"已在 {secid} ({interval}) K 线图上{'追加' if act == 'add' else '更新'} {len(new_items)} 条 AI 画线"
-        f"（当前图上共 {len(saved)} 条，已实时同步至前端图表）{warn_str}。详细交易理由与操作计划请在对话正文中阐述。"
+        f"（当前图上共 {len(saved)} 条，锚点校验通过，已实时同步至前端图表；使用 chart_control(state) 复核 rendered 回执）{warn_str}。"
+        "详细交易理由与操作计划请在对话正文中阐述。"
     )
-    return msg, True, f"已绘 {len(new_items)} 条", {"secid": secid, "interval": interval, "drawings": saved}
+    return msg, True, f"已绘 {len(new_items)} 条", {
+        "secid": secid, "interval": interval, "drawings": saved,
+        "validation": validation_summaries,
+    }

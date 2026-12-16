@@ -23,6 +23,9 @@ build/
 dist/
 uploads/
 
+# Local scratch scripts
+tmp_ext.py
+
 # IDE & OS files
 .cursor/
 .vscode/

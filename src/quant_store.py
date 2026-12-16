@@ -499,7 +499,7 @@ def _load_existing_seam_meta(store_dir: str, symbols: list[str]) -> dict[str, di
                        BOOL_OR(COALESCE(is_raw, false)) AS has_raw,
                        MAX(trade_date) AS last_date,
                        ARG_MAX(close, trade_date) FILTER (WHERE COALESCE(is_raw, false)) AS last_raw_close,
-                       ARG_MAX(COALESCE(adj_factor, 1.0), trade_date) FILTER (WHERE COALESCE(is_raw, false)) AS last_adj_factor,
+                       MAX(COALESCE(adj_factor, 1.0)) FILTER (WHERE COALESCE(is_raw, false) AND adj_factor > 0) AS last_adj_factor,
                        ARG_MAX(close, trade_date) FILTER (WHERE NOT COALESCE(is_raw, false)) AS last_nonraw_close
                 FROM {src_sql}
                 WHERE symbol IN (SELECT sym FROM _seam_syms)
@@ -1320,8 +1320,8 @@ def list_store_symbols(store_dir: str, limit: int = 0) -> list[dict[str, Any]]:
 
 def _adj_price_sql(col: str, adj: str) -> str:
     mode = (adj or "qfq").strip().lower()
-    if mode == "raw":
-        return f"a.{col}"
+    if mode in ("raw", "none", "bfq"):
+        return f"CASE WHEN NOT a.is_raw AND a.adj_factor > 0 THEN a.{col} / a.adj_factor ELSE a.{col} END"
     if mode == "hfq":
         return f"CASE WHEN a.is_raw AND a.adj_factor > 0 THEN a.{col} * a.adj_factor ELSE a.{col} END"
     # default qfq (forward-adjusted to latest_af)
@@ -1332,29 +1332,47 @@ def _prune_year_files(
     files: list[str],
     *,
     start_date: str = "",
+    end_date: str = "",
     limit: int = 0,
     interval: str = "1d",
 ) -> list[str]:
     """
-    Prune old `year=YYYY*.parquet` files when querying recent windows (`start_date` or `limit`),
-    always keeping the most recent year(s) so `latest_af` remains 100% exact.
+    Prune irrelevant `year=YYYY*.parquet` files when querying bounded windows (`start_date`/`end_date`/`limit`),
+    always keeping the newest year file so `latest_af` stays 100% exact for forward adjustment (qfq).
     """
     if not files:
         return files
     min_yr = 0
+    max_yr = 9999
+    anchor_yr = time.localtime().tm_year
+    if end_date and len(end_date) >= 4 and end_date[:4].isdigit():
+        anchor_yr = int(end_date[:4])
+        max_yr = anchor_yr
     if start_date and len(start_date) >= 4 and start_date[:4].isdigit():
         min_yr = int(start_date[:4])
-    elif limit and limit > 0 and interval == "1d":
-        # ~242 trading days/year; add 1-year safety cushion so holidays/suspensions never under-fill
-        years_needed = max(2, int(limit // 220) + 2)
-        min_yr = time.localtime().tm_year - years_needed
-    if min_yr <= 0:
+    elif limit and limit > 0:
+        if interval == "1d":
+            years_needed = max(2, int(limit // 220) + 2)
+            min_yr = anchor_yr - years_needed
+        elif interval in ("5m", "15m", "30m", "60m"):
+            # ~11,600 5m bars/year (~48/day * 242 days); keep at least 2 years cushion
+            mult = {"5m": 1, "15m": 3, "30m": 6, "60m": 12}.get(interval, 1)
+            years_needed = max(2, int((limit * mult) // 9000) + 2)
+            min_yr = anchor_yr - years_needed
+    if min_yr <= 0 and max_yr >= 9999:
         return files
+    # Find the highest available year so latest_af is always anchored to true latest adj_factor
+    newest_yr = 0
+    for p in files:
+        bn = os.path.basename(p)
+        if bn.startswith("year=") and len(bn) >= 9 and bn[5:9].isdigit():
+            newest_yr = max(newest_yr, int(bn[5:9]))
     kept: list[str] = []
     for p in files:
         bn = os.path.basename(p)
         if bn.startswith("year=") and len(bn) >= 9 and bn[5:9].isdigit():
-            if int(bn[5:9]) >= min_yr:
+            yr = int(bn[5:9])
+            if (min_yr <= yr <= max_yr) or (newest_yr and yr == newest_yr):
                 kept.append(p)
         else:
             kept.append(p)
@@ -1415,6 +1433,7 @@ def query_symbol_bars(
     start_date: str = "",
     end_date: str = "",
     *,
+    before: str = "",
     interval: str = "1d",
     adj: str = "qfq",
     alt_symbols: list[str] | None = None,
@@ -1423,9 +1442,8 @@ def query_symbol_bars(
 ) -> tuple[str, list[dict[str, Any]]]:
     """
     Query dynamically adjusted OHLCV for a single symbol via thread-local DuckDB.
-    Supports intervals: '1d', '1w', '1M', '5m', '15m', '30m', '60m' and adj: 'qfq', 'hfq', 'raw'.
-    Features market-partition pruning, alias matching (`alt_symbols`), single-symbol deduplication,
-    delta-partition awareness, and seam-safe `latest_af` calculation.
+    Supports intervals: '1d', '1w', '1M', '5m', '15m', '30m', '60m', adj: 'qfq', 'hfq', 'raw',
+    and strict backward cursor pagination via `before`.
     """
     if not parquet_available():
         return symbol, []
@@ -1436,22 +1454,50 @@ def query_symbol_bars(
     ph = ",".join("?" for _ in cands)
     iv = (interval or "1d").strip()
     is_intraday = iv in ("5m", "15m", "30m", "60m")
+    before_s = str(before or "").strip()
+    eff_end = before_s[:10] if (before_s and not end_date) else end_date
 
     if is_intraday:
-        pats: list[str] = []
+        file_sets_5m: list[list[str]] = []
         if market:
-            mp = _bars_5m_glob(store_dir, market)
-            if _has_files(mp):
-                pats.append(mp)
-        ap = _bars_5m_glob(store_dir)
-        if _has_files(ap) and ap not in pats:
-            pats.append(ap)
-        if not pats:
+            m_files_5m = _prune_year_files(
+                sorted(glob.glob(_bars_5m_glob(store_dir, market))),
+                start_date=start_date,
+                end_date=eff_end,
+                limit=limit,
+                interval=iv,
+            )
+            if m_files_5m:
+                file_sets_5m.append(m_files_5m)
+        all_files_5m = _prune_year_files(
+            sorted(glob.glob(_bars_5m_glob(store_dir))),
+            start_date=start_date,
+            end_date=eff_end,
+            limit=limit,
+            interval=iv,
+        )
+        if all_files_5m and (not file_sets_5m or all_files_5m != file_sets_5m[0]):
+            file_sets_5m.append(all_files_5m)
+        if not file_sets_5m:
             return sym, []
+        before_ts = before_s[:19] if len(before_s) >= 16 else (f"{before_s[:10]} 00:00:00" if len(before_s) >= 10 else "")
         df = pd.DataFrame()
-        for bars_pat in pats:
-            src_sql = _source_sql(bars_pat, ("symbol", "trade_time"), union_by_name=True)
+        for fset in file_sets_5m:
+            sym_literals = ", ".join("'" + c.replace("'", "''") + "'" for c in cands)
+            sym_pre_where = f"(symbol IN ({sym_literals}) OR secid IN ({sym_literals}))"
+            src_sql = _files_source_sql(fset, ("symbol", "trade_time"), union_by_name=True, pre_where=sym_pre_where)
             con = _shared_duck_con()
+            params = []
+            where_extra = []
+            if start_date:
+                where_extra.append("AND substr(a.trade_time, 1, 10) >= ?")
+                params.append(start_date[:10])
+            if end_date:
+                where_extra.append("AND substr(a.trade_time, 1, 10) <= ?")
+                params.append(end_date[:10])
+            if before_ts:
+                where_extra.append("AND substr(a.trade_time, 1, 19) < ?")
+                params.append(before_ts)
             try:
                 df = con.execute(
                     f"""WITH all_sym AS (
@@ -1459,11 +1505,10 @@ def query_symbol_bars(
                                    COALESCE(adj_factor, 1.0) AS adj_factor,
                                    COALESCE(is_raw, false) AS is_raw
                             FROM {src_sql}
-                            WHERE symbol IN ({ph}) OR secid IN ({ph})
                         ),
                         latest AS (
                             SELECT symbol,
-                                   COALESCE(ARG_MAX(adj_factor, trade_time) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
+                                   COALESCE(MAX(adj_factor) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
                             FROM all_sym
                             GROUP BY symbol
                         )
@@ -1476,10 +1521,9 @@ def query_symbol_bars(
                         FROM all_sym a
                         JOIN latest l ON a.symbol = l.symbol
                         WHERE 1=1
-                          {"AND substr(a.trade_time, 1, 10) >= ?" if start_date else ""}
-                          {"AND substr(a.trade_time, 1, 10) <= ?" if end_date else ""}
+                          {" ".join(where_extra)}
                         ORDER BY a.trade_time ASC""",
-                    cands + cands + ([start_date[:10]] if start_date else []) + ([end_date[:10]] if end_date else []),
+                    params,
                 ).df()
             except Exception:
                 _reset_shared_duck_con()
@@ -1508,11 +1552,13 @@ def query_symbol_bars(
         if iv != "5m":
             from data_hub.manager import resample_bars_list
             bars = resample_bars_list(bars, iv)
+        if before_ts:
+            bars = [b for b in bars if str(b.get("time") or "")[:19] < before_ts]
         if limit and len(bars) > limit:
             bars = bars[-limit:]
         return name, bars
 
-    # Daily / Weekly / Monthly (with smart year-partition pruning when limit/start_date is set)
+    # Daily / Weekly / Monthly (with smart year-partition pruning when limit/start_date/end_date is set)
     ap = _bars_glob(store_dir)
     all_files = sorted(glob.glob(ap))
     if not all_files:
@@ -1520,6 +1566,7 @@ def query_symbol_bars(
     pruned_all = _prune_year_files(
         all_files,
         start_date=start_date,
+        end_date=eff_end,
         limit=(limit if iv == "1d" else 0),
         interval=iv,
     )
@@ -1529,19 +1576,33 @@ def query_symbol_bars(
         m_files = _prune_year_files(
             sorted(glob.glob(mp)),
             start_date=start_date,
+            end_date=eff_end,
             limit=(limit if iv == "1d" else 0),
             interval=iv,
         )
-        # Only try single-market fast path for CN_STOCK / US_STOCK / HK_STOCK;
-        # CN_ETF / CN_INDEX / GLOBAL scan all pruned files so cross-market legacy partitions stay seamless.
-        if m_files and market in ("CN_STOCK", "HK_STOCK"):
+        # Fast path: scan the symbol's own market partition first (avoids scanning 10M CN_STOCK rows for US/HK/ETF!)
+        if m_files and market in ("CN_STOCK", "HK_STOCK", "US_STOCK", "US_ETF", "CN_ETF", "CN_INDEX", "GLOBAL"):
             file_sets.append(m_files)
     file_sets.append(pruned_all)
 
+    before_day = before_s[:10] if len(before_s) >= 10 else ""
+    sym_literals = ", ".join("'" + c.replace("'", "''") + "'" for c in cands)
+    sym_pre_where = f"(symbol IN ({sym_literals}) OR secid IN ({sym_literals}))"
     df = pd.DataFrame()
     for fset in file_sets:
-        src_sql = _files_source_sql(fset, ("symbol", "trade_date"), union_by_name=True)
+        src_sql = _files_source_sql(fset, ("symbol", "trade_date"), union_by_name=True, pre_where=sym_pre_where)
         con = _shared_duck_con()
+        params = []
+        where_extra = []
+        if start_date:
+            where_extra.append("AND a.trade_date >= ?")
+            params.append(start_date[:10])
+        if end_date:
+            where_extra.append("AND a.trade_date <= ?")
+            params.append(end_date[:10])
+        if before_day:
+            where_extra.append("AND a.trade_date < ?")
+            params.append(before_day)
         try:
             df = con.execute(
                 f"""WITH all_sym AS (
@@ -1549,11 +1610,10 @@ def query_symbol_bars(
                                COALESCE(adj_factor, 1.0) AS adj_factor,
                                COALESCE(is_raw, false) AS is_raw
                         FROM {src_sql}
-                        WHERE symbol IN ({ph}) OR secid IN ({ph})
                     ),
                     latest AS (
                         SELECT symbol,
-                               COALESCE(ARG_MAX(adj_factor, trade_date) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
+                               COALESCE(MAX(adj_factor) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
                         FROM all_sym
                         GROUP BY symbol
                     )
@@ -1566,10 +1626,9 @@ def query_symbol_bars(
                     FROM all_sym a
                     JOIN latest l ON a.symbol = l.symbol
                     WHERE 1=1
-                      {"AND a.trade_date >= ?" if start_date else ""}
-                      {"AND a.trade_date <= ?" if end_date else ""}
+                      {" ".join(where_extra)}
                     ORDER BY a.trade_date ASC""",
-                cands + cands + ([start_date[:10]] if start_date else []) + ([end_date[:10]] if end_date else []),
+                params,
             ).df()
         except Exception:
             _reset_shared_duck_con()
@@ -1599,6 +1658,8 @@ def query_symbol_bars(
     if iv in ("1w", "1M"):
         from data_hub.manager import resample_bars_list
         bars = resample_bars_list(bars, iv)
+    if before_day:
+        bars = [b for b in bars if str(b.get("time") or "")[:10] < before_day]
     if limit and len(bars) > limit:
         bars = bars[-limit:]
     return name, bars
@@ -1669,7 +1730,7 @@ def query_multi_symbol_bars(
                 ),
                 latest AS (
                     SELECT symbol,
-                           COALESCE(ARG_MAX(adj_factor, trade_date) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
+                           COALESCE(MAX(adj_factor) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
                     FROM all_sym
                     GROUP BY symbol
                 )
@@ -1802,7 +1863,7 @@ def _load_intraday_panels_duckdb(
                 ),
                 latest AS (
                     SELECT symbol,
-                           COALESCE(ARG_MAX(adj_factor, trade_time) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
+                           COALESCE(MAX(adj_factor) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
                     FROM scoped GROUP BY symbol
                 )
                 SELECT a.trade_time, a.symbol, a.secid, a.name, a.market, a.industry,
@@ -1924,7 +1985,7 @@ def load_panels_duckdb(
                 ),
                 latest AS (
                     SELECT symbol,
-                           COALESCE(ARG_MAX(adj_factor, trade_date) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
+                           COALESCE(MAX(adj_factor) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
                     FROM scoped
                     GROUP BY symbol
                 )
@@ -2257,7 +2318,7 @@ def load_benchmark_duckdb(store_dir: str, benchmark: str, index_dates: pd.Dateti
                 ),
                 latest AS (
                     SELECT symbol,
-                           COALESCE(ARG_MAX(adj_factor, trade_date) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
+                           COALESCE(MAX(adj_factor) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
                     FROM all_sym GROUP BY symbol
                 )
                 SELECT a.trade_date,

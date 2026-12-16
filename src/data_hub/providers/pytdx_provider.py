@@ -130,10 +130,11 @@ class PytdxProvider(BaseDataProvider):
             return []
         tdx_mkt, code6, is_idx = tdx_info
         secid = to_eastmoney_secid(sym)
-        iv = "5m" if category == 0 else "1d"
+        iv = {0: "5m", 1: "15m", 2: "30m", 3: "60m"}.get(category, "1d")
+        is_intraday = category in (0, 1, 2, 3)
         sd_iso = start_date.isoformat() if start_date else "1990-01-01"
         ed_iso = end_date.isoformat() if end_date else "2099-12-31"
-        max_pages = 30 if category == 0 else 8
+        max_pages = 30 if is_intraday else 8
 
         raw_rows: list[dict[str, Any]] = []
         with _TDX_LOCK:
@@ -177,7 +178,7 @@ class PytdxProvider(BaseDataProvider):
         prev_c: float | None = None
         for r in raw_rows:
             dt_raw = r.get("datetime") or ""
-            dt_str = convert_tz_datetime_str(normalize_datetime_str(dt_raw), 8.0) if category == 0 else normalize_date_str(dt_raw)
+            dt_str = convert_tz_datetime_str(normalize_datetime_str(dt_raw), 8.0) if is_intraday else normalize_date_str(dt_raw)
             if not dt_str or dt_str in seen:
                 continue
             if dt_str[:10] < sd_iso or dt_str[:10] > ed_iso:
@@ -217,6 +218,45 @@ class PytdxProvider(BaseDataProvider):
             out = out[-limit:]
         return out
 
+    _XDXR_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+    def fetch_xdxr(self, symbol: str) -> list[dict[str, Any]]:
+        """TDX 除权除息 events (category 1 = dividend / bonus / rights). Cached 6h per symbol.
+
+        TDX serves RAW (不复权) OHLC only, so qfq/hfq must be derived from these events.
+        """
+        global _BEST_HOST
+        if not self.is_available():
+            return []
+        sym, _mkt, _ = canonicalize(symbol)
+        hit = self._XDXR_CACHE.get(sym)
+        if hit and time.monotonic() - hit[0] < 6 * 3600:
+            return hit[1]
+        info = to_pytdx_code(sym)
+        if not info or info[2]:  # unknown / index
+            return []
+        rows: list[dict[str, Any]] = []
+        with _TDX_LOCK:
+            hp = _pick_host()
+            if not hp:
+                return []
+            api = _TdxHq_API(heartbeat=False, auto_retry=False)
+            try:
+                if not api.connect(hp[0], hp[1], time_out=4.0):
+                    _BEST_HOST = None
+                    return []
+                rows = [dict(r) for r in (api.get_xdxr_info(info[0], info[1]) or [])]
+            except Exception:
+                _BEST_HOST = None
+                return []
+            finally:
+                try:
+                    api.disconnect()
+                except Exception:
+                    pass
+        self._XDXR_CACHE[sym] = (time.monotonic(), rows)
+        return rows
+
     def fetch_daily_bars(
         self,
         symbol: str,
@@ -237,7 +277,9 @@ class PytdxProvider(BaseDataProvider):
         limit: int = 0,
         **kwargs: Any,
     ) -> list[UnifiedBar]:
-        return self._fetch_bars_category(symbol, 0, start_date, end_date, limit=limit)
+        iv = str(kwargs.get("interval") or "5m").strip().lower()
+        category = {"5m": 0, "15m": 1, "30m": 2, "60m": 3, "1h": 3}.get(iv, 0)
+        return self._fetch_bars_category(symbol, category, start_date, end_date, limit=limit)
 
     def fetch_realtime_quotes(self, symbols: list[str], **kwargs: Any) -> dict[str, UnifiedQuote]:
         global _BEST_HOST

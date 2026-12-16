@@ -29,5 +29,5 @@ export const SparkLine = {
   `,
 }
 
-// KlineChart is code-split into ./kline_chart.js via defineAsyncComponent
+// All K-line rendering now uses the unified SuperChart engine (TradingViewWorkbench).
 

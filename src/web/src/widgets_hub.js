@@ -6,7 +6,7 @@ import { marketColorStore } from './quant/store.js'
 import { getEchartsSync, loadEcharts } from './echarts_loader.js'
 import { ensureDomainStyle } from './style_loader.js'
 
-const ProKlineV5 = defineAsyncComponent(() => import('./kline_drawing.js').then((m) => m.ProKlineV5))
+const SuperChart = defineAsyncComponent(() => import('./views/tradingview_workbench.js').then((m) => m.TradingViewWorkbench))
 const LightweightLiveChart = defineAsyncComponent(() => import('./kline_drawing.js').then((m) => m.LightweightLiveChart))
 
 const STAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>'
@@ -340,13 +340,23 @@ export function captureSvgElementToPng(svgEl, bg = '#ffffff') {
 export const BUILTIN_GALLERY_CATALOG = [
   // ── 1. Global Markets (全球盘面 · 3) ─────────────────────────────────────
   {
+    type: 'pro_kline',
+    title: '超级图表 K 线',
+    category: 'markets',
+    categoryLabel: '全球盘面',
+    scopes: ['dashboard', 'markets'],
+    defaultW: 16, defaultH: 14, minW: 8, minH: 9,
+    summary: '完整超级图表引擎：多周期/复权、指标与 Pine 策略、画线工具、事件标记，AI 可实时观察与操作',
+    thumbnail: makeSvgThumb('pro_kline'),
+  },
+  {
     type: 'watchlist_slot',
-    title: '图表与自选主图',
+    title: '自选与主图',
     category: 'markets',
     categoryLabel: '全球盘面',
     scopes: ['dashboard', 'markets'],
     defaultW: 16, defaultH: 12, minW: 8, minH: 8,
-    summary: '全球多资产实时 K 线、自选联动、均线布林量能与快讯事件打点',
+    summary: '自选列表 + 超级图表 K 线、自选联动、周期与画线同步',
     thumbnail: makeSvgThumb('pro_kline'),
   },
   {
@@ -361,12 +371,12 @@ export const BUILTIN_GALLERY_CATALOG = [
   },
   {
     type: 'sector_heatmap',
-    title: '全球行业与国家热力图',
+    title: '行业热力与广度',
     category: 'markets',
     categoryLabel: '全球盘面',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 10, minW: 6, minH: 7,
-    summary: '支持切换美股 GICS 11 行业、全球主要国家 ETF 与 A 股行业热力结构',
+    summary: '支持切换 A 股申万、美股 GICS 与全球 14 国热力矩阵与市场广度',
     thumbnail: makeSvgThumb('heatmap'),
   },
   // ── 2. Global Macro & Cross-Asset (宏观与跨资产 · 3) ─────────────────────
@@ -412,12 +422,12 @@ export const BUILTIN_GALLERY_CATALOG = [
   },
   {
     type: 'econ_calendar',
-    title: '全球宏观与财报日历',
+    title: '宏观与财报日历',
     category: 'macro',
     categoryLabel: '宏观跨资产',
     scopes: ['dashboard', 'markets'],
     defaultW: 10, defaultH: 11, minW: 6, minH: 6,
-    summary: 'Fed / ECB / BoJ 央行议息、CPI / 非农与自选财报日程、前值预期与倒计时',
+    summary: '焦点倒计时、全球宏观数据权重表、央行议息与重点财报日程',
     thumbnail: makeSvgThumb('factor'),
   },
   // ── 3. Risk, Fundamentals & Portfolio (风险、基本面与组合 · 3) ───────────
@@ -433,22 +443,22 @@ export const BUILTIN_GALLERY_CATALOG = [
   },
   {
     type: 'security_fundamentals',
-    title: '标的估值与财务快照',
+    title: '标的详情',
     category: 'risk',
     categoryLabel: '风险与组合',
     scopes: ['dashboard', 'markets'],
     defaultW: 8, defaultH: 11, minW: 6, minH: 6,
-    summary: '联动当前标的：市值、Forward P/E、EV/EBITDA、ROE、营收增速、52 周区间与披露',
+    summary: '标的 52 周区间、12 项核心估值盈利指标、PEG 与最新公告披露',
     thumbnail: makeSvgThumb('barcode'),
   },
   {
     type: 'portfolio_monitor',
-    title: '多币种持仓与敞口',
+    title: '持仓详情',
     category: 'risk',
     categoryLabel: '风险与组合',
     scopes: ['dashboard', 'markets'],
     defaultW: 10, defaultH: 11, minW: 6, minH: 6,
-    summary: '跨市场多币种组合市值、当日盈亏、资产类别与币种敞口及 AI 压力测试',
+    summary: '多币种净值与盈亏、Top3 集中度、资产与币种敞口及持仓贡献明细',
     thumbnail: makeSvgThumb('flow'),
   },
   // ── 4. Global Intelligence & Synthesis (全球情报与决策 · 3) ──────────────
@@ -563,18 +573,18 @@ export const SymbolPicker = {
       const el = rootRef.value
       if (!el) return
       const rect = el.getBoundingClientRect()
-      const popW = Math.min(368, Math.max(288, rect.width))
-      const popH = 310
+      const popW = Math.min(312, Math.max(264, Math.round(rect.width)))
+      const popH = 316
       let left = rect.left
       let originX = 'left'
-      if (left + popW > window.innerWidth - 8) {
-        left = Math.max(8, rect.right - popW)
+      if (left + popW > window.innerWidth - 10) {
+        left = Math.max(10, rect.right - popW)
         originX = 'right'
       }
-      let top = rect.bottom + 4
+      let top = rect.bottom + 5
       let originY = 'top'
-      if (top + popH > window.innerHeight - 8 && rect.top > popH + 12) {
-        top = Math.max(8, rect.top - popH - 4)
+      if (top + popH > window.innerHeight - 10 && rect.top > popH + 12) {
+        top = Math.max(10, rect.top - popH - 5)
         originY = 'bottom'
       }
       popOrigin.value = `${originY} ${originX}`
@@ -643,9 +653,17 @@ export const SymbolPicker = {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
         activeIdx.value = (activeIdx.value + 1) % list.length
+        nextTick(() => {
+          const cur = popRef.value && popRef.value.querySelector('.sp-pop-item.is-active')
+          if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' })
+        })
       } else if (e.key === 'ArrowUp') {
         e.preventDefault()
         activeIdx.value = (activeIdx.value - 1 + list.length) % list.length
+        nextTick(() => {
+          const cur = popRef.value && popRef.value.querySelector('.sp-pop-item.is-active')
+          if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' })
+        })
       } else if (e.key === 'Enter') {
         e.preventDefault()
         const target = list[activeIdx.value] || list[0]
@@ -725,7 +743,7 @@ export const SymbolPicker = {
 
       <teleport to="body">
         <aui-menu-pop :open="open" :origin="popOrigin" panel-class="sp-popover" :panel-style="popStyle" :stop-pointerdown="true">
-          <div ref="popRef">
+          <div ref="popRef" class="sp-pop-inner">
           <div v-if="query.trim()" class="sp-pop-body">
             <div class="sp-pop-sec">
               <span>搜索结果</span>
@@ -733,16 +751,17 @@ export const SymbolPicker = {
             </div>
             <div v-if="!searching && !hits.length" class="sp-pop-empty">未找到匹配标的</div>
             <div v-for="(it, idx) in hits" :key="'h-' + it.secid"
-                 class="sp-pop-item" :class="{ on: modelValue === it.secid || activeIdx === idx }"
+                 class="sp-pop-item" :class="{ on: modelValue === it.secid, 'is-active': activeIdx === idx }"
                  @mouseenter="activeIdx = idx" @click="onPick(it)">
-              <span class="ft-mono sp-code">{{ it.symbol || it.secid }}</span>
-              <span class="sp-name">{{ it.name }}</span>
+              <div class="sp-id">
+                <span class="sp-name">{{ it.name || it.symbol }}</span>
+                <span class="ft-mono sp-code">{{ it.symbol || it.secid }}</span>
+              </div>
               <span class="sp-mkt">{{ it.market || '' }}</span>
               <aui-star-button v-if="showWatchlistStar" btn-class="sp-wl-pill" :active="watchlistSet.has(it.secid)"
                                :title="watchlistSet.has(it.secid) ? '移出自选' : '加入自选'"
                                @click="onToggleStar(it)">
                 <span class="sp-wl-ico" v-html="watchlistSet.has(it.secid) ? STAR_FILL_SVG : STAR_SVG"></span>
-                <span>{{ watchlistSet.has(it.secid) ? '已选' : '自选' }}</span>
               </aui-star-button>
             </div>
           </div>
@@ -754,12 +773,14 @@ export const SymbolPicker = {
                 <span class="ft-mono">{{ watchlist.length }}</span>
               </div>
               <div v-for="(w, idx) in watchlist" :key="'w-' + w.secid"
-                   class="sp-pop-item" :class="{ on: modelValue === w.secid || activeIdx === idx }"
+                   class="sp-pop-item" :class="{ on: modelValue === w.secid, 'is-active': activeIdx === idx }"
                    @mouseenter="activeIdx = idx" @click="onPick(w)">
-                <span class="ft-mono sp-code">{{ w.symbol || w.secid }}</span>
-                <span class="sp-name">{{ w.name }}</span>
-                <span v-if="w.pct != null" class="ft-mono sp-pct" :style="{ color: w.pct >= 0 ? 'var(--up)' : 'var(--down)' }">
-                  {{ w.pct >= 0 ? '+' : '' }}{{ Number(w.pct).toFixed(2) }}%
+                <div class="sp-id">
+                  <span class="sp-name">{{ w.name || w.symbol }}</span>
+                  <span class="ft-mono sp-code">{{ w.symbol || w.secid }}</span>
+                </div>
+                <span v-if="w.pct != null" class="ft-mono sp-pct" :style="{ color: w.pct > 0 ? 'var(--up)' : (w.pct < 0 ? 'var(--down)' : 'var(--muted-foreground)') }">
+                  {{ w.pct > 0 ? '+' : '' }}{{ Number(w.pct).toFixed(2) }}%
                 </span>
                 <span v-else class="sp-mkt"></span>
                 <aui-star-button v-if="showWatchlistStar" btn-class="sp-wl-pill" :active="true" title="移出自选"
@@ -773,10 +794,12 @@ export const SymbolPicker = {
               <span>常用标的</span>
             </div>
             <div v-for="(p, pidx) in presetFallback" :key="'p-' + p.secid"
-                 class="sp-pop-item" :class="{ on: modelValue === p.secid || activeIdx === ((watchlist ? watchlist.length : 0) + pidx) }"
+                 class="sp-pop-item" :class="{ on: modelValue === p.secid, 'is-active': activeIdx === ((watchlist ? watchlist.length : 0) + pidx) }"
                  @mouseenter="activeIdx = (watchlist ? watchlist.length : 0) + pidx" @click="onPick(p)">
-              <span class="ft-mono sp-code">{{ p.symbol }}</span>
-              <span class="sp-name">{{ p.name }}</span>
+              <div class="sp-id">
+                <span class="sp-name">{{ p.name }}</span>
+                <span class="ft-mono sp-code">{{ p.symbol }}</span>
+              </div>
               <span class="sp-mkt">{{ p.market }}</span>
               <aui-star-button v-if="showWatchlistStar" btn-class="sp-wl-pill" :active="watchlistSet.has(p.secid)"
                                :title="watchlistSet.has(p.secid) ? '移出自选' : '加入自选'"
@@ -849,7 +872,7 @@ function harmonizeEchartsOption(rawOpt, dark, env = {}) {
   opt.animationDuration = 320
   opt.animationDurationUpdate = 180
   opt.textStyle = {
-    fontFamily: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif',
+    fontFamily: '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif',
     ...(opt.textStyle || {}),
     color: fg,
   }
@@ -1382,9 +1405,10 @@ const QUANT_FETCH_CACHE = new Map()
 const QUANT_INFLIGHT = new Map()
 
 export const QuantWidget = {
-  components: { 'o2-echarts': O2Echarts, 'symbol-picker': SymbolPicker, 'pro-kline-v5': ProKlineV5, 'lightweight-live-chart': LightweightLiveChart },
+  components: { 'o2-echarts': O2Echarts, 'symbol-picker': SymbolPicker, 'super-chart': SuperChart, 'lightweight-live-chart': LightweightLiveChart },
   props: {
     type: { type: String, required: true },
+    widgetId: { type: String, default: '' },
     config: { type: Object, default: () => ({}) },
     theme: { type: String, default: 'light' },
     sectors: { type: Array, default: () => [] },
@@ -1445,6 +1469,22 @@ export const QuantWidget = {
     let redlineTimer = 0
 
     const watchlistSet = computed(() => new Set((props.watchlist || []).map((w) => w.secid)))
+
+    const proKlineInitialIndicators = computed(() => {
+      const cfg = props.config || {}
+      if (Array.isArray(cfg.indicators) && cfg.indicators.length) return cfg.indicators
+      const hasExplicit = !!(cfg.overlays || cfg.showMa != null || cfg.showBoll != null || cfg.showVol != null || cfg.showMarkers != null)
+      if (!hasExplicit) return null
+      const ov = cfg.overlays || {}
+      const out = []
+      const showMa = cfg.showMa !== false && ov.ma5 !== false && ov.ma !== false
+      if (showMa) out.push({ type: 'ma', params: { length: 5 } }, { type: 'ma', params: { length: 20 } }, { type: 'ma', params: { length: 60 } })
+      if (ov.boll || cfg.showBoll) out.push({ type: 'boll' })
+      if (cfg.showVol !== false && ov.vol !== false) out.push({ type: 'vol' })
+      if (ov.macd) out.push({ type: 'macd' })
+      if (ov.rsi) out.push({ type: 'rsi' })
+      return out.length ? out : [{ type: 'vol' }]
+    })
 
     const klineOverlays = computed(() => {
       const ov = (props.config && props.config.overlays) || {}
@@ -2311,7 +2351,7 @@ export const QuantWidget = {
       }
 
       if (t === 'pro_kline') {
-        // Rendered natively via ProKlineV5 (lightweight-charts v5 multi-pane + drawing)
+        // Rendered natively by the unified SuperChart engine (TradingViewWorkbench)
         return null
       }
 
@@ -2805,7 +2845,7 @@ export const QuantWidget = {
               backgroundColor: isDark ? 'rgba(25,25,27,0.96)' : 'rgba(255,255,255,0.96)',
               borderColor: isDark ? 'rgba(237,237,237,0.12)' : 'rgba(23,23,23,0.10)',
               borderWidth: 1,
-              textStyle: { fontSize: 11.5, color: inkMain, fontFamily: 'SF Mono, JetBrains Mono, Consolas, sans-serif' },
+              textStyle: { fontSize: 11.5, color: inkMain, fontFamily: '"SF Mono", "JetBrains Mono", Consolas, "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif' },
             },
             radar: {
               shape: 'circle',
@@ -3019,7 +3059,7 @@ export const QuantWidget = {
       corrGroup, corrLimit, riskLimit, styleView, barcodeZoneFilter, divFilter, chokeMode, catalystFilter, ustRange,
       rawData, customRecord, customDescription, customLiveCode, customLiveStatusText, customLastError, liveRefreshing, refreshLiveCustom,
       computedOption, isCustomLightweight, watchlistSet, barcodeRows,
-      proKlineSummary, proKlineRedlines, klineOverlays, rebasedSummary, analogSummary, capitalFlowSummary, quadrantCounts, divRiskMeta, filteredDivergences, divWarnCount, expandedDivId, toggleDivExpand,
+      proKlineSummary, proKlineRedlines, klineOverlays, proKlineInitialIndicators, rebasedSummary, analogSummary, capitalFlowSummary, quadrantCounts, divRiskMeta, filteredDivergences, divWarnCount, expandedDivId, toggleDivExpand,
       breadthStats, commodityTiles, rateSpreadMetrics, catalystData, styleRankBoard, liveWidgetThumbStore,
       SYMBOL_PRESETS, REBASED_GROUPS, FORMULA_PRESETS, FACTOR_PACKS, CORR_GROUPS,
       STAR_SVG, STAR_FILL_SVG, REFRESH_SVG, FIT_SVG, DOWNLOAD_SVG, INSIGHT_SVG, SPARKLE_SVG,
@@ -3033,34 +3073,7 @@ export const QuantWidget = {
   },
   template: `
     <div ref="wrapRef" class="qw-wrap">
-      <div v-if="type === 'pro_kline'" class="qw-ctrl qw-ctrl-kline">
-        <symbol-picker
-          v-model="secid"
-          :label="(rawData && rawData.name) || secidName"
-          :watchlist="watchlist"
-          compact
-          width="116px"
-          @pick="onPickMainSymbol"
-          @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
-        />
-        <span v-if="proKlineSummary && boxW >= 320" class="pk-quote ft-mono">
-          <span class="pk-price">{{ fmtSmallPrice(proKlineSummary.price) }}</span>
-          <span class="pk-pct" :style="{ color: (proKlineSummary.pct || 0) >= 0 ? 'var(--up)' : 'var(--down)' }">{{ fmtPctTxt(proKlineSummary.pct) }}</span>
-        </span>
-        <span v-if="proKlineSummary && boxW >= 480" :class="['pk-rsi', 'ft-mono', proKlineSummary.stateCls]">{{ proKlineSummary.state }}</span>
-        <span class="o2-vsep"></span>
-        <div class="o2-text-tabs">
-          <button v-for="iv in ['5m','15m','60m','1d','1w','1M']" :key="iv" type="button" :class="['o2-text-tab', interval === iv ? 'on' : '']" @click="onSetInterval(iv)">{{ iv === '1M' ? '1M' : iv.toUpperCase() }}</button>
-        </div>
-        <div class="o2-text-tabs" style="margin-left:auto">
-          <button type="button" :class="['o2-text-tab', klineOverlays.boll ? 'on' : '']" @click="onToggleBoll">BOLL</button>
-          <button type="button" :class="['o2-text-tab', klineOverlays.vol ? 'on' : '']" @click="onToggleKlineOverlay('vol')">VOL</button>
-          <button type="button" :class="['o2-text-tab', klineOverlays.macd ? 'on' : '']" @click="onToggleKlineOverlay('macd')">MACD</button>
-          <button type="button" :class="['o2-text-tab', klineOverlays.rsi ? 'on' : '']" @click="onToggleKlineOverlay('rsi')">RSI</button>
-        </div>
-      </div>
-
-      <template v-else-if="type === 'rebased_compare'">
+      <template v-if="type === 'rebased_compare'">
         <div v-if="!headerLifted" class="qw-ctrl">
           <select class="qw-inline-sel" :value="rebasedGroup" @change="onSelectRebasedGroup($event.target.value)">
             <option v-for="g in REBASED_GROUPS" :key="g.id" :value="g.id">{{ g.label }}</option>
@@ -3651,18 +3664,17 @@ export const QuantWidget = {
         </template>
       </div>
 
-      <div v-else-if="type === 'pro_kline'" class="qw-chart-stage" style="padding:0">
-        <pro-kline-v5 ref="chartRef"
-                      :data="rawData"
-                      :theme="theme"
-                      :secid="secid"
-                      :interval="interval"
-                      :overlays="klineOverlays"
-                      :redlines="proKlineRedlines"
-                      :loading="loading"
-                      :want-snapshot="!liveWidgetThumbStore['pro_kline']"
-                      @snapshot="onAutoSnapshot"
-                      @pick-marker="(mk) => $emit('pick-marker', mk)" />
+      <div v-else-if="type === 'pro_kline'" class="qw-chart-stage qw-superchart-stage" style="padding:0;height:100%;min-height:0">
+        <super-chart
+          :instance-id="'widget_' + (widgetId || (config && config.customWidgetId) || 'prokline')"
+          embedded
+          :initial-secid="(config && config.secid) || secid"
+          :initial-symbol="(rawData && rawData.symbol) || (config && config.symbol) || secid"
+          :initial-name="(rawData && rawData.name) || secidName || (config && config.secidName) || ''"
+          :initial-interval="(config && config.interval) || interval"
+          :initial-adj="(config && config.adj) || 'qfq'"
+          :initial-indicators="proKlineInitialIndicators"
+          @snapshot="onAutoSnapshot" />
       </div>
 
       <div v-else class="qw-chart-stage" :style="isCustomLightweight ? { padding: 0 } : undefined">
@@ -4607,9 +4619,9 @@ export const WidgetConfigDrawer = {
             <div class="wcd-row">
               <span class="hint">数量</span>
               <div class="o2-text-tabs">
-                <button v-for="n in [{v:36,l:'全部'},{v:20,l:'Top 20'},{v:12,l:'Top 12'}]"
+                <button v-for="n in [{v:12,l:'Top 12'},{v:20,l:'Top 20'},{v:36,l:'全部'}]"
                         :key="n.v" type="button"
-                        :class="['o2-text-tab', (Number(cfg.limit) || 36) === n.v ? 'on' : '']"
+                        :class="['o2-text-tab', (Number(cfg.limit) || 12) === n.v ? 'on' : '']"
                         @click="patchCfg({ limit: n.v })">{{ n.l }}</button>
               </div>
             </div>
@@ -4624,7 +4636,7 @@ export const WidgetConfigDrawer = {
             </div>
             <div class="wcd-ind-grid cols-2">
               <button type="button" :class="['wcd-ind-btn', cfg.showSummary !== false ? 'on' : '']"
-                      @click="patchCfg({ showSummary: cfg.showSummary === false })">顶部汇总栏</button>
+                      @click="patchCfg({ showSummary: cfg.showSummary === false })">底部广度条</button>
             </div>
           </div>
         </template>
@@ -4725,10 +4737,12 @@ export const LazyChatVisual = {
     })
 
     const bodyHeight = computed(() => (
-      isLightweight.value
-      || (props.visual && props.visual.mode === 'cite_widget' && ['pro_kline', 'event_study'].includes(props.visual.widget_type))
-        ? '340px'
-        : '296px'
+      props.visual && props.visual.mode === 'cite_widget' && props.visual.widget_type === 'pro_kline'
+        ? '440px'
+        : (isLightweight.value
+          || (props.visual && props.visual.mode === 'cite_widget' && props.visual.widget_type === 'event_study')
+            ? '340px'
+            : '296px')
     ))
 
     function captureCurrent(pixelRatio = 1.5) {
@@ -5057,6 +5071,7 @@ export const LazyChatVisual = {
           <div v-else :style="{ height: bodyHeight, display: 'flex', flexDirection: 'column' }">
             <quant-widget ref="innerRef"
                           :type="visual.widget_type"
+                          :widget-id="visual.savedWidgetId || visual.id || ''"
                           :config="visual.config || {}"
                           :theme="theme"
                           :sectors="sectors"

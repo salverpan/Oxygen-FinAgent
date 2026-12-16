@@ -294,21 +294,21 @@ export function useDashboard(ctx) {
     // ── 12 Global Institutional Core Modules ──
     watchlist_slot: { type: 'watchlist_slot', badge: 'M', title: '图表与自选主图', defaultW: 16, defaultH: 12, minW: 8, minH: 8 },
     global_market_board: { type: 'global_market_board', badge: 'G', title: '全球多市场报价', defaultW: 8, defaultH: 12, minW: 6, minH: 6 },
-    sector_heatmap: { type: 'sector_heatmap', badge: 'H', title: '全球行业与国家热力图', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
+    sector_heatmap: { type: 'sector_heatmap', badge: 'H', title: '行业热力与广度', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
     macro_curve: { type: 'macro_curve', badge: 'Y', title: '主权收益率与外汇', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
     rebased_compare: { type: 'rebased_compare', badge: 'RB', title: '跨资产收益对比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
     formula_spread: { type: 'formula_spread', badge: 'FS', title: '比价与价差', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
     cross_asset_compare: { type: 'cross_asset_compare', badge: 'CA', title: '跨资产对比与比价', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-    econ_calendar: { type: 'econ_calendar', badge: 'EC', title: '全球宏观与财报日历', defaultW: 10, defaultH: 11, minW: 6, minH: 6 },
+    econ_calendar: { type: 'econ_calendar', badge: 'EC', title: '宏观与财报日历', defaultW: 10, defaultH: 11, minW: 6, minH: 6 },
     vol_credit_regime: { type: 'vol_credit_regime', badge: 'VR', title: '全球系统性风险', defaultW: 8, defaultH: 11, minW: 6, minH: 6 },
-    security_fundamentals: { type: 'security_fundamentals', badge: 'SF', title: '标的估值与财务快照', defaultW: 8, defaultH: 11, minW: 6, minH: 6 },
-    portfolio_monitor: { type: 'portfolio_monitor', badge: 'PF', title: '多币种持仓与敞口', defaultW: 10, defaultH: 11, minW: 6, minH: 6 },
+    security_fundamentals: { type: 'security_fundamentals', badge: 'SF', title: '标的详情', defaultW: 8, defaultH: 11, minW: 6, minH: 6 },
+    portfolio_monitor: { type: 'portfolio_monitor', badge: 'PF', title: '持仓详情', defaultW: 10, defaultH: 11, minW: 6, minH: 6 },
     live_wire: { type: 'live_wire', badge: 'N', title: '全球多语种快讯', defaultW: 14, defaultH: 11, minW: 7, minH: 6 },
     geo_odds: { type: 'geo_odds', badge: 'G', title: '全球事件预测赔率', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
     desk_note: { type: 'desk_note', badge: 'AI', title: 'AI 每日交易台简报', defaultW: 10, defaultH: 11, minW: 5, minH: 6 },
     custom_echarts: { type: 'custom_echarts', badge: 'AI', title: '自定义图表', defaultW: 12, defaultH: 10, minW: 4, minH: 5 },
     // ── Legacy aliases preserved for backward compatibility with saved user layouts ──
-    pro_kline: { type: 'pro_kline', badge: 'PK', title: '专业 K 线', defaultW: 16, defaultH: 14, minW: 8, minH: 9 },
+    pro_kline: { type: 'pro_kline', badge: 'K', title: '超级图表 K 线', defaultW: 16, defaultH: 14, minW: 8, minH: 9 },
     percentile_barcode: { type: 'percentile_barcode', badge: 'PB', title: '历史分位', defaultW: 12, defaultH: 12, minW: 6, minH: 7 },
     event_study: { type: 'event_study', badge: 'EF', title: '事件回测', defaultW: 12, defaultH: 12, minW: 7, minH: 8 },
     analog_finder: { type: 'analog_finder', badge: 'AN', title: '走势类比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
@@ -344,7 +344,7 @@ export function useDashboard(ctx) {
         widgets: [
           { id: 'w_watchlist_slot', type: 'watchlist_slot', title: '图表与自选主图', x: 0, y: 0, w: 16, h: 12, minW: 8, minH: 8, enabled: true, config: {} },
           { id: 'w_vol_credit', type: 'vol_credit_regime', title: '全球系统性风险', x: 16, y: 0, w: 8, h: 12, minW: 6, minH: 6, enabled: true, config: { mode: 'regime', defaultFilter: 'struct' } },
-          { id: 'w_econ_cal', type: 'econ_calendar', title: '全球宏观与财报日历', x: 0, y: 12, w: 10, h: 11, minW: 6, minH: 6, enabled: true, config: {} },
+          { id: 'w_econ_cal', type: 'econ_calendar', title: '宏观与财报日历', x: 0, y: 12, w: 10, h: 11, minW: 6, minH: 6, enabled: true, config: {} },
           { id: 'w_live_wire', type: 'live_wire', title: '全球多语种快讯', x: 10, y: 12, w: 14, h: 11, minW: 7, minH: 6, enabled: true, config: { limit: 24 } },
           { id: 'w_macro_curve', type: 'macro_curve', title: '主权收益率与外汇', x: 0, y: 23, w: 12, h: 10, minW: 6, minH: 7, enabled: true, config: {} },
           { id: 'w_desk_note', type: 'desk_note', title: 'AI 每日交易台简报', x: 12, y: 23, w: 12, h: 10, minW: 5, minH: 6, enabled: true, config: {} },
@@ -358,15 +358,15 @@ export function useDashboard(ctx) {
     kline_main: { type: 'kline_main', badge: 'K', title: 'K 线主图', defaultW: 16, defaultH: 13, minW: 8, minH: 8 },
     watchlist_slot: { type: 'watchlist_slot', badge: 'M', title: '图表与自选主图', defaultW: 16, defaultH: 12, minW: 8, minH: 8 },
     global_market_board: { type: 'global_market_board', badge: 'G', title: '全球多市场报价', defaultW: 8, defaultH: 13, minW: 6, minH: 6 },
-    sector_heatmap: { type: 'sector_heatmap', badge: 'H', title: '全球行业与国家热力图', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
+    sector_heatmap: { type: 'sector_heatmap', badge: 'H', title: '行业热力与广度', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
     macro_curve: { type: 'macro_curve', badge: 'Y', title: '主权收益率与外汇', defaultW: 12, defaultH: 10, minW: 6, minH: 7 },
     rebased_compare: { type: 'rebased_compare', badge: 'RB', title: '跨资产收益对比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
     formula_spread: { type: 'formula_spread', badge: 'FS', title: '比价与价差', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
     cross_asset_compare: { type: 'cross_asset_compare', badge: 'CA', title: '跨资产对比与比价', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
-    econ_calendar: { type: 'econ_calendar', badge: 'EC', title: '全球宏观与财报日历', defaultW: 10, defaultH: 11, minW: 6, minH: 6 },
+    econ_calendar: { type: 'econ_calendar', badge: 'EC', title: '宏观与财报日历', defaultW: 10, defaultH: 11, minW: 6, minH: 6 },
     vol_credit_regime: { type: 'vol_credit_regime', badge: 'VR', title: '全球系统性风险', defaultW: 8, defaultH: 11, minW: 6, minH: 6 },
-    security_fundamentals: { type: 'security_fundamentals', badge: 'SF', title: '标的估值与财务快照', defaultW: 8, defaultH: 11, minW: 6, minH: 6 },
-    portfolio_monitor: { type: 'portfolio_monitor', badge: 'PF', title: '多币种持仓与敞口', defaultW: 10, defaultH: 11, minW: 6, minH: 6 },
+    security_fundamentals: { type: 'security_fundamentals', badge: 'SF', title: '标的详情', defaultW: 8, defaultH: 11, minW: 6, minH: 6 },
+    portfolio_monitor: { type: 'portfolio_monitor', badge: 'PF', title: '持仓详情', defaultW: 10, defaultH: 11, minW: 6, minH: 6 },
     live_wire: { type: 'live_wire', badge: 'N', title: '全球多语种快讯', defaultW: 14, defaultH: 11, minW: 7, minH: 6 },
     geo_odds: { type: 'geo_odds', badge: 'G', title: '全球事件预测赔率', defaultW: 8, defaultH: 10, minW: 5, minH: 6 },
     desk_note: { type: 'desk_note', badge: 'AI', title: 'AI 每日交易台简报', defaultW: 10, defaultH: 11, minW: 5, minH: 6 },
@@ -383,7 +383,7 @@ export function useDashboard(ctx) {
     movers_gainers: { type: 'movers_gainers', badge: '▲', title: '领涨榜', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
     movers_losers: { type: 'movers_losers', badge: '▼', title: '领跌榜', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
     movers_active: { type: 'movers_active', badge: '⚡', title: '成交活跃', defaultW: 8, defaultH: 11, minW: 5, minH: 6 },
-    pro_kline: { type: 'pro_kline', badge: 'PK', title: '专业 K 线', defaultW: 16, defaultH: 14, minW: 8, minH: 9 },
+    pro_kline: { type: 'pro_kline', badge: 'K', title: '超级图表 K 线', defaultW: 16, defaultH: 14, minW: 8, minH: 9 },
     percentile_barcode: { type: 'percentile_barcode', badge: 'PB', title: '历史分位', defaultW: 12, defaultH: 12, minW: 6, minH: 7 },
     event_study: { type: 'event_study', badge: 'EF', title: '事件回测', defaultW: 12, defaultH: 12, minW: 7, minH: 8 },
     analog_finder: { type: 'analog_finder', badge: 'AN', title: '走势类比', defaultW: 12, defaultH: 11, minW: 6, minH: 7 },
@@ -416,8 +416,8 @@ export function useDashboard(ctx) {
         widgets: [
           { id: 'mw_kline_main', type: 'kline_main', title: 'K 线主图', x: 0, y: 0, w: 16, h: 13, minW: 8, minH: 8, enabled: true, config: {} },
           { id: 'mw_global_board', type: 'global_market_board', title: '全球多市场报价', x: 16, y: 0, w: 8, h: 13, minW: 6, minH: 6, enabled: true, config: { board: 'indices' } },
-          { id: 'mw_heatmap', type: 'sector_heatmap', title: '全球行业与国家热力图', x: 0, y: 13, w: 12, h: 10, minW: 6, minH: 7, enabled: true, config: {} },
-          { id: 'mw_fundamentals', type: 'security_fundamentals', title: '标的估值与财务快照', x: 12, y: 13, w: 12, h: 10, minW: 6, minH: 6, enabled: true, config: {} },
+          { id: 'mw_heatmap', type: 'sector_heatmap', title: '行业热力与广度', x: 0, y: 13, w: 12, h: 10, minW: 6, minH: 7, enabled: true, config: {} },
+          { id: 'mw_fundamentals', type: 'security_fundamentals', title: '标的详情', x: 12, y: 13, w: 12, h: 10, minW: 6, minH: 6, enabled: true, config: {} },
         ],
       },
       {
@@ -426,7 +426,7 @@ export function useDashboard(ctx) {
         widgets: [
           { id: 'mw_rebased', type: 'rebased_compare', title: '跨资产收益对比', x: 0, y: 0, w: 12, h: 11, minW: 6, minH: 7, enabled: true, config: { group: 'global_idx', rebasedLimit: 90 } },
           { id: 'mw_spread', type: 'formula_spread', title: '比价与价差', x: 12, y: 0, w: 12, h: 11, minW: 6, minH: 7, enabled: true, config: { preset: 'gold_oil' } },
-          { id: 'mw_portfolio', type: 'portfolio_monitor', title: '多币种持仓与敞口', x: 0, y: 11, w: 10, h: 11, minW: 6, minH: 6, enabled: true, config: {} },
+          { id: 'mw_portfolio', type: 'portfolio_monitor', title: '持仓详情', x: 0, y: 11, w: 10, h: 11, minW: 6, minH: 6, enabled: true, config: {} },
           { id: 'mw_macro_2', type: 'macro_curve', title: '主权收益率与外汇', x: 10, y: 11, w: 14, h: 11, minW: 6, minH: 7, enabled: true, config: {} },
         ],
       },
@@ -986,6 +986,7 @@ export function useDashboard(ctx) {
       ],
     }
     marketLayout.value.workspaces.push(ws)
+    ctx.dashMarketsMode.value = true
     marketLayout.value.activeWorkspace = id
     mktMaximizedId.value = ''
     if (!ctx.mktKlineData.value) ctx.loadMarketKline(ctx.mktSelectedSecid.value, false)
@@ -1054,7 +1055,23 @@ export function useDashboard(ctx) {
     '全球大宗商品看板': '大宗商品',
     'AI 数据源状态': '数据源',
     '主图 K 线': '主图 K 线',
-    '板块热力': '板块热力图',
+    '板块热力': '行业热力与广度',
+    '板块热力图': '行业热力与广度',
+    '全球行业与国家热力图': '行业热力与广度',
+    '标的估值与财务快照': '标的详情',
+    '全球宏观与财报日历': '宏观与财报日历',
+    '多币种持仓与敞口': '持仓详情',
+  }
+
+  const SELF_HOSTED_WIDGET_TYPES = new Set([
+    'sector_heatmap',
+    'security_fundamentals',
+    'econ_calendar',
+    'portfolio_monitor',
+  ])
+
+  function isSelfHostedWidget(w) {
+    return !!(w && SELF_HOSTED_WIDGET_TYPES.has(w.type))
   }
 
   function displayWidgetTitle(w) {
@@ -1888,15 +1905,16 @@ export function useDashboard(ctx) {
   }
 
   function econCalendarFiltered(w) {
-    const filter = (w && w.config && w.config.calFilter) || 'all'
+    const filter = (w && w.config && w.config.calFilter) || 'macro'
     const raw = (ctx.econCalendar && ctx.econCalendar.events) || []
     const nowSec = Math.floor(Date.now() / 1000) - 7200
     const list = raw.filter((ev) => {
       if (!ev) return false
-      if (filter === 'high' && ev.impact !== 'high') return false
-      if (filter === 'cb' && ev.category !== 'central_bank') return false
-      if (filter === 'earnings' && ev.category !== 'earnings') return false
-      return true
+      if (filter === 'earnings') return ev.category === 'earnings'
+      if (filter === 'high') return ev.impact === 'high' && ev.category !== 'earnings'
+      if (filter === 'cb') return ev.category === 'central_bank'
+      // 'macro' / 'all': macro & central bank events
+      return ev.category !== 'earnings'
     })
     // Prioritize upcoming & recent events
     const upcoming = list.filter((e) => (e.ts || 0) >= nowSec)
@@ -2054,6 +2072,7 @@ export function useDashboard(ctx) {
     customWidgets,
     activeWorkspaceObj,
     displayWidgetTitle,
+    isSelfHostedWidget,
     onUpdateWidgetConfig,
     activeDashboardWidgets,
     newsAlive,

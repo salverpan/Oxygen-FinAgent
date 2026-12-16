@@ -495,10 +495,128 @@ def _calc_indicators(bars: list[dict]) -> dict:
         "ma5": _ma(5),
         "ma20": _ma(20),
         "ma60": _ma(60),
+        "ma120": _ma(120),
+        "ma250": _ma(250),
         "rsi14": rsi14,
         "macd": macd_list,
         "boll": boll_list,
     }
+
+
+_PINYIN_VOL_UNIT = {
+    "eastmoney": "lot", "tencent": "lot", "ext:tushare": "lot",
+    "sina": "share", "yahoo": "share", "baostock": "share", "pytdx": "share",
+    "stooq": "share", "nasdaq": "share",
+    "coingecko": "unit", "binance": "unit", "okx": "unit", "cbr": "unit",
+}
+
+
+def _kline_volume_unit(source: str, secid: str) -> str:
+    base = str(source or "").split("+")[-1].strip().lower()
+    if base in _PINYIN_VOL_UNIT:
+        return _PINYIN_VOL_UNIT[base]
+    return "share" if secid else "share"
+
+
+def _kline_last_bar_closed(last_time: str) -> bool:
+    """Conservative closure flag: only bars dated before today are confirmed closed."""
+    s = str(last_time or "").strip()[:10]
+    if not s:
+        return False
+    try:
+        d = datetime.date.fromisoformat(s)
+    except ValueError:
+        return False
+    return d < datetime.date.today()
+
+
+def _kline_gap_quality(bars: list[dict], iv: str) -> tuple[list[dict], int, str]:
+    if iv not in ("1d", "1w", "1M") or len(bars) < 2:
+        return [], 0, "not_checked_intraday" if iv not in ("1d", "1w", "1M") else "insufficient_bars"
+    dates: list[datetime.date] = []
+    for b in bars:
+        s = str(b.get("time") or "")[:10]
+        try:
+            dates.append(datetime.date.fromisoformat(s))
+        except ValueError:
+            continue
+    dates = sorted(set(dates))
+    gaps: list[dict] = []
+    missing_est = 0
+    for a, c in zip(dates, dates[1:]):
+        delta = (c - a).days
+        if delta <= 1:
+            continue
+        # Count weekdays strictly between the two bars as a missing-bar heuristic
+        expected = 0
+        if iv in ("1d", "1w", "1M"):
+            cur = a + datetime.timedelta(days=1)
+            while cur < c:
+                if cur.weekday() < 5:
+                    expected += 1
+                cur += datetime.timedelta(days=1)
+        if iv == "1d" and expected > 0:
+            gaps.append({"from": a.isoformat(), "to": c.isoformat(), "missing_bars_est": expected})
+            missing_est += expected
+        elif iv in ("1w", "1M") and delta > (10 if iv == "1w" else 45):
+            gaps.append({"from": a.isoformat(), "to": c.isoformat(), "missing_bars_est": max(1, expected)})
+            missing_est += max(1, expected)
+    return gaps[:50], missing_est, "weekday_heuristic"
+
+
+def _enrich_kline_quality(data: dict, requested_adj: str = "qfq") -> dict:
+    if not isinstance(data, dict):
+        return data
+    bars = data.get("bars") or []
+    iv = str(data.get("interval") or "1d").strip()
+    src = str(data.get("source") or "")
+    adj_actual = str(data.get("adj_actual") or requested_adj or "qfq")
+    adj_method = str(data.get("adj_method") or "")
+    applicable = adj_actual not in ("n/a", "not_applicable", "")
+    if not applicable and not adj_method:
+        adj_method = "not_applicable"
+    secid = str(data.get("secid") or "")
+    unit = _kline_volume_unit(src, secid)
+    last_time = str(bars[-1].get("time") or "") if bars else ""
+    last_closed = _kline_last_bar_closed(last_time) if bars else False
+    gaps, missing_est, gap_policy = _kline_gap_quality(bars, iv)
+    attempts = data.get("provider_attempts") if isinstance(data.get("provider_attempts"), list) else []
+    sources = [p for p in src.split("+") if p]
+    dq = {
+        "source": src,
+        "sources": sources,
+        "provider_attempts": attempts,
+        "fallback_used": bool(data.get("fallback_used")) or (len(attempts) > 1 and any(not a.get("ok") for a in attempts[:-1])),
+        "bar_count": len(bars),
+        "first_bar_time": str(bars[0].get("time") or "") if bars else "",
+        "last_bar_time": last_time,
+        "gaps": gaps,
+        "gap_count": len(gaps),
+        "missing_bars_est": missing_est,
+        "gap_policy": gap_policy,
+        "adjustment": {
+            "requested": requested_adj,
+            "actual": adj_actual,
+            "method": adj_method,
+            "applicable": applicable,
+        },
+        "volume_unit": unit,
+        "volume_scale_to_share": 100 if unit == "lot" else 1,
+        "last_bar_closed": last_closed,
+        "last_bar_status": "confirmed_closed" if last_closed else "forming_or_unconfirmed",
+        "as_of": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+    }
+    data["data_quality"] = dq
+    data["volume_unit"] = unit
+    data["adj_applicable"] = applicable
+    data["last_bar_closed"] = last_closed
+    if not applicable:
+        data["adj"] = "none"
+    elif adj_actual in ("qfq", "hfq", "none"):
+        data["adj"] = adj_actual
+    else:
+        data["adj"] = requested_adj
+    return data
 
 
 def _resample_bars(bars: list[dict], iv: str) -> list[dict]:
@@ -907,12 +1025,12 @@ class MarketStore:
             raise ValueError("缺少标的代码 secid")
         now = int(time.time())
         with self._lock, self.con() as c:
-            max_ord = c.execute("SELECT COALESCE(MAX(sort_order), 0) FROM watchlist").fetchone()[0]
+            min_ord = c.execute("SELECT COALESCE(MIN(sort_order), 0) FROM watchlist").fetchone()[0]
             c.execute(
                 """INSERT INTO watchlist (secid, symbol, name, market_group, sort_order, added_at)
                    VALUES (?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(secid) DO UPDATE SET symbol=excluded.symbol, name=excluded.name""",
-                (s, (symbol or s).strip(), (name or symbol or s).strip(), market_group or "custom", int(max_ord) + 1, now),
+                   ON CONFLICT(secid) DO UPDATE SET symbol=excluded.symbol, name=excluded.name, sort_order=excluded.sort_order""",
+                (s, (symbol or s).strip(), (name or symbol or s).strip(), market_group or "custom", int(min_ord) - 1, now),
             )
         return self.list_watchlist()
 
@@ -2374,11 +2492,20 @@ class MarketManager:
             bull = sum(1 for e in day_evs if e["sentiment"] == "bullish")
             bear = sum(1 for e in day_evs if e["sentiment"] == "bearish")
             if bull > bear:
-                color, pos = "#10b981", "belowBar"
+                pos = "belowBar"
             elif bear > bull:
-                color, pos = "#ef4444", "aboveBar"
+                pos = "aboveBar"
             else:
-                color, pos = "#3b82f6", "aboveBar"
+                pos = "aboveBar"
+            # Marker colour reflects event importance (highest impact wins):
+            # important (impact >= 4) red, general (2-3) yellow, ordinary (0-1) black.
+            imp_max = max(int(e.get("impact") or 0) for e in day_evs)
+            if imp_max >= 4:
+                importance, color = "important", "#ef4444"
+            elif imp_max >= 2:
+                importance, color = "general", "#f59e0b"
+            else:
+                importance, color = "normal", "#111827"
             cnt = len(day_evs)
             markers.append({
                 "time": bk,
@@ -2386,9 +2513,11 @@ class MarketManager:
                 "color": color,
                 "shape": "circle",
                 "size": 1,
-                "text": str(cnt) if cnt > 1 else "",
+                "text": "讯",
                 "news_id": day_evs[0]["id"],
                 "count": cnt,
+                "impact_max": imp_max,
+                "importance": importance,
                 "anomaly": bk in anomaly_keys,
                 "events": day_evs[:6],
             })
@@ -2465,6 +2594,7 @@ class MarketManager:
         force: bool = False,
         include_news: bool = True,
         adj: str = "qfq",
+        before: str = "",
     ) -> dict:
         raw_sid = (secid or "").strip()
         if not raw_sid:
@@ -2474,6 +2604,58 @@ class MarketManager:
         lim = max(10, min(2500, int(limit or 160)))
         iv = (interval or "1d").strip()
         adj_norm = (adj or "qfq").strip().lower()
+        before_s = (before or "").strip()
+
+        # Backward historical cursor page (left-scroll lazy loading): read straight from local Parquet/DataHub
+        if before_s:
+            mode = str(self.cfg.data.get("market_source_mode") or "auto").strip().lower()
+            self.hub_mgr.set_proxy(self.resolve_proxy())
+            hub_res = self.data_hub.get_bars(
+                csym or sid,
+                interval=iv,
+                adj=adj_norm,
+                before=before_s,
+                limit=lim,
+                prefer_local=True,
+                auto_fetch=True,
+                persist=False,
+                mode=mode,
+            )
+            bars = hub_res.get("bars") or []
+            source = str(hub_res.get("source") or "local_warehouse")
+            has_more = bool(hub_res.get("has_more"))
+            resolved_name = (self._meta_map.get(sid) or {}).get("name") or hub_res.get("name") or name or csym or sid
+            if not bars and iv in ("1d", "1w", "1M"):
+                lbars, lnm, lsrc = self._kline_local_quant_store(sid, iv, lim + 200)
+                if lbars:
+                    cut = [b for b in lbars if str(b.get("time") or "")[:10] < before_s[:10]]
+                    has_more = len(cut) > lim
+                    bars = cut[-lim:]
+                    source = lsrc
+                    if not name and lnm:
+                        resolved_name = (self._meta_map.get(sid) or {}).get("name") or lnm
+            out_before = {
+                "ok": True,
+                "secid": sid,
+                "symbol": csym or sid,
+                "name": resolved_name,
+                "interval": iv,
+                "adj": adj_norm,
+                "adj_actual": hub_res.get("adj_actual") or adj_norm,
+                "adj_method": hub_res.get("adj_method") or "warehouse",
+                "source": source,
+                "before": before_s,
+                "has_more": has_more,
+                "bars": bars,
+                "indicators": {},
+                "markers": [],
+                "news_events": [],
+            }
+            if hub_res.get("provider_attempts"):
+                out_before["provider_attempts"] = hub_res.get("provider_attempts")
+                out_before["fallback_used"] = hub_res.get("fallback_used", False)
+            return _enrich_kline_quality(out_before, adj_norm)
+
         ck = f"kline:{sid}:{iv}:{adj_norm}:{lim}"
         data = None if force else self.store.cache_get(ck)
         if not data and not force:
@@ -2504,18 +2686,19 @@ class MarketManager:
                         threading.Thread(target=_bg_refresh_kline, daemon=True, name=f"o2-kl-swr-{sid[:12]}").start()
         if not data:
             bars: list[dict] = []
-            resolved_name = name or (self._meta_map.get(sid) or {}).get("name") or csym or sid
+            resolved_name = (self._meta_map.get(sid) or {}).get("name") or name or csym or sid
             source = ""
+            has_more = True
             mode = str(self.cfg.data.get("market_source_mode") or "auto").strip().lower()
             self.hub_mgr.set_proxy(self.resolve_proxy())
 
-            # Primary: Unified DataHub (local Parquet+DuckDB if fresh -> multi-source free + optional external failover)
+            # Primary: Unified DataHub (local Parquet+DuckDB if fresh -> multi-source free + cold/hot merge)
             hub_res = self.data_hub.get_bars(
                 csym or sid,
                 interval=iv,
                 adj=adj_norm,
                 limit=lim,
-                prefer_local=not force,
+                prefer_local=True,
                 auto_fetch=True,
                 persist=False,
                 mode=mode,
@@ -2523,6 +2706,8 @@ class MarketManager:
             if hub_res.get("ok") and hub_res.get("bars"):
                 bars = hub_res["bars"]
                 source = str(hub_res.get("source") or "data_hub")
+                if "has_more" in hub_res:
+                    has_more = bool(hub_res["has_more"])
                 if not name and hub_res.get("name"):
                     resolved_name = (self._meta_map.get(sid) or {}).get("name") or hub_res["name"]
 
@@ -2532,21 +2717,25 @@ class MarketManager:
                 if lbars:
                     bars = lbars
                     source = lsrc
+                    has_more = len(lbars) >= lim
                     if not name and lnm:
                         resolved_name = (self._meta_map.get(sid) or {}).get("name") or lnm
             if not bars:
                 if sid.startswith("CBR."):
                     bars, cname, source = self._kline_cbr(sid, lim)
+                    has_more = False
                     if not name and cname:
                         resolved_name = cname
                 elif sid.startswith("CG."):
                     bars, cname, source = self._kline_coingecko(sid[3:], lim)
+                    has_more = False
                     if not name and cname:
                         resolved_name = cname
                 else:
                     cand_bars, nm_p, src_p = self._kline_em_fallback(sid, iv, lim)
                     if cand_bars:
                         bars, source = cand_bars, src_p
+                        has_more = len(cand_bars) >= lim
                         if not name and nm_p:
                             resolved_name = (self._meta_map.get(sid) or {}).get("name") or nm_p
 
@@ -2569,13 +2758,21 @@ class MarketManager:
                     "name": resolved_name,
                     "interval": iv,
                     "adj": adj_norm,
+                    "adj_actual": hub_res.get("adj_actual") or adj_norm,
+                    "adj_method": hub_res.get("adj_method") or "warehouse",
                     "source": source,
+                    "has_more": has_more,
                     "price": last_b["close"],
                     "chg": chg,
                     "pct": pct,
                     "bars": bars,
                     "indicators": ind,
                 }
+                if hub_res.get("provider_attempts"):
+                    data["provider_attempts"] = hub_res.get("provider_attempts")
+                    data["fallback_used"] = hub_res.get("fallback_used", False)
+                if hub_res.get("has_more") is not None:
+                    data["has_more"] = bool(hub_res.get("has_more"))
                 ttl = 45 if iv in ("5m", "15m", "30m", "60m") else 120
                 self.store.cache_set(ck, data, ttl=ttl)
                 if iv == "1d" and source and source not in ("本地统一数据库", "local_warehouse"):
@@ -2583,6 +2780,13 @@ class MarketManager:
                     mkt_store = cmkt or ("CN_STOCK" if _is_cn_secid(sid) else "GLOBAL")
                     self.store.save_bars(sid, sym_store, resolved_name, mkt_store, "1d", bars, source)
 
+        if "has_more" not in data:
+            data = {**data, "has_more": True}
+        data = _enrich_kline_quality(dict(data), adj_norm)
+        # Prefer authoritative instrument name over stale caller-provided label
+        known_nm = (self._meta_map.get(sid) or {}).get("name")
+        if known_nm:
+            data["name"] = known_nm
         if not include_news:
             return {**data, "markers": [], "news_events": []}
         markers, events = self._news_markers_for_bars(sid, data.get("name") or name or sid, data.get("bars") or [])

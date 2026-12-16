@@ -35,7 +35,19 @@ EM_HEADERS = {
 }
 
 
+def _adj_to_fqt(adj: Any, default: int = 1) -> int:
+    s = str(adj or "").strip().lower()
+    if s in ("none", "raw"):
+        return 0
+    if s == "hfq":
+        return 2
+    if s == "qfq":
+        return 1
+    return default
+
+
 class EastMoneyProvider(BaseDataProvider):
+    native_adj = True
     name = "eastmoney"
     label = "东方财富 (内置免费)"
     is_builtin = True
@@ -69,7 +81,8 @@ class EastMoneyProvider(BaseDataProvider):
             return []
         beg = start_date.strftime("%Y%m%d") if start_date else "19900101"
         end = end_date.strftime("%Y%m%d") if end_date else "20991231"
-        lmt = max(limit, 1200) if klt == 5 else max(limit, 5000)
+        is_intraday = klt in (5, 15, 30, 60)
+        lmt = max(limit, 1200) if klt == 5 else (max(limit, 2000) if is_intraday else max(limit, 5000))
         qs = urllib.parse.urlencode({
             "secid": secid,
             "fields1": "f1,f2,f3,f4,f5,f6",
@@ -85,14 +98,14 @@ class EastMoneyProvider(BaseDataProvider):
         data = (d or {}).get("data") or {}
         klines = data.get("klines") or []
         nm = str(data.get("name") or sym)
-        iv = "5m" if klt == 5 else "1d"
+        iv = {5: "5m", 15: "15m", 30: "30m", 60: "60m"}.get(klt, "1d")
         is_raw = (fqt == 0)
         out: list[UnifiedBar] = []
         for line in klines:
             parts = str(line).split(",")
             if len(parts) < 6:
                 continue
-            dt_str = convert_tz_datetime_str(normalize_datetime_str(parts[0]), 8.0) if klt == 5 else normalize_date_str(parts[0])
+            dt_str = convert_tz_datetime_str(normalize_datetime_str(parts[0]), 8.0) if is_intraday else normalize_date_str(parts[0])
             if not dt_str:
                 continue
             if start_date and dt_str[:10] < start_date.isoformat():
@@ -142,6 +155,7 @@ class EastMoneyProvider(BaseDataProvider):
         fqt: int = 1,
         **kwargs: Any,
     ) -> list[UnifiedBar]:
+        fqt = _adj_to_fqt(kwargs.get("adj"), fqt)
         return self._fetch_kline(symbol, 101, start_date, end_date, limit=limit, fqt=fqt)
 
     def fetch_5m_bars(
@@ -154,7 +168,10 @@ class EastMoneyProvider(BaseDataProvider):
         fqt: int = 1,
         **kwargs: Any,
     ) -> list[UnifiedBar]:
-        return self._fetch_kline(symbol, 5, start_date, end_date, limit=limit, fqt=fqt)
+        fqt = _adj_to_fqt(kwargs.get("adj"), fqt)
+        iv = str(kwargs.get("interval") or "5m").strip().lower()
+        klt = {"5m": 5, "15m": 15, "30m": 30, "60m": 60, "1h": 60}.get(iv, 5)
+        return self._fetch_kline(symbol, klt, start_date, end_date, limit=limit, fqt=fqt)
 
     def fetch_realtime_quotes(self, symbols: list[str], **kwargs: Any) -> dict[str, UnifiedQuote]:
         out: dict[str, UnifiedQuote] = {}

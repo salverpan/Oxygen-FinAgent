@@ -48,12 +48,12 @@ import { useAppBoot } from './composables/use_app_boot.js'
 
 // Lazy-loaded heavy domain views & visualization components (ESM code-split chunks)
 const DashboardView = defineAsyncComponent(() => import('./views/dashboard_view.js').then((m) => m.DashboardView))
+const TradingViewWorkbench = defineAsyncComponent(() => import('./views/tradingview_workbench.js').then((m) => m.TradingViewWorkbench))
 const GlobalCardBody = defineAsyncComponent(() => import('./views/global_cards.js').then((m) => m.GlobalCardBody))
 const NewsView = defineAsyncComponent(() => import('./views/news_view.js').then((m) => m.NewsView))
 const DocsView = defineAsyncComponent(() => import('./views/docs_view.js').then((m) => m.DocsView))
 const SettingsView = defineAsyncComponent(() => import('./views/settings_view.js').then((m) => m.SettingsView))
 
-const KlineChart = defineAsyncComponent(() => import('./kline_chart.js').then((m) => m.KlineChart))
 const SectorTreemap = defineAsyncComponent(() => import('./components/sector_treemap.js').then((m) => m.SectorTreemap))
 const YieldChart = defineAsyncComponent(() => import('./components/yield_chart.js').then((m) => m.YieldChart))
 const EntityNetworkGraph = defineAsyncComponent(() => import('./components/entity_network_graph.js').then((m) => m.EntityNetworkGraph))
@@ -75,6 +75,7 @@ const App = {
       <div class="pane-stage">
         <chat-view v-show="tab === 'ask'" />
         <browser-view v-if="tab === 'browser'" />
+        <tradingview-workbench v-if="tradingViewAlive" v-show="tab === 'tradingview'" />
         <dashboard-view v-if="dashboardAlive" v-show="tab === 'dashboard'" />
         <backtest-lab
           v-if="backtestAlive"
@@ -150,6 +151,7 @@ app.component('app-shell-nav', AppShellNav)
 app.component('chat-view', ChatView)
 app.component('browser-view', BrowserView)
 app.component('dashboard-view', DashboardView)
+app.component('tradingview-workbench', TradingViewWorkbench)
 app.component('global-card-body', GlobalCardBody)
 app.component('news-view', NewsView)
 app.component('docs-view', DocsView)
@@ -160,7 +162,6 @@ app.component('dashboard-modals', DashboardModals)
 // Shared widgets & visualizations
 app.component('o2-empty', O2Empty)
 app.component('spark-line', SparkLine)
-app.component('kline-chart', KlineChart)
 app.component('sector-treemap', SectorTreemap)
 app.component('yield-chart', YieldChart)
 app.component('entity-network-graph', EntityNetworkGraph)
