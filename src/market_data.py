@@ -1049,31 +1049,58 @@ class MarketStore:
             c.execute("UPDATE watchlist SET sort_order=? WHERE secid=?", (int(min_ord) - 1, s))
         return self.list_watchlist()
 
+    SHARED_DRAWING_INTERVAL = "all"
+
     @staticmethod
     def _norm_drawing_interval(interval: str) -> str:
         iv = str(interval or "1d").strip()
-        return iv if iv in ("1d", "1w", "1M", "60m", "15m", "5m") else "1d"
+        return iv if iv in ("1d", "1w", "1M", "60m", "30m", "15m", "5m") else "1d"
+
+    @staticmethod
+    def _parse_drawings_json(raw: str) -> list[dict]:
+        try:
+            data = json.loads(raw or "[]")
+            return [d for d in data if isinstance(d, dict)] if isinstance(data, list) else []
+        except ValueError:
+            return []
 
     def get_drawings(self, secid: str, interval: str = "1d") -> list[dict]:
+        """Return symbol-level drawings shared by every timeframe.
+
+        Drawings keep absolute time anchors; the frontend maps them onto the active
+        interval's bars. Legacy per-interval rows are merged once and migrated to the
+        canonical shared bucket so older drawings remain visible on all timeframes.
+        """
         s = str(secid or "").strip()
         if not s:
             return []
-        iv = self._norm_drawing_interval(interval)
         with self.con() as c:
-            row = c.execute(
-                "SELECT drawings_json FROM kline_drawings WHERE secid=? AND interval=?",
-                (s, iv),
-            ).fetchone()
-            if not row:
+            rows = c.execute(
+                "SELECT interval, drawings_json, updated_at FROM kline_drawings WHERE secid=?",
+                (s,),
+            ).fetchall()
+            if not rows:
                 return []
-            try:
-                data = json.loads(row["drawings_json"] or "[]")
-                return data if isinstance(data, list) else []
-            except ValueError:
-                return []
+            shared = next((r for r in rows if str(r["interval"] or "") == self.SHARED_DRAWING_INTERVAL), None)
+            if shared is not None:
+                return self._parse_drawings_json(shared["drawings_json"])
+            # Read-only merge of legacy per-interval buckets; migration is persisted on the next save.
+            parsed_rows: list[tuple[int, str, list[dict]]] = []
+            for r in rows:
+                data = self._parse_drawings_json(r["drawings_json"])
+                if data:
+                    parsed_rows.append((int(r["updated_at"] or 0), str(r["interval"] or "1d"), data))
+            parsed_rows.sort(key=lambda x: x[0])
+            merged: dict[str, dict] = {}
+            for _upd, iv, data in parsed_rows:
+                for idx, d in enumerate(data):
+                    did = str(d.get("id") or "").strip()
+                    key = did or f"legacy_{iv}_{idx}_{json.dumps(d, sort_keys=True, ensure_ascii=False)}"
+                    merged[key] = d
+            return list(merged.values())
 
     def list_drawing_intervals(self, secid: str) -> dict[str, int]:
-        """Return {interval: count} for all intervals of secid that have at least one drawing."""
+        """Return {interval: count} for compatibility; shared drawings report bucket 'all'."""
         s = str(secid or "").strip()
         if not s:
             return {}
@@ -1084,19 +1111,15 @@ class MarketStore:
                 (s,),
             ).fetchall()
             for r in rows:
-                try:
-                    data = json.loads(r["drawings_json"] or "[]")
-                    if isinstance(data, list) and data:
-                        out[str(r["interval"] or "1d")] = len(data)
-                except ValueError:
-                    continue
+                data = self._parse_drawings_json(r["drawings_json"])
+                if data:
+                    out[str(r["interval"] or "1d")] = len(data)
         return out
 
     def save_drawings(self, secid: str, drawings: list[dict], interval: str = "1d") -> list[dict]:
         s = str(secid or "").strip()
         if not s:
             raise ValueError("缺少标的代码 secid")
-        iv = self._norm_drawing_interval(interval)
         clean = [d for d in (drawings or []) if isinstance(d, dict) and d.get("kind") and isinstance(d.get("points"), list)][:200]
         raw = json.dumps(clean, ensure_ascii=False)
         now = int(time.time())
@@ -1106,7 +1129,11 @@ class MarketStore:
                    VALUES (?, ?, ?, ?)
                    ON CONFLICT(secid, interval) DO UPDATE SET
                    drawings_json=excluded.drawings_json, updated_at=excluded.updated_at""",
-                (s, iv, raw, now),
+                (s, self.SHARED_DRAWING_INTERVAL, raw, now),
+            )
+            c.execute(
+                "DELETE FROM kline_drawings WHERE secid=? AND interval<>?",
+                (s, self.SHARED_DRAWING_INTERVAL),
             )
         return clean
 
@@ -1114,13 +1141,12 @@ class MarketStore:
         s = str(secid or "").strip()
         if not s:
             return []
-        iv = self._norm_drawing_interval(interval)
         own = str(owner or "").strip()
         if own:
-            cur = self.get_drawings(s, iv)
+            cur = self.get_drawings(s)
             kept = [d for d in cur if str(d.get("owner") or "") != own]
-            return self.save_drawings(s, kept, iv)
-        return self.save_drawings(s, [], iv)
+            return self.save_drawings(s, kept)
+        return self.save_drawings(s, [])
 
 
 def compute_kline_pivots(bars: list[dict], window: int = 4, max_pivots: int = 10) -> dict:

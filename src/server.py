@@ -2836,7 +2836,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True, "secid": "", "interval": interval, "drawings": []})
         try:
             items = STATE.market.store.get_drawings(secid, interval=interval)
-            return self._json({"ok": True, "secid": secid, "interval": interval, "drawings": items})
+            return self._json({"ok": True, "secid": secid, "interval": interval, "scope": "symbol", "drawings": items})
         except Exception as e:
             return self._err(str(e))
 
@@ -2856,7 +2856,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(drawings, list):
                     return self._err("drawings 必须是数组")
                 items = STATE.market.store.save_drawings(secid, drawings, interval=interval)
-            return self._json({"ok": True, "secid": secid, "interval": interval, "drawings": items})
+            return self._json({"ok": True, "secid": secid, "interval": interval, "scope": "symbol", "drawings": items})
         except Exception as e:
             return self._err(str(e))
 

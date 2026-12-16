@@ -27,6 +27,7 @@ import {
   INDICATOR_CATALOG, PINE_TEMPLATES,
   computeIndicatorInstance,
   normalizeO2Bars, alignOverlayBarsToPrimary, o2DrawingsToCanvas, canvasDrawingsToO2, indDisplayTitle,
+  timeToBarIdx, parseChartTimeMs,
 } from './tradingview_engine.js'
 import {
   PINE_ENGINE_INFO, executePineScriptAsync, getPineResultFast, getPineFallbackResult,
@@ -132,9 +133,11 @@ export const TradingViewWorkbench = {
     let fundGen = 0
     let searchTimer = 0
     let saveDrawTimer = 0
+    let pendingDrawingSave = null
     let clockTimer = 0
     let ro = null
     let busUnsub = null
+    let drawingFlusherUnsub = null
     let unregisterBridge = null
     let portalHost = null
     let editingTextId = null
@@ -347,12 +350,19 @@ export const TradingViewWorkbench = {
       const sid = String(secid || st.secid || '').trim()
       if (!sid) return
       const gen = ++klineGen
+      const prevSecid = st.secid
       st.secid = sid
+      if (prevSecid && prevSecid !== sid) {
+        st.drawings = []
+        st.selectedDrawingId = null
+        updateDrawingCountsAndHud()
+      }
       if (opts.symbol) st.symbol = opts.symbol
       if (opts.name) st.name = opts.name
       st.loadingBars = true
       st.errorMsg = ''
       syncLoadingBadge()
+      const pendingSave = flushPendingDrawingSave()
 
       try {
         const qs = new URLSearchParams({
@@ -421,6 +431,12 @@ export const TradingViewWorkbench = {
         syncScaleButtons()
         renderTopSymbol()
         renderWatchlistAndDetail()
+        const cachedDrawings = klineDrawingBus.getSymbolCached(sid)
+        if (Array.isArray(cachedDrawings)) {
+          st.drawings = o2DrawingsToCanvas(cachedDrawings, st.bars)
+          updateDrawingCountsAndHud()
+        }
+        try { await pendingSave } catch (_e) {}
         loadDrawingsFromApi(sid, st.interval)
         if (!opts.skipFund) loadFundamentalsFromApi(sid, !!opts.force)
         renderStrategyPanel()
@@ -456,8 +472,14 @@ export const TradingViewWorkbench = {
           st.viewStart += added
           st.viewEnd += added
           for (const d of st.drawings) {
-            if (d.p1) d.p1.idx += added
-            if (d.p2) d.p2.idx += added
+            if (d.p1) {
+              d.p1.idx += added
+              if (d.p1.anchorIdx != null) d.p1.anchorIdx += added
+            }
+            if (d.p2) {
+              d.p2.idx += added
+              if (d.p2.anchorIdx != null) d.p2.anchorIdx += added
+            }
           }
           for (const cmp of st.compares) {
             if (cmp.rawBars && cmp.rawBars.length) cmp.bars = alignOverlayBarsToPrimary(st.bars, cmp.rawBars)
@@ -513,10 +535,23 @@ export const TradingViewWorkbench = {
         if (secid !== st.secid || interval !== st.interval) return
         const rawList = (d && d.ok && Array.isArray(d.drawings)) ? d.drawings : []
         st.drawings = o2DrawingsToCanvas(rawList, st.bars)
+        klineDrawingBus.notifyDrawingsChanged(secid, interval, rawList, sourceId)
         updateDrawingCountsAndHud()
         renderChart()
         notifyState(true)
       } catch (_e) {}
+    }
+
+    function flushPendingDrawingSave() {
+      if (saveDrawTimer) { clearTimeout(saveDrawTimer); saveDrawTimer = 0 }
+      const job = pendingDrawingSave
+      pendingDrawingSave = null
+      if (!job) return Promise.resolve()
+      return fetch('/api/market/drawings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(job),
+      }).then(() => notifyState(true)).catch(() => {})
     }
 
     function scheduleSaveDrawings() {
@@ -525,14 +560,13 @@ export const TradingViewWorkbench = {
       const payload = canvasDrawingsToO2(st.drawings, st.bars)
       klineDrawingBus.notifyDrawingsChanged(sid, iv, payload, sourceId)
       notifyState()
-      // note: payload marks user-owned / edited drawings so backend can expose user_modified
+      // note: payload marks user-owned / edited drawings so backend can expose user_modified;
+      // drawings are stored per symbol and re-anchored by absolute time on every interval.
+      pendingDrawingSave = { secid: sid, interval: iv, drawings: payload }
       clearTimeout(saveDrawTimer)
       saveDrawTimer = setTimeout(() => {
-        fetch('/api/market/drawings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ secid: sid, interval: iv, drawings: payload }),
-        }).then(() => notifyState(true)).catch(() => {})
+        saveDrawTimer = 0
+        flushPendingDrawingSave()
       }, 320)
     }
 
@@ -907,12 +941,11 @@ export const TradingViewWorkbench = {
       // Real O2 Event Markers (from /api/market/kline markers)
       layout.eventHitboxes = []
       if (st.showMarkers && st.markers.length) {
-        const timeToIdxMap = new Map()
-        bars.forEach((b, i) => { timeToIdxMap.set(b.time, i); timeToIdxMap.set(b.time.slice(0, 10), i) })
         const seenIdx = new Set()
         for (const mk of st.markers) {
           const mt = String(mk.time || '').trim()
-          const bIdx = timeToIdxMap.has(mt) ? timeToIdxMap.get(mt) : timeToIdxMap.get(mt.slice(0, 10))
+          if (!mt || !Number.isFinite(parseChartTimeMs(mt))) continue
+          const bIdx = timeToBarIdx(mt, bars)
           if (bIdx == null || bIdx < loIdx || bIdx > hiIdx || seenIdx.has(bIdx)) continue
           seenIdx.add(bIdx)
           const ex = idxToX(bIdx + 0.5, layout), ey = mainPane.top + mainPane.height - 15
@@ -2338,8 +2371,13 @@ export const TradingViewWorkbench = {
         volume: roundNum(b.volume, 2), closed: isBarClosed(i),
       })
       const drawings = (st.drawings || []).map((d) => {
-        const p1Out = d.p1 ? { time: barTimeAtIdx(d.p1.idx), price: roundNum(d.p1.price), index: roundNum(d.p1.idx, 2) } : null
-        const p2Out = d.p2 ? { time: barTimeAtIdx(d.p2.idx), price: roundNum(d.p2.price), index: roundNum(d.p2.idx, 2) } : null
+        const pointTime = (p) => {
+          if (!p) return ''
+          if (p.time && p.anchorIdx != null && Math.round(Number(p.idx)) === Math.round(Number(p.anchorIdx))) return String(p.time)
+          return barTimeAtIdx(p.idx)
+        }
+        const p1Out = d.p1 ? { time: pointTime(d.p1), price: roundNum(d.p1.price), index: roundNum(d.p1.idx, 2) } : null
+        const p2Out = d.p2 ? { time: pointTime(d.p2), price: roundNum(d.p2.price), index: roundNum(d.p2.idx, 2) } : null
         const ptsOut = []
         if (p1Out) ptsOut.push({ time: p1Out.time, price: p1Out.price })
         if (p2Out) ptsOut.push({ time: p2Out.time, price: p2Out.price })
@@ -3366,12 +3404,13 @@ export const TradingViewWorkbench = {
       // Cross-view drawing bus sync (receives AI drawings from Chat live!)
       busUnsub = klineDrawingBus.subscribe((ev) => {
         if (ev.sourceId === sourceId) return
-        if (ev.secid === st.secid && ev.interval === st.interval && st.bars.length) {
+        if (ev.secid === st.secid && st.bars.length) {
           st.drawings = o2DrawingsToCanvas(ev.drawings, st.bars)
           lastExternalDrawingSyncAt = Date.now()
           updateDrawingCountsAndHud(); renderChart(); notifyState(true)
         }
       })
+      drawingFlusherUnsub = klineDrawingBus.registerFlusher(flushPendingDrawingSave)
 
       // Clock
       const tickClock = () => {
@@ -3451,6 +3490,7 @@ export const TradingViewWorkbench = {
       if (unregisterBridge) { unregisterBridge(); unregisterBridge = null }
       if (ro) { ro.disconnect(); ro = null }
       if (busUnsub) { busUnsub(); busUnsub = null }
+      if (drawingFlusherUnsub) { drawingFlusherUnsub(); drawingFlusherUnsub = null }
       if (portalHost) { portalHost.remove(); portalHost = null }
       clearInterval(clockTimer)
       clearTimeout(searchTimer)

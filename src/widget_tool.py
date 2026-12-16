@@ -51,7 +51,7 @@ PROMPT = """## SuperChart Control Bridge & Visualization (`chart_control` / `ren
   - *Dashboards & updates*: Use `mode="topic_board"` (3-6 `board_widgets`) for thematic boards; edit/refresh existing widgets via `manage_widget(action="list"|"get")` then `update`/`refresh` instead of duplicating. Dashboard users can also add the built-in complete SuperChart K-line module (`widget_type="pro_kline"`).
 - **Minimalist Guardrails**:
   - Use concise noun-only `title`s (2-8 Chinese chars / 2-5 English words; no colons, conclusions, or subtitles). Never repeat card title in `option.title`, never hardcode loud/rainbow colors (use terminal palette), avoid `graphic` text overlays or unnecessary `dataZoom`; keep <=4 lines or <=12 bars. Put rationale in prose, never dump raw JSON/code.
-  - K-line drawings (`kline_draw`): fetch exact `{time, price}` pivots via `market_query(action="kline")` first; keep <=4 shapes (2-3 recommended). For trade setups, draw 1 `long-position`/`short-position` + <=1 structural line (NEVER add duplicate entry/target/stop horizontal lines). Drawing `text` must be short noun labels only (no prices, sentences, or parentheses). Drawings persist in the shared store and sync live to the active SuperChart and any open `pro_kline` card.
+  - K-line drawings (`kline_draw`): fetch exact `{time, price}` pivots via `market_query(action="kline")` first; keep <=4 shapes (2-3 recommended). For trade setups, draw 1 `long-position`/`short-position` + <=1 structural line (NEVER add duplicate entry/target/stop horizontal lines). Drawing `text` must be short noun labels only (no prices, sentences, or parentheses). Drawings are stored per symbol with absolute time anchors and are shared across ALL timeframes (5m/15m/30m/60m/1d/1w/1M) — use full `YYYY-MM-DD HH:MM:SS` timestamps for intraday anchors so they stay aligned on other intervals. Drawings persist in the shared store and sync live to the active SuperChart and any open `pro_kline` card.
   - **Chart self-check workflow (required)**: For any chart inspection/analysis/drawing task, run `chart_control(action="state")` -> `kline_draw(action="list")` -> `kline_draw(add|replace|update)` -> `chart_control(action="state")` in order. `state` returns `visible_bars` (full OHLCV + `closed` for every visible bar), `recent_bars` (full OHLCV), `data_quality` (source/fallback attempts/gaps/adjustment/volume unit/last_bar_closed), and authoritative `drawings` merged from the `kline_draw` store with `rendered` / `drawing_receipt` / `user_modified` flags. Only quote price levels that exist in the current retrieved bars/visible_bars; never invent data or tool limits; say uncertain when data is insufficient.
   - `kline_draw` validates anchor dates/prices against retrieved bars: dates must exist in the data range, anchor prices must be inside that day's [low, high] unless `points[].projected=true` is explicitly set, and horizontal lines may omit date. Use `kline_draw(action="update", id=..., patch={...})` to change one drawing without replacing the whole set."""
 
@@ -205,12 +205,12 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "kline_draw",
-            "description": "Inspect, add, update, replace, or clear technical annotations (trend lines, horizontal lines, long/short positions, fib, text...) on the SuperChart K-line engine. Shared store syncs live to the active SuperChart and state.drawings merges this store with rendered receipt. Fetch exact {time, price} pivots via market_query(action='kline') first. Anchors are validated against retrieved bars: dates must be in data range and prices must lie inside that day's [low, high] unless points[].projected=true; horizontal-line may omit date.",
+            "description": "Inspect, add, update, replace, or clear technical annotations (trend lines, horizontal lines, long/short positions, fib, text...) on the SuperChart K-line engine. Drawings are stored per symbol (absolute time anchors) and shared across ALL timeframes — a drawing made on 5m appears aligned on 15m/60m/1d/1w/1M and vice versa. Shared store syncs live to the active SuperChart and state.drawings merges this store with rendered receipt. Fetch exact {time, price} pivots via market_query(action='kline') first. Anchors are validated against retrieved bars: dates/timestamps must exist in data range and prices must lie inside the matching bar/day [low, high] unless points[].projected=true; intraday anchors use YYYY-MM-DD HH:MM:SS; horizontal-line may omit date.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "secid": {"type": "string", "description": "e.g. 1.600519, 0.399300, 105.NVDA, 101.GC00Y"},
-                    "interval": {"type": "string", "enum": ["1d", "1w", "1M"], "description": "Default 1d"},
+                    "interval": {"type": "string", "enum": ["5m", "15m", "30m", "60m", "1d", "1w", "1M"], "description": "Timeframe used to validate anchor bars. Default 1d. Drawings are stored per symbol and shared across all timeframes, so drawings made on 5m also appear on 1d/1w/1M and vice versa."},
                     "action": {
                         "type": "string",
                         "enum": ["list", "add", "replace", "update", "clear"],
@@ -249,7 +249,7 @@ TOOLS = [
                                     "items": {
                                         "type": "object",
                                         "properties": {
-                                            "time": {"type": "string", "description": "YYYY-MM-DD; optional/empty only for horizontal-line/horizontal-ray"},
+                                            "time": {"type": "string", "description": "YYYY-MM-DD for 1d/1w/1M; exact bar timestamp YYYY-MM-DD HH:MM:SS for intraday (5m/15m/30m/60m); optional/empty only for horizontal-line/horizontal-ray"},
                                             "price": {"type": "number"},
                                             "projected": {"type": "boolean", "description": "Explicitly mark a projected price that is outside that day's [low, high]; otherwise anchor prices are strictly validated against the bar range"},
                                         },
@@ -1319,6 +1319,7 @@ def _merge_store_drawings_into_state(payload: dict, market_mgr) -> None:
     front_receipt = payload.get("drawing_receipt") if isinstance(payload.get("drawing_receipt"), dict) else {}
     payload["drawing_receipt"] = {
         "store": "kline_drawings",
+        "scope": "symbol",
         "store_count": len(stored),
         "ai_count": sum(1 for d in merged if d.get("owner") == "ai"),
         "user_count": sum(1 for d in merged if d.get("owner") != "ai"),
@@ -1413,11 +1414,82 @@ def kline_draw_action_label(args: dict, lang: str = "zh") -> str:
 
 def _shift_iso_date(date_str: str, days: int) -> str:
     import datetime as _dt
+    s = str(date_str or "").strip()
     try:
-        d = _dt.date.fromisoformat(str(date_str)[:10])
-        return (d + _dt.timedelta(days=int(days))).isoformat()
+        d = _dt.date.fromisoformat(s[:10])
+        shifted = (d + _dt.timedelta(days=int(days))).isoformat()
+        return shifted + s[10:] if len(s) > 10 else shifted
     except Exception:
-        return str(date_str)[:10]
+        return s[:10]
+
+
+def _normalize_drawing_time_value(t_raw, allow_empty: bool = False) -> str | None:
+    """Normalize drawing anchor time to YYYY-MM-DD or YYYY-MM-DD HH:MM:SS.
+
+    Accepts date-only strings, intraday timestamps, ISO strings, Unix seconds/milliseconds,
+    and lightweight-charts BusinessDay objects. Returns None for invalid input.
+    """
+    import datetime as _dt
+    if t_raw is None or t_raw == "":
+        return "" if allow_empty else None
+    if isinstance(t_raw, bool):
+        return None
+    if isinstance(t_raw, (int, float)):
+        try:
+            ts = float(t_raw)
+            if abs(ts) > 1e11:
+                ts /= 1000.0
+            dt = _dt.datetime.fromtimestamp(ts, tz=_dt.timezone.utc)
+            if dt.hour == 0 and dt.minute == 0 and dt.second == 0:
+                return dt.strftime("%Y-%m-%d")
+            return dt.strftime("%Y-%m-%d %H:%M:%S")
+        except Exception:
+            return None
+    if isinstance(t_raw, dict) and {"year", "month", "day"} <= set(t_raw.keys()):
+        try:
+            hh = int(t_raw.get("hour") or 0)
+            mm = int(t_raw.get("minute") or 0)
+            ss = int(t_raw.get("second") or 0)
+            base = f"{int(t_raw['year']):04d}-{int(t_raw['month']):02d}-{int(t_raw['day']):02d}"
+            if hh == 0 and mm == 0 and ss == 0 and not any(k in t_raw for k in ("hour", "minute", "second")):
+                return base
+            return f"{base} {hh:02d}:{mm:02d}:{ss:02d}"
+        except Exception:
+            return None
+    s = str(t_raw).strip()
+    if not s:
+        return "" if allow_empty else None
+    m = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$", s)
+    if not m:
+        return None
+    try:
+        yy, mo, dd = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        base = f"{yy:04d}-{mo:02d}-{dd:02d}"
+        if m.group(4) is None:
+            return base
+        hh, mm, ss = int(m.group(4)), int(m.group(5)), int(m.group(6) or 0)
+        if not (0 <= hh <= 23 and 0 <= mm <= 59 and 0 <= ss <= 59):
+            return None
+        return f"{base} {hh:02d}:{mm:02d}:{ss:02d}"
+    except Exception:
+        return None
+
+
+def _drawing_time_ms(t_str: str) -> int | None:
+    import datetime as _dt
+    s = str(t_str or "").strip()
+    if not s:
+        return None
+    try:
+        if len(s) >= 19:
+            dt = _dt.datetime.strptime(s[:19], "%Y-%m-%d %H:%M:%S")
+        elif len(s) >= 16:
+            dt = _dt.datetime.strptime(s[:16], "%Y-%m-%d %H:%M")
+        else:
+            dt = _dt.datetime.strptime(s[:10], "%Y-%m-%d")
+        return int(dt.replace(tzinfo=_dt.timezone.utc).timestamp() * 1000)
+    except Exception:
+        return None
 
 
 def _days_between(d1: str, d2: str) -> int:
@@ -1448,7 +1520,7 @@ def _normalize_ai_drawings(raw_list: list, interval: str = "1d") -> tuple[list[d
     out: list[dict] = []
     errs: list[str] = []
     base_ts = int(time.time() * 1000)
-    iv_default_days = {"1d": 14, "1w": 70, "1M": 240}.get(str(interval or "1d"), 14)
+    iv_default_days = {"5m": 1, "15m": 1, "30m": 1, "60m": 1, "1d": 14, "1w": 70, "1M": 240}.get(str(interval or "1d"), 14)
 
     # Disallow prose/text-wall & vertical-line clutter from AI (kept available for user manual drawing)
     _AI_DISALLOWED_KINDS = {"text", "callout", "vertical-line", "price-label"}
@@ -1506,23 +1578,16 @@ def _normalize_ai_drawings(raw_list: list, interval: str = "1d") -> tuple[list[d
                 bad_pt = True
                 break
             allow_no_date = kind in ("horizontal-line", "horizontal-ray")
-            if isinstance(t_raw, (int, float)) and not isinstance(t_raw, bool):
-                t_val = int(t_raw)
-            else:
-                ts = str(t_raw or "").strip()[:10]
-                if not ts and allow_no_date:
-                    t_val = ""
-                elif re.match(r"^\d{4}-\d{2}-\d{2}$", ts):
-                    t_val = ts
-                else:
-                    bad_pt = True
-                    break
+            t_val = _normalize_drawing_time_value(t_raw, allow_empty=allow_no_date)
+            if t_val is None:
+                bad_pt = True
+                break
             pt_out = {"time": t_val, "price": price_f}
             if item_projected or p.get("projected") is True:
                 pt_out["projected"] = True
             pts.append(pt_out)
         if bad_pt or len(pts) < need_pts:
-            errs.append(f"第 {idx+1} 条 ({kind}) 存在无效的 time(YYYY-MM-DD) 或 price 数值（水平线可省略日期）")
+            errs.append(f"第 {idx+1} 条 ({kind}) 存在无效的 time(YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS) 或 price 数值（水平线可省略日期）")
             continue
 
         # Dedup horizontal lines whose price duplicates the position box's entry / target / stop
@@ -1563,18 +1628,22 @@ def _normalize_ai_drawings(raw_list: list, interval: str = "1d") -> tuple[list[d
                     explicit_hold = None
             fallback_days = explicit_hold if explicit_hold is not None else iv_default_days
 
-            # Respect explicit planned exit date (points[1].time) or explicit holdDays;
-            # only fall back to interval-aware default when start == end (0-width).
-            if len(pts) >= 2 and isinstance(pts[0]["time"], str) and isinstance(pts[1]["time"], str):
-                span = _days_between(pts[0]["time"], pts[1]["time"])
-                if span >= 2:
+            # Respect explicit planned exit timestamp (including intraday targets) or explicit holdDays;
+            # only fall back to interval-aware default when start == end / no positive span.
+            right_t = ""
+            if len(pts) >= 2 and isinstance(pts[0].get("time"), str) and isinstance(pts[1].get("time"), str):
+                t0_ms = _drawing_time_ms(pts[0]["time"])
+                t1_ms = _drawing_time_ms(pts[1]["time"])
+                if pts[1]["time"] and t0_ms is not None and t1_ms is not None and t1_ms > t0_ms:
                     right_t = pts[1]["time"]
-                else:
-                    right_t = _shift_iso_date(pts[0]["time"], fallback_days)
-            elif isinstance(p0["time"], str):
-                right_t = _shift_iso_date(p0["time"], fallback_days)
-            else:
-                right_t = int(p0["time"]) + fallback_days * 86400
+            if not right_t:
+                if isinstance(p0.get("time"), str):
+                    right_t = _shift_iso_date(p0["time"], fallback_days) if p0["time"] else ""
+                elif isinstance(p0.get("time"), (int, float)):
+                    base_ms = int(float(p0["time"]))
+                    if abs(base_ms) < 1e11:
+                        base_ms *= 1000
+                    right_t = _normalize_drawing_time_value(base_ms + fallback_days * 86400 * 1000, allow_empty=True) or ""
 
             # Compute accurate profitLevel & stopLevel from targetPrice / stopPrice
             tgt_raw = item.get("targetPrice")
@@ -1660,15 +1729,21 @@ def _fmt_drawing_time(t_raw) -> str:
     import datetime as _dt
     if isinstance(t_raw, (int, float)) and not isinstance(t_raw, bool):
         try:
-            dt = _dt.datetime.fromtimestamp(int(t_raw), tz=_dt.timezone.utc)
+            ts = float(t_raw)
+            if abs(ts) > 1e11:
+                ts /= 1000.0
+            dt = _dt.datetime.fromtimestamp(ts, tz=_dt.timezone.utc)
             if dt.hour == 0 and dt.minute == 0 and dt.second == 0:
                 return dt.strftime("%Y-%m-%d")
-            return dt.strftime("%Y-%m-%d %H:%M")
+            return dt.strftime("%Y-%m-%d %H:%M:%S") if dt.second else dt.strftime("%Y-%m-%d %H:%M")
         except Exception:
             return str(t_raw)
     if isinstance(t_raw, dict) and {"year", "month", "day"} <= set(t_raw.keys()):
         try:
-            return f"{int(t_raw['year']):04d}-{int(t_raw['month']):02d}-{int(t_raw['day']):02d}"
+            base = f"{int(t_raw['year']):04d}-{int(t_raw['month']):02d}-{int(t_raw['day']):02d}"
+            if any(k in t_raw for k in ("hour", "minute", "second")):
+                return f"{base} {int(t_raw.get('hour') or 0):02d}:{int(t_raw.get('minute') or 0):02d}:{int(t_raw.get('second') or 0):02d}"
+            return base
         except Exception:
             pass
     return str(t_raw or "").strip()[:19]
@@ -1875,23 +1950,41 @@ def _load_anchor_bars(market_mgr, secid: str, interval: str) -> tuple[list[dict]
 
 
 def _validate_drawing_anchors(drw: dict, bars: list[dict], interval: str = "1d") -> tuple[bool, list[str], dict]:
-    """Validate anchored dates/prices against retrieved bars. Projected prices must be explicitly marked."""
+    """Validate anchored dates/timestamps and prices against retrieved bars.
+
+    Supports date anchors for 1d/1w/1M and full timestamps for intraday intervals;
+    projected prices must be explicitly marked.
+    """
     kind = str(drw.get("kind") or "").strip().lower()
     pts = drw.get("points") if isinstance(drw.get("points"), list) else []
     if not bars:
         return False, ["无可用K线数据，无法校验画线锚点"], {}
     by_date: dict[str, dict] = {}
+    by_time: dict[str, dict] = {}
+    has_intraday_bars = False
     for b in bars:
-        t = str(b.get("time") or "")[:10]
-        if not t:
+        raw_t = b.get("time")
+        t_norm = _normalize_drawing_time_value(raw_t, allow_empty=True) or _fmt_drawing_time(raw_t)
+        if not t_norm:
             continue
-        cur = by_date.get(t)
+        if len(t_norm) > 10:
+            has_intraday_bars = True
+        t_date = t_norm[:10]
+        try:
+            low = float(b.get("low"))
+            high = float(b.get("high"))
+        except (TypeError, ValueError):
+            continue
+        cur = by_date.get(t_date)
         if cur is None:
-            by_date[t] = {"time": t, "low": float(b.get("low")), "high": float(b.get("high"))}
+            by_date[t_date] = {"time": t_norm, "low": low, "high": high}
         else:
-            cur["low"] = min(cur["low"], float(b.get("low")))
-            cur["high"] = max(cur["high"], float(b.get("high")))
+            cur["low"] = min(cur["low"], low)
+            cur["high"] = max(cur["high"], high)
+        by_time[t_norm] = {"time": t_norm, "low": low, "high": high}
     dates = sorted(by_date.keys())
+    if not dates:
+        return False, ["无可用K线数据，无法校验画线锚点"], {}
     first_d, last_d = dates[0], dates[-1]
     all_low = min(v["low"] for v in by_date.values())
     all_high = max(v["high"] for v in by_date.values())
@@ -1906,7 +1999,10 @@ def _validate_drawing_anchors(drw: dict, bars: list[dict], interval: str = "1d")
             return
         projected = bool(pt.get("projected"))
         t_raw = pt.get("time")
-        t_str = _fmt_drawing_time(t_raw)[:10] if t_raw not in (None, "") else ""
+        t_str = "" if t_raw in (None, "") else _normalize_drawing_time_value(t_raw, allow_empty=False)
+        if t_str is None:
+            errors.append(f"锚点#{idx + 1} 时间格式无效（需 YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS）: {t_raw}")
+            return
         if not t_str:
             if not allow_missing_date:
                 errors.append(f"锚点#{idx + 1} 缺少日期 time(YYYY-MM-DD)")
@@ -1919,26 +2015,34 @@ def _validate_drawing_anchors(drw: dict, bars: list[dict], interval: str = "1d")
                 )
                 return
             anchors.append({
-                "index": idx + 1, "date": "", "price": price,
+                "index": idx + 1, "date": "", "time": "", "price": price,
                 "bar_low": round(all_low, 4), "bar_high": round(all_high, 4),
                 "price_position": "projected" if projected else "within_period", "projected": projected, "valid": True,
             })
             return
-        if not re.match(r"^\d{4}-\d{2}-\d{2}$", t_str):
-            errors.append(f"锚点#{idx + 1} 日期格式无效: {t_str}")
+        t_date = t_str[:10]
+        if t_date < first_d or t_date > last_d:
+            errors.append(f"锚点#{idx + 1} 日期 {t_date} 不在数据范围 {first_d}~{last_d} 内")
             return
-        if t_str < first_d or t_str > last_d:
-            errors.append(f"锚点#{idx + 1} 日期 {t_str} 不在数据范围 {first_d}~{last_d} 内")
-            return
-        bar = by_date.get(t_str)
-        if bar is None:
-            errors.append(f"锚点#{idx + 1} 日期 {t_str} 无对应K线（非交易日或数据缺口）")
-            return
+        has_clock = len(t_str) > 10
+        bar = None
+        if has_clock and has_intraday_bars:
+            bar = by_time.get(t_str)
+            if bar is None:
+                errors.append(f"锚点#{idx + 1} 时间 {t_str} 无对应K线（请使用当前 {interval} 周期返回的K线时间）")
+                return
+        else:
+            day = by_date.get(t_date)
+            if day is None:
+                errors.append(f"锚点#{idx + 1} 日期 {t_date} 无对应K线（非交易日或数据缺口）")
+                return
+            bar = {"time": t_str, "low": day["low"], "high": day["high"]}
         lo, hi = bar["low"], bar["high"]
         eps = max(1e-4, abs(price) * 1e-5)
         if not (lo - eps <= price <= hi + eps) and not projected:
+            scope = "该K线" if (has_clock and has_intraday_bars) else "当日"
             errors.append(
-                f"锚点#{idx + 1} {t_str} 价格 {price} 不在当日区间 [{round(lo, 4)}, {round(hi, 4)}] 内；"
+                f"锚点#{idx + 1} {t_str} 价格 {price} 不在{scope}区间 [{round(lo, 4)}, {round(hi, 4)}] 内；"
                 "若为投影价请在 points 中显式标注 projected=true"
             )
             return
@@ -1952,7 +2056,7 @@ def _validate_drawing_anchors(drw: dict, bars: list[dict], interval: str = "1d")
         else:
             pos = "within"
         anchors.append({
-            "index": idx + 1, "date": t_str, "price": price,
+            "index": idx + 1, "date": t_date, "time": t_str, "price": price,
             "bar_low": round(lo, 4), "bar_high": round(hi, 4),
             "price_position": pos, "projected": projected, "valid": True,
         })
@@ -1974,9 +2078,9 @@ def _validate_drawing_anchors(drw: dict, bars: list[dict], interval: str = "1d")
                 _check_point(pt, i)
     info = {
         "ok": not errors,
-        "data_range": {"first": first_d, "last": last_d, "bar_count": len(bars), "interval": interval},
+        "data_range": {"first": first_d, "last": last_d, "bar_count": len(bars), "interval": interval, "intraday": has_intraday_bars},
         "anchors": anchors,
-        "policy": "dates must exist in data range; anchor prices must lie within that day's [low, high] unless points[].projected=true; horizontal-line may omit date",
+        "policy": "anchors must exist in data range; intraday anchors use exact bar timestamps (YYYY-MM-DD HH:MM:SS), daily/weekly/monthly use dates; prices must lie within the matching bar/day [low, high] unless points[].projected=true; horizontal-line may omit date",
     }
     return not errors, errors, info
 
@@ -1987,7 +2091,11 @@ def _stored_drawing_to_input(d: dict) -> dict:
     pts = [p for p in (d.get("points") or []) if isinstance(p, dict) and p.get("price") is not None]
     out_pts = []
     for p in pts:
-        item = {"time": _fmt_drawing_time(p.get("time"))[:10] if p.get("time") not in (None, "") else "", "price": float(p.get("price"))}
+        t_val = ""
+        if p.get("time") not in (None, ""):
+            t_norm = _normalize_drawing_time_value(p.get("time"), allow_empty=True)
+            t_val = t_norm if t_norm is not None else _fmt_drawing_time(p.get("time"))
+        item = {"time": t_val, "price": float(p.get("price"))}
         if p.get("projected"):
             item["projected"] = True
         out_pts.append(item)
@@ -2030,7 +2138,7 @@ def run_kline_draw(args: dict, market_mgr) -> tuple[str, bool, str, dict | None]
     if not secid:
         return "kline_draw 必须提供有效的 secid（如 1.600519、105.NVDA）。", False, "缺 secid", None
     interval = str(args.get("interval") or "1d").strip() or "1d"
-    if interval not in ("1d", "1w", "1M"):
+    if interval not in ("5m", "15m", "30m", "60m", "1d", "1w", "1M"):
         interval = "1d"
     act = str(args.get("action") or "replace").strip().lower()
     store = market_mgr.store
@@ -2044,20 +2152,12 @@ def run_kline_draw(args: dict, market_mgr) -> tuple[str, bool, str, dict | None]
             "ok": True,
             "secid": secid,
             "interval": interval,
+            "scope": "symbol",
             "count": len(enriched),
             "userCount": user_cnt,
             "aiCount": ai_cnt,
             "drawings": enriched,
         }
-        try:
-            all_ivs = store.list_drawing_intervals(secid)
-            other_ivs = {k: v for k, v in all_ivs.items() if k != interval and v > 0}
-            if other_ivs:
-                payload_out["otherIntervals"] = other_ivs
-                if not enriched:
-                    payload_out["hint"] = f"当前 {interval} 周期无画线，但其他周期有画线：{other_ivs}，可切换 interval 再次查询。"
-        except Exception:
-            pass
         return (
             json.dumps(payload_out, ensure_ascii=False),
             True,
