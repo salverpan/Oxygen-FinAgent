@@ -19,29 +19,69 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import agent as agent_mod
-import api_tool as api_mod
-import attach as attach_mod
-import browser_tool as browser_mod
-import catalog as catalog_mod
-import config as cfg_mod
-import chart_bridge as chart_bridge_mod
-import build as build_mod
-import ingest as ingest_mod
-import market_data as market_mod
-import news as news_mod
-import providers as prov_mod
-import quant_engine as quant_mod
-import search as search_mod
-import embed as embed_mod
-import unified_db as udb_mod
-import updater as updater_mod
-import version as version_mod
-import web_search_tool as web_search_mod
-import widget_tool as widget_mod
-import widget_runtime as widget_rt_mod
-import terminal_bus as terminal_bus_mod
-import terminal_modules as terminal_modules_mod
+_STARTUP_LOG_PATH = os.path.join(
+    os.environ.get("LOCALAPPDATA") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "O2",
+    "startup.log",
+)
+
+
+def _startup_log(line: str) -> None:
+    """Always-available startup trace (pythonw has no console, so failures must land on disk)."""
+    line = str(line)
+    try:
+        with open(_STARTUP_LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {line}\n")
+    except Exception:
+        try:
+            print(line, flush=True)
+        except Exception:
+            pass
+
+
+def _fatal_startup_error(tag: str) -> None:
+    import traceback as _tb
+    msg = f"[{tag}] 未捕获异常：\n{_tb.format_exc()}"
+    _startup_log(msg)
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(
+            0,
+            "O2 启动失败，请查看日志：\n%LOCALAPPDATA%\\O2\\startup.log\n\n" + msg[-1200:],
+            "O2 启动失败",
+            0x10,
+        )
+    except Exception:
+        pass
+
+
+try:
+    import agent as agent_mod
+    import api_tool as api_mod
+    import attach as attach_mod
+    import browser_tool as browser_mod
+    import catalog as catalog_mod
+    import config as cfg_mod
+    import chart_bridge as chart_bridge_mod
+    import build as build_mod
+    import ingest as ingest_mod
+    import market_data as market_mod
+    import news as news_mod
+    import providers as prov_mod
+    import quant_engine as quant_mod
+    import search as search_mod
+    import embed as embed_mod
+    import unified_db as udb_mod
+    import updater as updater_mod
+    import version as version_mod
+    import web_search_tool as web_search_mod
+    import widget_tool as widget_mod
+    import widget_runtime as widget_rt_mod
+    import terminal_bus as terminal_bus_mod
+    import terminal_modules as terminal_modules_mod
+except BaseException:
+    _fatal_startup_error("IMPORT")
+    raise
 
 APP_TITLE = "O2"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -347,7 +387,13 @@ class State:
             pass
 
 
-STATE = State()
+_startup_log(f"=== 启动 === python={sys.executable} args={sys.argv}")
+try:
+    STATE = State()
+    _startup_log("STATE 初始化完成")
+except BaseException:
+    _fatal_startup_error("STATE-INIT")
+    raise
 
 _PAGE_CACHE: OrderedDict[tuple, bytes] = OrderedDict()
 _PAGE_CACHE_LOCK = threading.Lock()
@@ -591,6 +637,8 @@ class Handler(BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(u.query)
         path = u.path
 
+        if path == "/api/ping":
+            return self._send(200, b"ok", "text/plain; charset=utf-8", cache_control="no-store")
         if path in ("/", "/index.html"):
             return self._serve_static("index.html", "text/html; charset=utf-8")
         if path == "/favicon.ico":
@@ -3351,36 +3399,46 @@ def _run_window(url: str) -> bool:
 
 def main(port: int = 8765, use_gui: bool = True) -> None:
     _fix_stdio()
-    if not os.path.exists(STATE.db_path) and os.path.isdir(STATE.src_root):
-        st = build_mod.build(STATE.src_root, STATE.db_path,
-                             os.path.join(STATE.base, "build"))
-        print("建库完成：", st)
-
-    httpd = _bind(port)
-    real_port = httpd.server_address[1]
-    url = f"http://127.0.0.1:{real_port}/"
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    _wait_up(url)
-    print(f"{APP_TITLE} 已启动：{url}")
+    _startup_log("main(): 开始绑定端口…")
     try:
-        if use_gui and _run_window(url):
-            return
-        if getattr(sys, "frozen", False):
-            _alert("无法打开窗口。请安装 Microsoft Edge WebView2 后重试。")
-            return
-        import webbrowser
-        webbrowser.open(url)
-        print("关闭本窗口即退出。")
-        threading.Event().wait()
-    except KeyboardInterrupt:
-        pass
-    finally:
+        if not os.path.exists(STATE.db_path) and os.path.isdir(STATE.src_root):
+            st = build_mod.build(STATE.src_root, STATE.db_path,
+                                 os.path.join(STATE.base, "build"))
+            _startup_log("建库完成：" + str(st))
+            print("建库完成：", st)
+
+        httpd = _bind(port)
+        real_port = httpd.server_address[1]
+        if real_port != port:
+            _startup_log(f"端口 {port} 被占用，回退到随机端口 {real_port}")
+            print(f"端口 {port} 被占用，已使用随机端口 {real_port}")
+        url = f"http://127.0.0.1:{real_port}/"
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        _wait_up(url)
+        _startup_log(f"HTTP 服务就绪：{url}")
+        print(f"{APP_TITLE} 已启动：{url}")
         try:
-            httpd.shutdown()
-            httpd.server_close()
-        except Exception:
+            if use_gui and _run_window(url):
+                return
+            if getattr(sys, "frozen", False):
+                _alert("无法打开窗口。请安装 Microsoft Edge WebView2 后重试。")
+                return
+            import webbrowser
+            webbrowser.open(url)
+            print("关闭本窗口即退出。")
+            threading.Event().wait()
+        except KeyboardInterrupt:
             pass
-        STATE.shutdown()
+        finally:
+            try:
+                httpd.shutdown()
+                httpd.server_close()
+            except Exception:
+                pass
+            STATE.shutdown()
+    except BaseException:
+        _fatal_startup_error("MAIN")
+        raise
 
 
 if __name__ == "__main__":
