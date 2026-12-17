@@ -1255,7 +1255,22 @@ function buildBarTimeIndex(bars) {
     diffs.sort((a, b) => a - b)
     stepMs = diffs[Math.floor(diffs.length / 2)] || 0
   }
-  return { bars, times, hasIntraday, stepMs }
+  let firstValid = -1, lastValid = -1, firstMs = NaN, lastMs = NaN
+  for (let i = 0; i < times.length; i++) {
+    if (!Number.isFinite(times[i])) continue
+    if (firstValid < 0) { firstValid = i; firstMs = times[i] }
+    lastValid = i; lastMs = times[i]
+  }
+  return { bars, times, hasIntraday, stepMs, firstValid, lastValid, firstMs, lastMs, _futureState: null }
+}
+
+const _barTimeCtxCache = new WeakMap()
+function getBarTimeContext(bars, interval = '') {
+  if (!Array.isArray(bars) || !bars.length) return buildBarTimeIndex([])
+  let ctx = _barTimeCtxCache.get(bars)
+  if (!ctx) { ctx = buildBarTimeIndex(bars); _barTimeCtxCache.set(bars, ctx) }
+  if (interval && ['5m', '15m', '30m', '60m', '1d', '1w', '1M'].includes(String(interval))) ctx.interval = String(interval)
+  return ctx
 }
 
 function _formatTimeForBars(ms, hasIntraday) {
@@ -1266,8 +1281,167 @@ function _formatTimeForBars(ms, hasIntraday) {
   return `${d} ${_pad2(dt.getUTCHours())}:${_pad2(dt.getUTCMinutes())}:${_pad2(dt.getUTCSeconds())}`
 }
 
+function _isWeekendDay(dayMs) {
+  const d = new Date(dayMs).getUTCDay()
+  return d === 0 || d === 6
+}
+
+function _nextBusinessDay(dayMs) {
+  let t = dayMs + 86400000
+  while (_isWeekendDay(t)) t += 86400000
+  return t
+}
+
+function _addMonthsClamped(ms, add) {
+  const dt = new Date(ms)
+  const target = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + add, 1))
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate()
+  return Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), Math.min(dt.getUTCDate(), lastDay))
+}
+
+function _getFutureState(ctx) {
+  if (ctx._futureState) return ctx._futureState
+  const state = { slots: [], makeNext: null }
+  ctx._futureState = state
+  const { bars, times, hasIntraday, stepMs, firstValid, lastValid, lastMs } = ctx
+  if (firstValid < 0 || lastValid < 0 || !Number.isFinite(lastMs) || !(stepMs > 0)) return state
+  if (hasIntraday) {
+    const byDate = new Map()
+    for (let i = firstValid; i <= lastValid; i++) {
+      const ms = times[i]
+      if (!Number.isFinite(ms)) continue
+      const day = Math.floor(ms / 86400000) * 86400000
+      const off = ms - day
+      let arr = byDate.get(day)
+      if (!arr) { arr = []; byDate.set(day, arr) }
+      arr.push(off)
+    }
+    let schedule = null
+    if (byDate.size >= 2) {
+      for (const arr of byDate.values()) {
+        if (!schedule || arr.length > schedule.length) schedule = arr
+      }
+      schedule = Array.from(new Set(schedule)).sort((a, b) => a - b)
+      const span = schedule.length >= 2 ? schedule[schedule.length - 1] - schedule[0] : 0
+      // Continuous markets (crypto / 24h instruments) span nearly a whole day; keep linear spacing.
+      if (span >= 22 * 3600 * 1000 || schedule.length < 2) schedule = null
+    }
+    if (schedule) {
+      const lastDay = Math.floor(lastMs / 86400000) * 86400000
+      const firstFutureOff = schedule.find((off) => lastDay + off > lastMs + 1)
+      let stateDay = lastDay
+      let stateSlotIdx = firstFutureOff != null ? schedule.findIndex((off) => off === firstFutureOff) : schedule.length
+      state.makeNext = () => {
+        if (stateSlotIdx < schedule.length) {
+          const ms = stateDay + schedule[stateSlotIdx]
+          stateSlotIdx += 1
+          return ms
+        }
+        stateDay = _nextBusinessDay(stateDay)
+        stateSlotIdx = 1
+        return stateDay + schedule[0]
+      }
+    } else {
+      let k = 0
+      state.makeNext = () => lastMs + (++k) * stepMs
+    }
+  } else {
+    const lastDay = Math.floor(lastMs / 86400000) * 86400000
+    const kind = _inferDateKind(ctx)
+    if (kind === '1M') {
+      let add = 0
+      state.makeNext = () => _addMonthsClamped(lastDay, ++add)
+    } else if (kind === '1w') {
+      let day = lastDay
+      state.makeNext = () => { day += 7 * 86400000; return day }
+    } else {
+      let day = lastDay
+      state.makeNext = () => { day = _nextBusinessDay(day); return day }
+    }
+  }
+  return state
+}
+
+function ensureFutureSlots(ctx, need) {
+  const state = _getFutureState(ctx)
+  while (state.slots.length < need && state.makeNext) {
+    const ms = state.makeNext()
+    if (!Number.isFinite(ms)) break
+    state.slots.push(ms)
+  }
+  return state.slots
+}
+
+function _inferDateKind(ctx) {
+  if (ctx.interval === '1M' || ctx.interval === '1w' || ctx.interval === '1d') return ctx.interval
+  if (ctx.stepMs >= 20 * 86400000) return '1M'
+  if (ctx.stepMs >= 4 * 86400000) return '1w'
+  return '1d'
+}
+
+function _futureShortLabel(ms, ctx, interval = '') {
+  const dt = new Date(ms)
+  const yyyy = dt.getUTCFullYear(), mm = _pad2(dt.getUTCMonth() + 1), dd = _pad2(dt.getUTCDate())
+  if (!ctx.hasIntraday) {
+    const kind = interval === '1M' || interval === '1w' ? interval : _inferDateKind(ctx)
+    if (kind === '1M') return `${yyyy}-${mm}`
+    if (kind === '1w') return `${String(yyyy).slice(2)}-${mm}`
+    return `${mm}-${dd}`
+  }
+  return `${mm}-${dd} ${_pad2(dt.getUTCHours())}:${_pad2(dt.getUTCMinutes())}`
+}
+
+export function getFutureTimeline(bars, interval = '', count = 48) {
+  if (!Array.isArray(bars) || !bars.length) return []
+  const ctx = getBarTimeContext(bars, interval)
+  const take = Math.max(0, Math.round(count) || 0)
+  const slots = ensureFutureSlots(ctx, take).slice(0, take)
+  return slots.map((ms) => ({
+    ms,
+    time: _formatTimeForBars(ms, ctx.hasIntraday),
+    shortTime: _futureShortLabel(ms, ctx, interval),
+  }))
+}
+
+function _futureIndexForMs(targetMs, ctx) {
+  const { bars, times, stepMs, lastValid, lastMs } = ctx
+  const n = bars.length
+  if (lastValid < 0 || !Number.isFinite(lastMs)) return n - 1
+  const state = _getFutureState(ctx)
+  if (!state.makeNext) {
+    return stepMs > 0 ? Math.min(n + 20000, lastValid + (targetMs - lastMs) / stepMs) : n - 1
+  }
+  let guard = 0
+  while (state.slots.length < 4096 && guard < 4096 &&
+    (!state.slots.length || state.slots[state.slots.length - 1] < targetMs)) {
+    const ms = state.makeNext()
+    if (!Number.isFinite(ms)) break
+    state.slots.push(ms)
+    guard++
+  }
+  const slots = state.slots
+  if (!slots.length) return n - 1
+  const baseFutureIdx = lastValid + 1
+  if (targetMs <= slots[0]) {
+    const span = slots[0] - lastMs
+    return span > 0 ? lastValid + Math.max(0, (targetMs - lastMs) / span) : baseFutureIdx
+  }
+  for (let i = 0; i < slots.length; i++) {
+    if (targetMs === slots[i]) return baseFutureIdx + i
+    if (targetMs < slots[i]) {
+      const prevMs = i === 0 ? lastMs : slots[i - 1]
+      const prevIdx = i === 0 ? lastValid : baseFutureIdx + i - 1
+      const span = slots[i] - prevMs
+      return prevIdx + (span > 0 ? (targetMs - prevMs) / span : 0)
+    }
+  }
+  const lastSlot = slots[slots.length - 1]
+  const lastIdx = baseFutureIdx + slots.length - 1
+  return stepMs > 0 ? lastIdx + (targetMs - lastSlot) / stepMs : lastIdx
+}
+
 function timeToBarIdxFromIndex(rawTime, idxCtx) {
-  const { bars, times, hasIntraday, stepMs } = idxCtx
+  const { bars, times, hasIntraday, stepMs, firstValid, lastValid, firstMs, lastMs } = idxCtx
   const n = bars.length
   if (!n) return 0
   if (rawTime == null || rawTime === '') return n - 1
@@ -1277,48 +1451,15 @@ function timeToBarIdxFromIndex(rawTime, idxCtx) {
     const exact = bars.findIndex((b) => b.time === s || b.time.slice(0, 10) === s.slice(0, 10))
     return exact >= 0 ? exact : n - 1
   }
-  const hasClock = drawingTimeHasClock(rawTime)
-  for (let i = 0; i < n; i++) if (times[i] === targetMs) return i
-  const targetDate = _dateStrFromMs(targetMs)
-  let firstValid = -1, lastValid = -1, firstMs = NaN, lastMs = NaN
-  for (let i = 0; i < n; i++) {
-    if (!Number.isFinite(times[i])) continue
-    if (firstValid < 0) { firstValid = i; firstMs = times[i] }
-    lastValid = i; lastMs = times[i]
-  }
   if (firstValid < 0) return n - 1
-  if (!hasIntraday) {
-    // Date-only bars (1d / 1w / 1M): map to the exact date, or to the period bar ending on/after it.
-    const firstDate = _dateStrFromMs(firstMs)
-    const lastDate = _dateStrFromMs(lastMs)
-    if ((targetDate < firstDate || targetDate > lastDate) && stepMs > 0) {
-      const rawIdx = targetMs > lastMs
-        ? lastValid + (targetMs - lastMs) / stepMs
-        : firstValid + (targetMs - firstMs) / stepMs
-      return Math.max(-20000, Math.min(n + 20000, rawIdx))
+  const hasClock = drawingTimeHasClock(rawTime)
+  const targetDate = _dateStrFromMs(targetMs)
+  if (hasIntraday && hasClock) {
+    if (targetMs > lastMs) return _futureIndexForMs(targetMs, idxCtx)
+    if (targetMs < firstMs) {
+      return stepMs > 0 ? Math.max(-20000, firstValid + (targetMs - firstMs) / stepMs) : firstValid
     }
-    let firstAfter = -1
-    for (let i = 0; i < n; i++) {
-      if (!Number.isFinite(times[i])) continue
-      const d = _dateStrFromMs(times[i])
-      if (d === targetDate) return i
-      if (d > targetDate && firstAfter < 0) firstAfter = i
-    }
-    return firstAfter >= 0 ? firstAfter : n - 1
-  }
-  const closeOffset = ((lastMs % 86400000) + 86400000) % 86400000
-  const extrapolate = (tMs) => {
-    if (!stepMs || stepMs <= 0) return tMs < firstMs ? firstValid : lastValid
-    if (tMs < firstMs) {
-      const rawIdx = firstValid + (tMs - firstMs) / stepMs
-      return Math.max(-20000, rawIdx)
-    }
-    const rawIdx = lastValid + (tMs - lastMs) / stepMs
-    return Math.min(n + 20000, rawIdx)
-  }
-  if (hasClock) {
-    // Intraday bars: exact timestamp already checked; snap to the nearest bar (handles 15m/60m <-> 5m).
-    if (targetMs < firstMs || targetMs > lastMs) return extrapolate(targetMs)
+    for (let i = firstValid; i <= lastValid; i++) if (times[i] === targetMs) return i
     let best = firstValid, bestDiff = Infinity
     for (let i = firstValid; i <= lastValid; i++) {
       if (!Number.isFinite(times[i])) continue
@@ -1327,25 +1468,47 @@ function timeToBarIdxFromIndex(rawTime, idxCtx) {
     }
     return best
   }
-  // A date-only anchor (from 1d/1w/1M) shown on intraday bars corresponds to that session's close bar.
-  let lastSame = -1, firstAfter = -1
+  if (hasIntraday && !hasClock) {
+    // Date-only anchor from 1d/1w/1M shown on intraday bars: corresponds to that session's close bar.
+    const lastDay = Math.floor(lastMs / 86400000) * 86400000
+    const closeOffset = lastMs - lastDay
+    const effMs = Math.floor(targetMs / 86400000) * 86400000 + closeOffset
+    const firstDate = _dateStrFromMs(firstMs)
+    const lastDate = _dateStrFromMs(lastMs)
+    if (targetDate > lastDate) return _futureIndexForMs(effMs, idxCtx)
+    if (targetDate < firstDate) {
+      return stepMs > 0 ? Math.max(-20000, firstValid + (effMs - firstMs) / stepMs) : firstValid
+    }
+    let lastSame = -1, firstAfter = -1
+    for (let i = firstValid; i <= lastValid; i++) {
+      if (!Number.isFinite(times[i])) continue
+      const d = _dateStrFromMs(times[i])
+      if (d === targetDate) lastSame = i
+      else if (d > targetDate && firstAfter < 0) firstAfter = i
+    }
+    if (lastSame >= 0) return lastSame
+    if (firstAfter >= 0) return firstAfter
+    return lastValid
+  }
+  // Date-only bars (1d / 1w / 1M): exact date, period bar after it, or projected future/past slots.
+  if (targetMs > lastMs) return _futureIndexForMs(targetMs, idxCtx)
+  if (targetMs < firstMs) {
+    return stepMs > 0 ? Math.max(-20000, firstValid + (targetMs - firstMs) / stepMs) : firstValid
+  }
+  for (let i = firstValid; i <= lastValid; i++) if (times[i] === targetMs) return i
+  let firstAfter = -1
   for (let i = firstValid; i <= lastValid; i++) {
     if (!Number.isFinite(times[i])) continue
     const d = _dateStrFromMs(times[i])
-    if (d === targetDate) lastSame = i
-    else if (d > targetDate && firstAfter < 0) firstAfter = i
+    if (d === targetDate) return i
+    if (d > targetDate && firstAfter < 0) firstAfter = i
   }
-  if (lastSame >= 0) return lastSame
-  if (firstAfter >= 0) return firstAfter
-  const firstDate = _dateStrFromMs(firstMs)
-  const lastDate = _dateStrFromMs(lastMs)
-  if (targetDate < firstDate || targetDate > lastDate) return extrapolate(targetMs + closeOffset)
-  return n - 1
+  return firstAfter >= firstValid ? firstAfter : lastValid
 }
 
-export function timeToBarIdx(timeStr, bars) {
-  if (!bars.length) return 0
-  return timeToBarIdxFromIndex(timeStr, buildBarTimeIndex(bars))
+export function timeToBarIdx(timeStr, bars, interval = '') {
+  if (!Array.isArray(bars) || !bars.length) return 0
+  return timeToBarIdxFromIndex(timeStr, getBarTimeContext(bars, interval))
 }
 
 export function barIdxToTime(idx, bars) {
@@ -1361,7 +1524,7 @@ function _canvasPoint(rawPt, idxCtx, fallbackIdx) {
   let idx = fallbackIdx
   if (hasRawTime) idx = timeToBarIdxFromIndex(rawTime, idxCtx)
   else if (rawPt && rawPt.idx != null && Number.isFinite(Number(rawPt.idx))) {
-    idx = Math.max(0, Math.min(bars.length - 1, Math.round(Number(rawPt.idx))))
+    idx = Number(rawPt.idx)
   }
   const p = { idx, price: Number(rawPt && rawPt.price) }
   if (hasRawTime) {
@@ -1371,9 +1534,9 @@ function _canvasPoint(rawPt, idxCtx, fallbackIdx) {
   return p
 }
 
-export function o2DrawingsToCanvas(list, bars) {
+export function o2DrawingsToCanvas(list, bars, interval = '') {
   if (!Array.isArray(list) || !bars.length) return []
-  const idxCtx = buildBarTimeIndex(bars)
+  const idxCtx = getBarTimeContext(bars, interval)
   const out = []
   for (const raw of list) {
     if (!raw || typeof raw !== 'object') continue
@@ -1399,8 +1562,8 @@ export function o2DrawingsToCanvas(list, bars) {
         ? (isLong ? p1.price - stp : p1.price + stp)
         : (stop != null ? stop : (isLong ? p1.price * 0.97 : p1.price * 1.03))
       if (!p2) {
-        const targetIdx = Math.min(bars.length - 1, p1.idx + 12)
-        p2 = { idx: targetIdx, price: targetPx, time: normalizeDrawingTime(bars[targetIdx].time), anchorIdx: targetIdx }
+        const targetIdx = p1.idx + 12
+        p2 = { idx: targetIdx, price: targetPx, time: barIdxToProjectedTime(targetIdx, bars, idxCtx), anchorIdx: targetIdx }
       } else {
         p2 = { ...p2, price: targetPx }
       }
@@ -1424,25 +1587,21 @@ export function o2DrawingsToCanvas(list, bars) {
 
 function barIdxToProjectedTime(idx, bars, idxCtx = null) {
   if (!bars.length) return ''
-  const ctx = idxCtx || buildBarTimeIndex(bars)
+  const ctx = idxCtx || getBarTimeContext(bars)
   const n = bars.length
   const rounded = Math.round(Number(idx) || 0)
   if (rounded >= 0 && rounded < n) return bars[rounded].time
-  let firstValid = -1, lastValid = n - 1, firstMs = NaN, lastMs = NaN
-  for (let i = 0; i < n; i++) {
-    if (!Number.isFinite(ctx.times[i])) continue
-    if (firstValid < 0) { firstValid = i; firstMs = ctx.times[i] }
-    lastValid = i; lastMs = ctx.times[i]
+  if (rounded >= n) {
+    const k = rounded - n
+    const slots = ensureFutureSlots(ctx, k + 1)
+    if (slots[k] != null) return _formatTimeForBars(slots[k], ctx.hasIntraday) || bars[n - 1].time
+    if (Number.isFinite(ctx.lastMs) && ctx.stepMs > 0) {
+      return _formatTimeForBars(ctx.lastMs + (rounded - ctx.lastValid) * ctx.stepMs, ctx.hasIntraday) || bars[n - 1].time
+    }
+    return bars[n - 1].time
   }
-  if (firstValid >= 0 && Number.isFinite(firstMs) && Number.isFinite(lastMs) && ctx.stepMs > 0) {
-    if (rounded >= n) {
-      const futureMs = lastMs + (rounded - lastValid) * ctx.stepMs
-      return _formatTimeForBars(futureMs, ctx.hasIntraday) || bars[n - 1].time
-    }
-    if (rounded < 0) {
-      const pastMs = firstMs + rounded * ctx.stepMs
-      return _formatTimeForBars(pastMs, ctx.hasIntraday) || bars[0].time
-    }
+  if (rounded < 0 && Number.isFinite(ctx.firstMs) && ctx.stepMs > 0) {
+    return _formatTimeForBars(ctx.firstMs + rounded * ctx.stepMs, ctx.hasIntraday) || bars[0].time
   }
   return bars[Math.max(0, Math.min(n - 1, rounded))].time
 }
@@ -1456,9 +1615,9 @@ function _pointTimeForSave(p, bars, idxCtx = null) {
   return barIdxToProjectedTime(idx, bars, idxCtx)
 }
 
-export function canvasDrawingsToO2(list, bars) {
+export function canvasDrawingsToO2(list, bars, interval = '') {
   if (!Array.isArray(list) || !bars.length) return []
-  const idxCtx = buildBarTimeIndex(bars)
+  const idxCtx = getBarTimeContext(bars, interval)
   return list.map((d) => {
     const t1 = _pointTimeForSave(d.p1, bars, idxCtx)
     const t2 = d.p2 ? _pointTimeForSave(d.p2, bars, idxCtx) : t1

@@ -27,7 +27,7 @@ import {
   INDICATOR_CATALOG, PINE_TEMPLATES,
   computeIndicatorInstance,
   normalizeO2Bars, alignOverlayBarsToPrimary, o2DrawingsToCanvas, canvasDrawingsToO2, indDisplayTitle,
-  timeToBarIdx, parseChartTimeMs,
+  timeToBarIdx, parseChartTimeMs, getFutureTimeline,
 } from './tradingview_engine.js'
 import {
   PINE_ENGINE_INFO, executePineScriptAsync, getPineResultFast, getPineFallbackResult,
@@ -433,7 +433,7 @@ export const TradingViewWorkbench = {
         renderWatchlistAndDetail()
         const cachedDrawings = klineDrawingBus.getSymbolCached(sid)
         if (Array.isArray(cachedDrawings)) {
-          st.drawings = o2DrawingsToCanvas(cachedDrawings, st.bars)
+          st.drawings = o2DrawingsToCanvas(cachedDrawings, st.bars, st.interval)
           updateDrawingCountsAndHud()
         }
         try { await pendingSave } catch (_e) {}
@@ -534,7 +534,7 @@ export const TradingViewWorkbench = {
         const d = await r.json()
         if (secid !== st.secid || interval !== st.interval) return
         const rawList = (d && d.ok && Array.isArray(d.drawings)) ? d.drawings : []
-        st.drawings = o2DrawingsToCanvas(rawList, st.bars)
+        st.drawings = o2DrawingsToCanvas(rawList, st.bars, st.interval)
         klineDrawingBus.notifyDrawingsChanged(secid, interval, rawList, sourceId)
         updateDrawingCountsAndHud()
         renderChart()
@@ -557,7 +557,7 @@ export const TradingViewWorkbench = {
     function scheduleSaveDrawings() {
       if (!st.secid || !st.bars.length) return
       const sid = st.secid, iv = st.interval
-      const payload = canvasDrawingsToO2(st.drawings, st.bars)
+      const payload = canvasDrawingsToO2(st.drawings, st.bars, st.interval)
       klineDrawingBus.notifyDrawingsChanged(sid, iv, payload, sourceId)
       notifyState()
       // note: payload marks user-owned / edited drawings so backend can expose user_modified;
@@ -763,10 +763,20 @@ export const TradingViewWorkbench = {
         drawLine(dn, color, width, dash, pane, range, mode, tf)
       }
 
-      // Vertical time grid
+      // Vertical time grid (including reserved future timeline slots on the right)
       const stepBars = Math.max(1, Math.round(visibleSpan / Math.max(4, Math.floor(layout.plotW / 108))))
+      const lastTickIdx = Math.max(bars.length - 1, Math.floor(st.viewEnd))
+      const futureTimeline = getFutureTimeline(bars, st.interval, Math.max(48, lastTickIdx - bars.length + 8))
+      const tickLabelForIdx = (i) => i < bars.length ? bars[i].shortTime : (futureTimeline[i - bars.length]?.shortTime || '')
       const xTicks = []
-      for (let i = Math.max(0, Math.ceil(st.viewStart / stepBars) * stepBars); i <= Math.min(bars.length - 1, Math.floor(st.viewEnd)); i += stepBars) xTicks.push(i)
+      for (let i = Math.max(0, Math.ceil(st.viewStart / stepBars) * stepBars); i <= lastTickIdx; i += stepBars) xTicks.push(i)
+      if (bars.length <= lastTickIdx) {
+        const xf = idxToX(bars.length + 0.5, layout)
+        const near = xTicks.findIndex((i) => Math.abs(idxToX(i + 0.5, layout) - xf) < 72)
+        if (near >= 0) xTicks[near] = bars.length
+        else xTicks.push(bars.length)
+        xTicks.sort((a, b) => a - b)
+      }
       g.strokeStyle = gridCol; g.lineWidth = 1
       for (const i of xTicks) {
         const x = Math.round(idxToX(i + 0.5, layout)) + 0.5
@@ -945,7 +955,7 @@ export const TradingViewWorkbench = {
         for (const mk of st.markers) {
           const mt = String(mk.time || '').trim()
           if (!mt || !Number.isFinite(parseChartTimeMs(mt))) continue
-          const bIdx = timeToBarIdx(mt, bars)
+          const bIdx = timeToBarIdx(mt, bars, st.interval)
           if (bIdx == null || bIdx < loIdx || bIdx > hiIdx || seenIdx.has(bIdx)) continue
           seenIdx.add(bIdx)
           const ex = idxToX(bIdx + 0.5, layout), ey = mainPane.top + mainPane.height - 15
@@ -1213,18 +1223,26 @@ export const TradingViewWorkbench = {
       g.moveTo(0, layout.availH + 0.5); g.lineTo(W, layout.availH + 0.5); g.stroke()
 
       g.font = '500 10.5px ' + fontMono; g.fillStyle = text3; g.textAlign = 'center'
+      let lastAxisLabelX = -Infinity
       for (const i of xTicks) {
         const x = idxToX(i + 0.5, layout)
-        if (x >= layout.plotLeft + 26 && x <= layout.plotLeft + layout.plotW - 26) g.fillText(bars[i].shortTime, x, layout.availH + 17)
+        const label = tickLabelForIdx(i)
+        if (!label) continue
+        if (x >= layout.plotLeft + 26 && x <= layout.plotLeft + layout.plotW - 26 && x - lastAxisLabelX >= 56) {
+          g.fillText(label, x, layout.availH + 17)
+          lastAxisLabelX = x
+        }
       }
       g.textAlign = 'left'
 
       // Crosshair & dynamic axis pills
       if (st.hoverX != null && st.hoverY != null && st.hoverX >= layout.plotLeft && st.hoverX < layout.plotLeft + layout.plotW && st.hoverY < layout.availH) {
-        const snapIdx = Math.max(0, Math.min(bars.length - 1, Math.floor(xToIdx(st.hoverX, layout))))
-        const cx = st.magnet ? Math.round(idxToX(snapIdx + 0.5, layout)) + 0.5 : Math.round(st.hoverX) + 0.5
+        const rawSnapIdx = Math.floor(xToIdx(st.hoverX, layout))
+        const inFutureSnap = rawSnapIdx >= bars.length
+        const snapIdx = Math.max(0, Math.min(bars.length - 1, rawSnapIdx))
+        const cx = (st.magnet && !inFutureSnap) ? Math.round(idxToX(snapIdx + 0.5, layout)) + 0.5 : Math.round(st.hoverX) + 0.5
         let cy = Math.round(st.hoverY) + 0.5
-        if (st.magnet && st.hoverY <= mainPane.height && bars[snapIdx]) {
+        if (st.magnet && !inFutureSnap && st.hoverY <= mainPane.height && bars[snapIdx]) {
           const b = bars[snapIdx]; let bestY = cy, bestD = Infinity
           for (const cv of [b.open, b.high, b.low, b.close]) { const py = priceToY(mapVal(cv), mainPane, mainRange, sm); if (Math.abs(py - st.hoverY) < bestD) { bestD = Math.abs(py - st.hoverY); bestY = py } }
           cy = Math.round(bestY) + 0.5
@@ -1244,12 +1262,14 @@ export const TradingViewWorkbench = {
           else lbl = yToPrice(cy, hp, hp.range).toFixed(2)
           drawRightPill(layout.plotLeft + layout.plotW, cy, lbl, cssVar('--tv-pill-bg'), cssVar('--tv-pill-text'))
         }
-        const b = bars[snapIdx]
-        if (b) {
-          g.font = '600 10.5px ' + fontMono; const tw = g.measureText(b.time).width + 14
+        const pillTime = inFutureSnap
+          ? (futureTimeline[rawSnapIdx - bars.length]?.time || '')
+          : ((bars[snapIdx] && bars[snapIdx].time) || '')
+        if (pillTime) {
+          g.font = '600 10.5px ' + fontMono; const tw = g.measureText(pillTime).width + 14
           const bx = Math.max(layout.plotLeft + 2, Math.min(layout.plotLeft + layout.plotW - tw - 2, cx - tw / 2))
           g.fillStyle = cssVar('--tv-pill-bg'); roundRect(g, bx, layout.availH + 3, tw, 20, 3); g.fill()
-          g.fillStyle = cssVar('--tv-pill-text'); g.fillText(b.time, bx + 7, layout.availH + 16.5)
+          g.fillStyle = cssVar('--tv-pill-text'); g.fillText(pillTime, bx + 7, layout.availH + 16.5)
         }
       }
 
@@ -3405,7 +3425,7 @@ export const TradingViewWorkbench = {
       busUnsub = klineDrawingBus.subscribe((ev) => {
         if (ev.sourceId === sourceId) return
         if (ev.secid === st.secid && st.bars.length) {
-          st.drawings = o2DrawingsToCanvas(ev.drawings, st.bars)
+          st.drawings = o2DrawingsToCanvas(ev.drawings, st.bars, st.interval)
           lastExternalDrawingSyncAt = Date.now()
           updateDrawingCountsAndHud(); renderChart(); notifyState(true)
         }
