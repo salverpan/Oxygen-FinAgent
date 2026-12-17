@@ -2890,15 +2890,15 @@ export const TradingViewWorkbench = {
         if (st.dragMode === 'handle') {
           const { d, handleKey } = st.dragPayload, pt = getPointFromMouse(mx, my)
           const dec = priceDecimals(st.bars[st.bars.length - 1].close)
-          if (handleKey === 'p1') d.p1 = pt
-          else if (handleKey === 'p2') d.p2 = pt
+          if (handleKey === 'p1') d.p1 = { ...d.p1, idx: pt.idx, price: pt.price }
+          else if (handleKey === 'p2') d.p2 = { ...d.p2, idx: pt.idx, price: pt.price }
           else if (handleKey === 'entry') {
             const dp = pt.price - d.p1.price, di = pt.idx - d.p1.idx
-            d.p1 = pt
-            if (d.p2) d.p2 = { idx: +(d.p2.idx + di).toFixed(3), price: +(d.p2.price + dp).toFixed(dec) }
+            d.p1 = { ...d.p1, idx: pt.idx, price: pt.price }
+            if (d.p2) d.p2 = { ...d.p2, idx: +(d.p2.idx + di).toFixed(3), price: +(d.p2.price + dp).toFixed(dec) }
             if (d.stop != null) d.stop = +(d.stop + dp).toFixed(dec)
-          } else if (handleKey === 'width') d.p2 = { idx: pt.idx, price: d.p2.price }
-          else if (handleKey === 'target') d.p2 = { idx: d.p2.idx, price: pt.price }
+          } else if (handleKey === 'width') d.p2 = { ...d.p2, idx: pt.idx }
+          else if (handleKey === 'target') d.p2 = { ...d.p2, price: pt.price }
           else if (handleKey === 'stop') d.stop = pt.price
           else if (handleKey === 'offset') d.offsetPrice = +(pt.price - (d.p1.price + d.p2.price) / 2).toFixed(dec)
           if (d.kind === 'horizontal-line' && d.owner !== 'ai') d.label = fmtPrice(d.p1.price)
@@ -2909,8 +2909,8 @@ export const TradingViewWorkbench = {
           const { d, startPt, origP1, origP2, origStop } = st.dragPayload
           const curPt = getPointFromMouse(mx, my), dec = priceDecimals(st.bars[st.bars.length - 1].close)
           const di = curPt.idx - startPt.idx, dp = curPt.price - startPt.price
-          d.p1 = { idx: +(origP1.idx + di).toFixed(3), price: +(origP1.price + dp).toFixed(dec) }
-          if (origP2) d.p2 = { idx: +(origP2.idx + di).toFixed(3), price: +(origP2.price + dp).toFixed(dec) }
+          d.p1 = { ...d.p1, idx: +(origP1.idx + di).toFixed(3), price: +(origP1.price + dp).toFixed(dec) }
+          if (origP2) d.p2 = { ...d.p2, idx: +(origP2.idx + di).toFixed(3), price: +(origP2.price + dp).toFixed(dec) }
           if (origStop != null) d.stop = +(origStop + dp).toFixed(dec)
           if (d.kind === 'horizontal-line' && d.owner !== 'ai') d.label = fmtPrice(d.p1.price)
           d.userModified = true; d.updatedAt = Date.now()
