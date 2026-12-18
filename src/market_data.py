@@ -392,6 +392,9 @@ _NEWS_KEYWORDS_MAP: list[tuple[tuple[str, ...], list[str]]] = [
     (("bitcoin", "ethereum", "solana"), ["Bitcoin", "比特币", "加密", "Crypto", "ETF", "SEC"]),
 ]
 
+_NEWS_MARKER_ROWS_CACHE: dict[tuple, tuple[float, list[dict]]] = {}
+_NEWS_MARKER_CACHE_LOCK = threading.Lock()
+
 
 def _num(val, default: float | None = None) -> float | None:
     if val is None or val == "" or val == "-":
@@ -2453,22 +2456,53 @@ class MarketManager:
                 return bar_keys[-1]
             return None
 
-        try:
-            with self.news_mgr.store.con() as c:
-                rows = c.execute(
-                    """SELECT id, feed_name, lang, title_orig, title_zh, sentiment, impact, published_at, entities_json
-                       FROM news_items
-                       WHERE IFNULL(is_canonical, 1) = 1 AND published_at >= ? AND published_at <= ?
-                       ORDER BY impact DESC, published_at DESC
-                       LIMIT 400""",
-                    (start_ts, end_ts),
-                ).fetchall()
-        except Exception:
-            return [], []
+        # Pre-filter by symbol keywords INSIDE SQL before LIMIT: the whole-window
+        # top-N-by-impact cap used to be saturated by a few days of high-impact
+        # global macro items, so ordinary stocks/news (impact 0-3) never survived
+        # the LIMIT and their processed flashes could not be overlaid on the chart.
+        cache_key = (tuple(kws), start_ts // 60, end_ts // 60)
+        rows = None
+        now_tick = time.time()
+        with _NEWS_MARKER_CACHE_LOCK:
+            hit = _NEWS_MARKER_ROWS_CACHE.get(cache_key)
+            if hit and now_tick - hit[0] < 25.0:
+                rows = hit[1]
+            elif hit:
+                _NEWS_MARKER_ROWS_CACHE.pop(cache_key, None)
+        if rows is None:
+            try:
+                kw_conds: list[str] = []
+                kw_params: list = [start_ts, end_ts]
+                for k in kws:
+                    kw_conds.append(
+                        "(instr(lower(IFNULL(title_zh,'')), ?) > 0"
+                        " OR instr(lower(IFNULL(title_orig,'')), ?) > 0"
+                        " OR instr(lower(IFNULL(entities_json,'')), ?) > 0)"
+                    )
+                    kw_params.extend([k, k, k])
+                kw_where = " OR ".join(kw_conds)
+                with self.news_mgr.store.con() as c:
+                    raw_rows = c.execute(
+                        f"""SELECT id, feed_name, lang, title_orig, title_zh, sentiment, impact, published_at, entities_json
+                           FROM news_items
+                           WHERE IFNULL(is_canonical, 1) = 1 AND published_at >= ? AND published_at <= ?
+                             AND ({kw_where})
+                           ORDER BY impact DESC, published_at DESC
+                           LIMIT 400""",
+                        kw_params,
+                    ).fetchall()
+                rows = [dict(r) for r in raw_rows]
+                with _NEWS_MARKER_CACHE_LOCK:
+                    if len(_NEWS_MARKER_ROWS_CACHE) >= 128:
+                        for old_k in list(_NEWS_MARKER_ROWS_CACHE.keys())[:32]:
+                            _NEWS_MARKER_ROWS_CACHE.pop(old_k, None)
+                    _NEWS_MARKER_ROWS_CACHE[cache_key] = (now_tick, rows)
+            except Exception:
+                return [], []
 
         scored: list[tuple[int, dict, object]] = []
         for r in rows:
-            it = dict(r)
+            it = dict(r) if not isinstance(r, dict) else r
             title_blob = f"{it.get('title_zh') or ''} {it.get('title_orig') or ''}".lower()
             ent_blob = str(it.get("entities_json") or "").lower()
             rel = 0
