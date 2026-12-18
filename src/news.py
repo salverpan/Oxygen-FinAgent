@@ -102,6 +102,128 @@ def _breaking_signal_points(title: str, summary: str = "") -> tuple[float, list[
     return min(34.0, pts), reasons
 
 
+# ---- L0 rule-based structuring (zero-LLM fast path; used for every canonical item) ----
+EVENT_TYPES = (
+    "earnings", "guidance", "ma", "regulation", "sanctions", "tariffs",
+    "geopolitics", "macro", "central_bank", "product", "management",
+    "legal", "rating", "capital", "partnership", "accident", "other",
+)
+
+_EVENT_TYPE_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("earnings", ("财报", "业绩", "营收", "净利", "利润", "每股收益", "季报", "年报", "半年报", "earnings", "revenue", "profit", "eps", "quarterly results")),
+    ("guidance", ("业绩预告", "业绩指引", "业绩预增", "业绩预减", "指引", "展望", "预警", "guidance", "outlook", "forecast")),
+    ("ma", ("并购", "收购", "合并", "重组", "私有化", "要约收购", "acquisition", "merger", "takeover", "buyout")),
+    ("regulation", ("反垄断", "罚款", "处罚", "立案", "监管", "约谈", "合规", "证监会", "antitrust", "regulator", "regulators", "probe", "fine", "investigation")),
+    ("sanctions", ("制裁", "禁运", "出口管制", "实体清单", "sanction", "sanctions", "embargo", "entity list")),
+    ("tariffs", ("关税", "tariff", "tariffs")),
+    ("geopolitics", ("战争", "空袭", "袭击", "导弹", "冲突", "停火", "军事", "油轮", "霍尔木兹", "红海", "war", "airstrike", "missile", "attack", "ceasefire", "military", "troops")),
+    ("central_bank", ("央行", "美联储", "欧洲央行", "日本央行", "降准", "降息", "加息", "利率决议", "货币政策", "central bank", "federal reserve", "fomc", "ecb", "boj", "rate cut", "rate hike", "pboc")),
+    ("macro", ("gdp", "cpi", "ppi", "pmi", "非农", "通胀", "失业率", "零售销售", "inflation", "payroll", "unemployment", "retail sales")),
+    ("product", ("新品", "发布", "上市", "交付", "量产", "发布会", "unveil", "launch", "product launch", "iphone")),
+    ("management", ("辞职", "离职", "任命", "辞任", "换帅", "resign", "appoint", "steps down", "ceo", "cfo")),
+    ("legal", ("诉讼", "起诉", "判决", "裁决", "仲裁", "lawsuit", "sues", "court", "verdict", "settlement")),
+    ("rating", ("评级", "目标价", "上调", "下调", "增持", "减持", "upgrade", "downgrade", "price target", "overweight", "underweight")),
+    ("capital", ("ipo", "增发", "定增", "回购", "配股", "分红", "派现", "股息", "发债", "可转债", "buyback", "dividend", "offering")),
+    ("partnership", ("合作", "签约", "中标", "合资", "战略协议", "订单", "合同", "partnership", "collaboration", "contract", "joint venture", "wins")),
+    ("accident", ("事故", "爆炸", "火灾", "地震", "台风", "洪水", "坠机", "accident", "explosion", "fire", "earthquake", "typhoon", "flood", "crash")),
+]
+def detect_event_type(text: str) -> str:
+    s = (text or "").lower()
+    best, best_score = "other", 0
+    for et, kws in _EVENT_TYPE_RULES:
+        sc = sum(1 for kw in kws if kw in s)
+        if sc > best_score:
+            best, best_score = et, sc
+    return best
+
+
+def normalize_event_type(val, fallback_text: str = "") -> str:
+    s = str(val or "").strip().lower()
+    alias = {
+        "m&a": "ma", "m_a": "ma", "merger": "ma", "acquisition": "ma",
+        "centralbank": "central_bank", "central bank": "central_bank", "macro_data": "macro",
+        "macroeconomic": "macro", "regulation_policy": "regulation", "rating_change": "rating",
+        "analyst": "rating", "geopolitical": "geopolitics", "capital_raise": "capital",
+        "financing": "capital", "dividend": "capital", "legal_lawsuit": "legal",
+        "product_launch": "product", "management_change": "management", "partnership_deal": "partnership",
+    }
+    s = alias.get(s, s)
+    if s in EVENT_TYPES:
+        return s
+    return detect_event_type(fallback_text)
+
+
+class _AliasAutomaton:
+    """Small Aho-Corasick matcher over entity aliases (pure python, zero dependency)."""
+
+    __slots__ = ("_goto", "_fail", "_out", "_built")
+
+    def __init__(self) -> None:
+        self._goto: list[dict] = [{}]
+        self._fail: list[int] = [0]
+        self._out: list[list[tuple]] = [[]]
+        self._built = False
+
+    def add(self, pattern: str, eid: int) -> None:
+        if not pattern:
+            return
+        node = 0
+        for ch in pattern:
+            nxt = self._goto[node].get(ch)
+            if nxt is None:
+                nxt = len(self._goto)
+                self._goto.append({})
+                self._fail.append(0)
+                self._out.append([])
+                self._goto[node][ch] = nxt
+            node = nxt
+        is_ascii = all(ord(c) < 128 for c in pattern)
+        self._out[node].append((eid, pattern, is_ascii))
+        self._built = False
+
+    def build(self) -> None:
+        from collections import deque
+        q: deque = deque()
+        for nxt in self._goto[0].values():
+            q.append(nxt)
+        while q:
+            node = q.popleft()
+            for ch, nxt in self._goto[node].items():
+                f = self._fail[node]
+                while f and ch not in self._goto[f]:
+                    f = self._fail[f]
+                cand = self._goto[f].get(ch, 0) if f else 0
+                self._fail[nxt] = cand if cand != nxt else 0
+                fout = self._out[self._fail[nxt]]
+                if fout:
+                    self._out[nxt].extend(fout)
+                q.append(nxt)
+        self._built = True
+
+    def find(self, text: str) -> dict[int, int]:
+        if not self._built:
+            self.build()
+        goto, fail, out = self._goto, self._fail, self._out
+        hits: dict[int, int] = {}
+        node = 0
+        n = len(text)
+        for i, ch in enumerate(text):
+            while node and ch not in goto[node]:
+                node = fail[node]
+            node = goto[node].get(ch, 0)
+            if node == 0:
+                continue
+            for eid, pat, is_ascii in out[node]:
+                if is_ascii:
+                    start = i - len(pat) + 1
+                    if start > 0 and text[start - 1].isascii() and text[start - 1].isalnum():
+                        continue
+                    if i + 1 < n and text[i + 1].isascii() and text[i + 1].isalnum():
+                        continue
+                hits[eid] = hits.get(eid, 0) + 1
+        return hits
+
+
 def _should_promote(
     new_score: float,
     old_score: float,
@@ -692,6 +814,10 @@ class NewsStore:
         self._ent_cache_loaded = False
         self._ent_by_id: dict[int, dict] = {}
         self._ent_alias_index: dict[str, int] = {}
+        self._l0_lock = threading.RLock()
+        self._l0_auto: _AliasAutomaton | None = None
+        self._l0_auto_at = 0.0
+        self._l0_auto_count = -1
         self._status_cache: tuple[float, dict] | None = None
         self._graph_cache: dict[tuple[int, int], tuple[float, dict]] = {}
         self._read_cache_lock = threading.Lock()
@@ -727,9 +853,44 @@ class NewsStore:
                 c.execute("ALTER TABLE news_items ADD COLUMN summary_en TEXT DEFAULT ''")
             if "content_en" not in item_cols:
                 c.execute("ALTER TABLE news_items ADD COLUMN content_en TEXT DEFAULT ''")
+            if "event_type" not in item_cols:
+                c.execute("ALTER TABLE news_items ADD COLUMN event_type TEXT DEFAULT ''")
+            if "l0_done" not in item_cols:
+                c.execute("ALTER TABLE news_items ADD COLUMN l0_done INTEGER DEFAULT 0")
             ent_cols = {r["name"] for r in c.execute("PRAGMA table_info(news_entities)").fetchall()}
             if "canonical_name_en" not in ent_cols:
                 c.execute("ALTER TABLE news_entities ADD COLUMN canonical_name_en TEXT DEFAULT ''")
+            c.execute(
+                """CREATE TABLE IF NOT EXISTS security_entity_map (
+                       secid TEXT NOT NULL,
+                       entity_id INTEGER NOT NULL,
+                       relation TEXT DEFAULT 'company',
+                       weight REAL DEFAULT 1.0,
+                       source TEXT DEFAULT 'auto',
+                       updated_at INTEGER DEFAULT 0,
+                       PRIMARY KEY (secid, entity_id)
+                   )"""
+            )
+            c.execute("CREATE INDEX IF NOT EXISTS idx_sem_entity ON security_entity_map(entity_id)")
+            c.execute(
+                """CREATE TABLE IF NOT EXISTS marker_feedback (
+                       secid TEXT NOT NULL,
+                       item_id INTEGER NOT NULL,
+                       verdict TEXT DEFAULT 'irrelevant',
+                       ts INTEGER DEFAULT 0,
+                       PRIMARY KEY (secid, item_id)
+                   )"""
+            )
+            c.execute(
+                """CREATE TABLE IF NOT EXISTS event_calibration (
+                       event_type TEXT PRIMARY KEY,
+                       avg_abs_ret REAL DEFAULT 0,
+                       base_abs_ret REAL DEFAULT 0,
+                       boost REAL DEFAULT 0,
+                       samples INTEGER DEFAULT 0,
+                       updated_at INTEGER DEFAULT 0
+                   )"""
+            )
             # Zero-token backfill for existing English items
             c.execute(
                 "UPDATE news_items SET title_en=title_orig, summary_en=summary_orig "
@@ -741,6 +902,23 @@ class NewsStore:
             c.execute("CREATE INDEX IF NOT EXISTS idx_news_emb_model ON news_emb(model)")
             c.execute("CREATE INDEX IF NOT EXISTS idx_nie_entity ON news_item_entities(entity_id, item_id, sentiment)")
             c.execute("CREATE INDEX IF NOT EXISTS idx_news_canon_read ON news_items(is_canonical, read)")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_news_event_type ON news_items(event_type, published_at DESC)")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_news_l0 ON news_items(is_canonical, l0_done, published_at DESC)")
+            c.execute("CREATE TABLE IF NOT EXISTS news_meta (k TEXT PRIMARY KEY, v TEXT)")
+            # One-time: recent Chinese flashes skipped L1 before; queue them for LLM scoring (no translation)
+            if not c.execute("SELECT 1 FROM news_meta WHERE k='l1_requeue_zh_v1'").fetchone():
+                cutoff_q = int(time.time()) - 7 * 86400
+                c.execute(
+                    """UPDATE news_items SET l1_status='pending'
+                       WHERE is_canonical=1 AND l1_status='done' AND impact=0
+                         AND (entities_json IS NULL OR entities_json IN ('','[]'))
+                         AND published_at >= ?""",
+                    (cutoff_q,),
+                )
+                c.execute(
+                    "INSERT OR REPLACE INTO news_meta(k, v) VALUES ('l1_requeue_zh_v1', ?)",
+                    (str(int(time.time())),),
+                )
 
             # Backfill authority tiers for feeds that still have default/NULL tier
             for fr in c.execute("SELECT id, name, url, category, tier FROM feeds").fetchall():
@@ -994,7 +1172,7 @@ class NewsStore:
                 is_zh = lang == "zh"
                 is_canonical = 1
                 dedup_reason = ""
-                l1_status = "done" if is_zh else "pending"
+                l1_status = "pending"
                 cluster_id = guid_hash[:12]
                 demote_target_id = 0
 
@@ -1086,6 +1264,10 @@ class NewsStore:
                         has_body=has_body,
                         title=title,
                     )
+                    try:
+                        self._l0_apply(c, new_id, title, summary, tier)
+                    except Exception:
+                        pass
                     canonical_ids.append(new_id)
 
         return {
@@ -1275,20 +1457,277 @@ class NewsStore:
                 eid = int(er["id"])
                 aliases = _safe_json_list(er["aliases_json"])
                 cname_en = str(er["canonical_name_en"] or "").strip()
+                mc = int(er["mention_count"] or 1)
                 self._ent_by_id[eid] = {
                     "id": eid,
                     "canonical_name": er["canonical_name"],
                     "canonical_name_en": cname_en,
                     "entity_type": er["entity_type"] or "ORG",
                     "aliases": aliases,
-                    "mention_count": int(er["mention_count"] or 1),
+                    "mention_count": mc,
                 }
-                self._ent_alias_index[er["canonical_name"].lower()] = eid
+
+                def _bind_alias(alias: str, _eid: int = eid, _mc: int = mc) -> None:
+                    key = str(alias or "").strip().lower()
+                    if not key:
+                        return
+                    cur = self._ent_alias_index.get(key)
+                    if cur is not None and cur != _eid:
+                        old_mc = int((self._ent_by_id.get(cur) or {}).get("mention_count") or 0)
+                        if old_mc >= _mc:
+                            return
+                    self._ent_alias_index[key] = _eid
+
+                _bind_alias(er["canonical_name"])
                 if cname_en:
-                    self._ent_alias_index[cname_en.lower()] = eid
+                    _bind_alias(cname_en)
                 for al in aliases:
-                    self._ent_alias_index[str(al).lower()] = eid
+                    _bind_alias(al)
             self._ent_cache_loaded = True
+
+    def _get_l0_automaton(self, c: sqlite3.Connection) -> _AliasAutomaton:
+        with self._l0_lock:
+            now_t = time.time()
+            if (self._l0_auto is not None
+                    and self._l0_auto_count == len(self._ent_alias_index)
+                    and (now_t - self._l0_auto_at) < 300.0):
+                return self._l0_auto
+            self._ensure_entity_cache(c)
+            auto = _AliasAutomaton()
+            for alias, eid in list(self._ent_alias_index.items()):
+                pat = str(alias or "").strip().lower()
+                if not pat or len(pat) < 2 or len(pat) > 40 or pat.isdigit():
+                    continue
+                if all(ord(ch) < 128 for ch in pat) and len(pat) < 3:
+                    continue
+                auto.add(pat, eid)
+            auto.build()
+            self._l0_auto = auto
+            self._l0_auto_at = now_t
+            self._l0_auto_count = len(self._ent_alias_index)
+            return auto
+
+    def _l0_apply(self, c: sqlite3.Connection, item_id: int, title: str, summary: str, tier: int = 3) -> None:
+        """L0 fast path: dictionary entity linking only (0 LLM tokens).
+
+        Sentiment / impact / main event classification are scored by the L1 LLM batch
+        (including Chinese flashes); here we only fill entities so chart attribution can
+        work immediately, and set a rule-based event_type only as a fallback when blank.
+        """
+        row = c.execute(
+            "SELECT entities_json, event_type FROM news_items WHERE id=?",
+            (int(item_id),),
+        ).fetchone()
+        if not row:
+            return
+        text = f"{title or ''} {(summary or '')[:400]}".strip()
+        if not text:
+            c.execute("UPDATE news_items SET l0_done=1 WHERE id=?", (int(item_id),))
+            return
+        auto = self._get_l0_automaton(c)
+        hits = auto.find(text.lower())
+        cur_ent = str(row["entities_json"] or "[]").strip()
+        has_ent = cur_ent not in ("", "[]")
+        if not has_ent and hits and self._ent_by_id:
+            top = sorted(
+                hits.items(),
+                key=lambda kv: (kv[1], int((self._ent_by_id.get(kv[0]) or {}).get("mention_count") or 0)),
+                reverse=True,
+            )[:5]
+            ents_out = []
+            for eid, _cnt in top:
+                rec = self._ent_by_id.get(eid) or {}
+                if not rec:
+                    continue
+                ents_out.append({
+                    "id": int(eid),
+                    "name": rec.get("canonical_name") or "",
+                    "name_en": rec.get("canonical_name_en") or "",
+                    "type": rec.get("entity_type") or "ORG",
+                    "stance": "neutral",
+                })
+            if ents_out:
+                c.execute(
+                    "UPDATE news_items SET entities_json=? WHERE id=?",
+                    (json.dumps(ents_out, ensure_ascii=False), int(item_id)),
+                )
+                for e in ents_out:
+                    c.execute(
+                        "INSERT OR IGNORE INTO news_item_entities(item_id, entity_id, sentiment) VALUES (?,?,?)",
+                        (int(item_id), int(e["id"]), "neutral"),
+                    )
+        if not str(row["event_type"] or "").strip():
+            c.execute("UPDATE news_items SET event_type=? WHERE id=?", (detect_event_type(text), int(item_id)))
+        c.execute("UPDATE news_items SET l0_done=1 WHERE id=?", (int(item_id),))
+
+    def backfill_l0(self, days: int = 30, limit: int = 800) -> int:
+        cutoff = int(time.time()) - max(1, int(days)) * 86400
+        with self.con() as c:
+            rows = c.execute(
+                """SELECT id, title_orig, title_zh, summary_orig, summary_zh, feed_id
+                   FROM news_items
+                   WHERE is_canonical = 1 AND l0_done = 0 AND published_at >= ?
+                   ORDER BY published_at DESC, id DESC LIMIT ?""",
+                (cutoff, int(limit)),
+            ).fetchall()
+        if not rows:
+            return 0
+        feeds = {f["id"]: f for f in self.list_feeds()}
+        done = 0
+        with self._write_lock, self.con() as c:
+            self._get_l0_automaton(c)
+            for r in rows:
+                f = feeds.get(r["feed_id"]) or {}
+                tier = int(f.get("tier") or infer_feed_tier(
+                    f.get("name") or "", f.get("url") or "", f.get("category") or ""
+                ))
+                title = r["title_orig"] or r["title_zh"] or ""
+                summary = r["summary_orig"] or r["summary_zh"] or ""
+                try:
+                    self._l0_apply(c, int(r["id"]), title, summary, tier)
+                except Exception:
+                    c.execute("UPDATE news_items SET l0_done=1 WHERE id=?", (int(r["id"]),))
+                done += 1
+        return done
+
+    def link_security_entity(
+        self,
+        secid: str,
+        name: str,
+        *,
+        name_en: str = "",
+        aliases: list[str] | None = None,
+        relation: str = "company",
+        weight: float = 1.0,
+    ) -> int:
+        secid = str(secid or "").strip()
+        name = str(name or "").strip()
+        aliases_clean = [str(a).strip() for a in (aliases or []) if str(a).strip()]
+        if not secid:
+            return 0
+        now = int(time.time())
+        eid = 0
+        with self._write_lock, self.con() as c:
+            self._ensure_entity_cache(c)
+            # 1) exact canonical name / English name match first (avoids alias collisions like 英伟达股票)
+            for nm in [name, name_en, *aliases_clean]:
+                nm_s = str(nm or "").strip()
+                if not nm_s:
+                    continue
+                row = c.execute(
+                    """SELECT id FROM news_entities
+                       WHERE (lower(canonical_name)=lower(?) OR lower(canonical_name_en)=lower(?))
+                         AND entity_type IN ('ORG','ASSET')
+                       ORDER BY mention_count DESC LIMIT 1""",
+                    (nm_s, nm_s),
+                ).fetchone()
+                if row:
+                    eid = int(row["id"])
+                    break
+            # 2) then the alias index (highest mention-count entity wins)
+            if eid <= 0:
+                for nm in [name, name_en, *aliases_clean]:
+                    if not nm:
+                        continue
+                    hit = self._ent_alias_index.get(str(nm).lower())
+                    if hit:
+                        eid = int(hit)
+                        break
+            # 3) fuzzy containment fallback
+            if eid <= 0 and name:
+                like = f"%{name}%"
+                row = c.execute(
+                    """SELECT id FROM news_entities
+                       WHERE (canonical_name LIKE ? OR canonical_name_en LIKE ?)
+                         AND entity_type IN ('ORG','ASSET')
+                       ORDER BY mention_count DESC LIMIT 1""",
+                    (like, like),
+                ).fetchone()
+                if row:
+                    eid = int(row["id"])
+            if eid <= 0 and name:
+                canon_en = name_en or (name if all(ord(ch) < 128 for ch in name) else "")
+                aliases_all: list[str] = []
+                for a in aliases_clean + ([name_en] if name_en else []):
+                    if a and a.lower() != name.lower() and a not in aliases_all:
+                        aliases_all.append(a)
+                cur = c.execute(
+                    """INSERT INTO news_entities
+                       (canonical_name, canonical_name_en, entity_type, aliases_json, mention_count, updated_at)
+                       VALUES (?, ?, 'ORG', ?, 0, ?)""",
+                    (name, canon_en, json.dumps(aliases_all[:24], ensure_ascii=False), now),
+                )
+                eid = int(cur.lastrowid or 0)
+                if eid > 0:
+                    with self._ent_cache_lock:
+                        self._ent_by_id[eid] = {
+                            "id": eid, "canonical_name": name, "canonical_name_en": canon_en,
+                            "entity_type": "ORG", "aliases": aliases_all[:24], "mention_count": 0,
+                        }
+                        self._ent_alias_index[name.lower()] = eid
+                        if canon_en:
+                            self._ent_alias_index[canon_en.lower()] = eid
+                        for a in aliases_all[:24]:
+                            self._ent_alias_index[str(a).lower()] = eid
+                    with self._l0_lock:
+                        self._l0_auto = None
+                    # let the L0 backfill re-scan recent items mentioning this new entity
+                    cutoff_b = int(time.time()) - 30 * 86400
+                    for a in [name, *aliases_all[:4]]:
+                        if len(str(a)) < 2:
+                            continue
+                        c.execute(
+                            """UPDATE news_items SET l0_done=0
+                               WHERE is_canonical=1 AND published_at>=? AND l0_done=1 AND (
+                                   title_orig LIKE ? OR title_zh LIKE ? OR summary_orig LIKE ? OR summary_zh LIKE ?)""",
+                            (cutoff_b, f"%{a}%", f"%{a}%", f"%{a}%", f"%{a}%"),
+                        )
+            if eid > 0:
+                c.execute(
+                    """INSERT INTO security_entity_map (secid, entity_id, relation, weight, source, updated_at)
+                       VALUES (?, ?, ?, ?, 'auto', ?)
+                       ON CONFLICT(secid, entity_id) DO UPDATE SET
+                           relation=excluded.relation, weight=excluded.weight, updated_at=excluded.updated_at""",
+                    (secid, eid, relation, float(weight), now),
+                )
+        return eid
+
+    def get_security_entities(self, secid: str) -> list[dict]:
+        try:
+            with self.con() as c:
+                rows = c.execute(
+                    "SELECT entity_id, relation, weight FROM security_entity_map WHERE secid=?",
+                    (str(secid or "").strip(),),
+                ).fetchall()
+                return [dict(r) for r in rows]
+        except Exception:
+            return []
+
+    def record_marker_feedback(self, secid: str, item_id: int, verdict: str = "irrelevant") -> None:
+        secid = str(secid or "").strip()
+        if not secid or not item_id:
+            return
+        verdict = str(verdict or "irrelevant").strip().lower()
+        with self._write_lock, self.con() as c:
+            if verdict == "irrelevant":
+                c.execute(
+                    """INSERT INTO marker_feedback(secid, item_id, verdict, ts) VALUES (?,?,?,?)
+                       ON CONFLICT(secid, item_id) DO UPDATE SET verdict=excluded.verdict, ts=excluded.ts""",
+                    (secid, int(item_id), verdict, int(time.time())),
+                )
+            else:
+                c.execute("DELETE FROM marker_feedback WHERE secid=? AND item_id=?", (secid, int(item_id)))
+
+    def irrelevant_marker_ids(self, secid: str) -> set[int]:
+        try:
+            with self.con() as c:
+                rows = c.execute(
+                    "SELECT item_id FROM marker_feedback WHERE secid=? AND verdict='irrelevant'",
+                    (str(secid or "").strip(),),
+                ).fetchall()
+                return {int(r["item_id"]) for r in rows}
+        except Exception:
+            return set()
 
     def upsert_item_entities(
         self,
@@ -1801,7 +2240,8 @@ class NewsStore:
                            summary_zh=COALESCE(NULLIF(?, ''), summary_zh),
                            title_en=COALESCE(NULLIF(?, ''), title_en),
                            summary_en=COALESCE(NULLIF(?, ''), summary_en),
-                           sentiment=?, impact=?, conflict_level=?, tags_json=?, l1_status=?
+                           sentiment=?, impact=?, conflict_level=?, tags_json=?,
+                           event_type=COALESCE(NULLIF(?, ''), event_type), l1_status=?
                        WHERE id=?""",
                     (
                         u.get("title_zh") or "",
@@ -1812,6 +2252,7 @@ class NewsStore:
                         int(u.get("impact") or 0),
                         int(u.get("conflict_level")) if u.get("conflict_level") is not None else -1,
                         json.dumps(u.get("tags") or [], ensure_ascii=False),
+                        str(u.get("event_type") or "").strip(),
                         u.get("l1_status") or "done",
                         int(u["id"]),
                     ),
@@ -2145,23 +2586,35 @@ def _call_llm(
             "model": model,
             "temperature": 0.1,
             "stream": False,
+            "reasoning_effort": "off",
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         }
 
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers=headers,
-        method="POST",
-    )
-    try:
+    def _do_call(p: dict) -> tuple[str, dict]:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(p, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
         with prov_mod.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", "replace")
+            return resp.read().decode("utf-8", "replace"), {}
+
+    try:
+        raw, _ = _do_call(payload)
     except urllib.error.HTTPError as e:
-        raise RuntimeError(prov_mod.http_error_text(e)) from None
+        # Some OpenAI-compatible gateways reject the reasoning_effort field; retry once without it
+        if e.code in (400, 422) and "reasoning_effort" in payload:
+            payload.pop("reasoning_effort", None)
+            try:
+                raw, _ = _do_call(payload)
+            except urllib.error.HTTPError as e2:
+                raise RuntimeError(prov_mod.http_error_text(e2)) from None
+        else:
+            raise RuntimeError(prov_mod.http_error_text(e)) from None
 
     obj = json.loads(raw)
     if usage_db and isinstance(obj, dict):
@@ -2335,6 +2788,17 @@ class NewsManager:
             return
         self._started = True
         threading.Thread(target=self._loop, daemon=True, name="o2-news-loop").start()
+        threading.Thread(target=self._l0_backfill_loop, daemon=True, name="o2-news-l0").start()
+
+    def _l0_backfill_loop(self) -> None:
+        time.sleep(5.0)
+        while True:
+            try:
+                n = self.store.backfill_l0(days=30, limit=1500)
+            except Exception:
+                n = 0
+            if n <= 0:
+                time.sleep(20.0)
 
     def wake(self) -> None:
         self._wake.set()
@@ -3401,8 +3865,10 @@ class NewsManager:
                     en_base_prompt = (
                         "Financial & geopolitical news analyzer. Return ONLY a strict JSON array.\n"
                         "Item: {\"id\":num,\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"tag\"],"
+                        "\"ev\":\"earnings|guidance|ma|regulation|sanctions|tariffs|geopolitics|macro|central_bank|product|management|legal|rating|capital|partnership|accident|other\","
                         "\"en\":[{\"n\":\"Canonical English Entity\",\"t\":\"ORG|PER|LOC|ASSET\",\"s\":\"b|s|n\"}]}\n"
                         "Rules: st/s: b=bullish s=bearish n=neutral; cl: 0=normal 3=tariffs/sanctions 5=major conflict (omit 0); "
+                        "ev: the single dominant event type; "
                         "tg: 1-3 tags; en: <=3 trackable proper nouns (no generic nouns/event phrases; normalize to main entity; [] if none)."
                     )
                     for i in range(0, len(en_todo), 20):
@@ -3460,6 +3926,7 @@ class NewsManager:
                                 "impact": imp,
                                 "conflict_level": cl_val,
                                 "tags": tags,
+                                "event_type": normalize_event_type(res.get("ev") or res.get("event_type"), f"{src['title_orig']} {src['summary_orig']}"),
                                 "l1_status": "done",
                             })
                             if ents and imp >= 2:
@@ -3477,8 +3944,10 @@ class NewsManager:
                     to_en_prompt = (
                         "Financial & geopolitical news translator. Translate each item into concise English and extract entities/sentiment. Return ONLY a strict JSON array.\n"
                         "Item: {\"id\":num,\"te\":\"English Headline\",\"se\":\"1-sentence English lead\",\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"tag\"],"
+                        "\"ev\":\"earnings|guidance|ma|regulation|sanctions|tariffs|geopolitics|macro|central_bank|product|management|legal|rating|capital|partnership|accident|other\","
                         "\"en\":[{\"n\":\"Canonical English Entity\",\"t\":\"ORG|PER|LOC|ASSET\",\"a\":\"Original\",\"s\":\"b|s|n\"}]}\n"
                         "Rules: st/s: b=bullish s=bearish n=neutral; cl: 0=normal 1=watch 2=disruption 3=tariffs/sanctions 4=escalation 5=major conflict (omit 0); "
+                        "ev: the single dominant event type; "
                         "tg: 1-3 tags; en: <=3 trackable proper nouns (no generic nouns/event phrases; omit `a` if equal to `n`; [] if none)."
                     )
                     for i in range(0, len(other_todo), 16):
@@ -3528,6 +3997,7 @@ class NewsManager:
                                     "impact": imp,
                                     "conflict_level": cl_val,
                                     "tags": tags,
+                                    "event_type": normalize_event_type(res.get("ev") or res.get("event_type"), f"{src['title_orig']} {src['summary_orig']}"),
                                     "l1_status": "done",
                                 }
                                 if src["lang"] == "zh":
@@ -3577,8 +4047,10 @@ class NewsManager:
                 zh_base_prompt = (
                     "Financial & geopolitical news analyzer (Chinese output). Return ONLY a strict JSON array.\n"
                     "Item: {\"id\":num,\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"中文标签\"],"
+                    "\"ev\":\"earnings|guidance|ma|regulation|sanctions|tariffs|geopolitics|macro|central_bank|product|management|legal|rating|capital|partnership|accident|other\","
                     "\"en\":[{\"n\":\"规范中文实体名\",\"t\":\"ORG|PER|LOC|ASSET\",\"s\":\"b|s|n\"}]}\n"
                     "Rules: st/s: b=bullish s=bearish n=neutral; cl: 0=normal 3=tariffs/sanctions 5=major conflict (omit 0); "
+                    "ev: the single dominant event type; "
                     "tg: 1-3 Chinese tags (put event names in tg); en: <=3 trackable proper nouns in Simplified Chinese "
                     "(no generic nouns or event phrases; normalize derivatives to main entity, e.g. 特朗普政府->特朗普; [] if none)."
                 )
@@ -3643,6 +4115,7 @@ class NewsManager:
                             "impact": imp,
                             "conflict_level": cl_val,
                             "tags": tags,
+                            "event_type": normalize_event_type(res.get("ev") or res.get("event_type") if res else "", f"{src['title_orig']} {src['summary_orig']}"),
                             "l1_status": "done",
                         })
                         if ents and imp >= 2:
@@ -3659,8 +4132,10 @@ class NewsManager:
             base_sys_prompt = (
                 "Multilingual financial & geopolitical translator. Translate each item into concise Simplified Chinese and extract entities/sentiment. Return ONLY a strict JSON array.\n"
                 "Item: {\"id\":num,\"tz\":\"中文标题\",\"sz\":\"1句中文导语\",\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"中文标签\"],"
+                "\"ev\":\"earnings|guidance|ma|regulation|sanctions|tariffs|geopolitics|macro|central_bank|product|management|legal|rating|capital|partnership|accident|other\","
                 "\"en\":[{\"n\":\"规范中文实体名\",\"t\":\"ORG|PER|LOC|ASSET\",\"a\":\"原文名\",\"s\":\"b|s|n\"}]}\n"
                 "Rules: st/s: b=bullish s=bearish n=neutral; cl: 0=normal 1=watch 2=disruption 3=tariffs/sanctions 4=escalation 5=major conflict (omit 0); "
+                "ev: the single dominant event type; "
                 "tg: 1-3 Chinese tags (put event names in tg); en: <=3 trackable proper nouns in Simplified Chinese "
                 "(no generic nouns or event phrases; normalize derivatives to main entity; omit `a` if equal to `n`; [] if none)."
             )
@@ -3719,6 +4194,7 @@ class NewsManager:
                             "impact": imp,
                             "conflict_level": cl_val,
                             "tags": tags,
+                            "event_type": normalize_event_type(res.get("ev") or res.get("event_type"), f"{src['title_orig']} {src['summary_orig']}"),
                             "l1_status": "done",
                         }
                         if src["lang"] == "en":

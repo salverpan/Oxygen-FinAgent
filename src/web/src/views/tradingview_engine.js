@@ -64,7 +64,7 @@ export const TV_I18N = {
     long_lbl: '多', short_lbl: '空', rr_lbl: '盈亏比', target_lbl: '目标', stop_lbl: '止损', bars_unit: '根',
     act_eye: '隐藏 / 显示', act_settings: '参数设置', act_remove: '移除',
     act_switch_scale: '点击切换坐标系 (同% / 左轴 / 副窗)',
-    layer_markers: '事件锚点', open_pine_cta: '打开 Pine 编辑器编写脚本',
+    layer_markers: '事件锚点', layer_markers_scope: '事件范围', scope_all: '全部', scope_company: '公司', scope_macro: '宏观', ev_irrelevant: '不相关', open_pine_cta: '打开 Pine 编辑器编写脚本',
     tip_snap: '导出 PNG', tip_theme: '浅色 / 深色', tip_fs: '全屏', tip_lang: '切换语言',
     loading_bars: '正在加载行情 K 线…', no_bars: '暂无该标的 K 线数据', searching: '搜索中…',
     wl_empty: '暂无自选标的，可点击左上角搜索添加',
@@ -131,10 +131,23 @@ export const TV_I18N = {
     long_lbl: 'Long', short_lbl: 'Short', rr_lbl: 'R:R', target_lbl: 'Target', stop_lbl: 'Stop', bars_unit: 'bars',
     act_eye: 'Toggle Visibility', act_settings: 'Settings', act_remove: 'Remove',
     act_switch_scale: 'Cycle Scale Mode (Same % / Left / Pane)',
-    layer_markers: 'Event Markers', open_pine_cta: 'Open Pine Editor',
+    layer_markers: 'Event Markers', layer_markers_scope: 'Marker Scope', scope_all: 'All', scope_company: 'Company', scope_macro: 'Macro', ev_irrelevant: 'Not relevant', open_pine_cta: 'Open Pine Editor',
     tip_snap: 'Export PNG', tip_theme: 'Light / Dark', tip_fs: 'Fullscreen', tip_lang: 'Switch Language',
     loading_bars: 'Loading OHLCV bars…', no_bars: 'No K-line data available', searching: 'Searching…',
     wl_empty: 'No watchlist symbols yet',
+  },
+}
+
+export const EVENT_TYPES_I18N = {
+  zh: {
+    earnings: '财报', guidance: '指引', ma: '并购', regulation: '监管', sanctions: '制裁', tariffs: '关税',
+    geopolitics: '地缘', macro: '宏观数据', central_bank: '央行', product: '产品', management: '人事',
+    legal: '法律', rating: '评级', capital: '融资/回购', partnership: '合作/订单', accident: '事故', other: '其他',
+  },
+  en: {
+    earnings: 'Earnings', guidance: 'Guidance', ma: 'M&A', regulation: 'Regulation', sanctions: 'Sanctions', tariffs: 'Tariffs',
+    geopolitics: 'Geopolitics', macro: 'Macro data', central_bank: 'Central bank', product: 'Product', management: 'Management',
+    legal: 'Legal', rating: 'Rating', capital: 'Capital/IR', partnership: 'Partnership', accident: 'Accident', other: 'Other',
   },
 }
 

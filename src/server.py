@@ -901,6 +901,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._market_layout_save()
         if u.path == "/api/market/watchlist":
             return self._market_watchlist_post()
+        if u.path == "/api/market/news_feedback":
+            return self._market_news_feedback()
         if u.path == "/api/market/drawings":
             return self._market_drawings_post()
         if u.path == "/api/chart/state":
@@ -2822,6 +2824,22 @@ class Handler(BaseHTTPRequestHandler):
             if quote is None and secid:
                 self._spawn_watchlist_quote_enrich(secid, sym, nm)
             return self._json({"ok": True, "items": items, "quote": quote})
+        except Exception as e:
+            return self._err(str(e))
+
+    def _market_news_feedback(self) -> None:
+        body = self._body()
+        secid = str(body.get("secid") or "").strip()
+        verdict = str(body.get("verdict") or "irrelevant").strip().lower()
+        try:
+            item_id = int(body.get("item_id") or body.get("news_id") or 0)
+        except (TypeError, ValueError):
+            item_id = 0
+        if not secid or item_id <= 0:
+            return self._err("secid 与 item_id 不能为空")
+        try:
+            res = STATE.market.news_feedback(secid, item_id, verdict)
+            return self._json(res)
         except Exception as e:
             return self._err(str(e))
 

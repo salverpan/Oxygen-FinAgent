@@ -24,7 +24,7 @@ async function fetchOlderKlineBars({ secid, interval = '1d', before = '', limit 
 }
 import {
   TV_I18N, DRAWING_TOOLS, CHART_STYLES, COMPARE_PALETTE, SWATCH_COLORS, HUD_COLORS,
-  INDICATOR_CATALOG, PINE_TEMPLATES,
+  INDICATOR_CATALOG, PINE_TEMPLATES, EVENT_TYPES_I18N,
   computeIndicatorInstance,
   normalizeO2Bars, alignOverlayBarsToPrimary, o2DrawingsToCanvas, canvasDrawingsToO2, indDisplayTitle,
   timeToBarIdx, parseChartTimeMs, getFutureTimeline,
@@ -201,6 +201,7 @@ export const TradingViewWorkbench = {
       leftYMin: null,
       leftYMax: null,
       showMarkers: true,
+      markerScope: 'all',
       layerFilter: 'all',
       rightPanelOpen: true,
       rightTab: 'watchlist',
@@ -950,23 +951,31 @@ export const TradingViewWorkbench = {
 
       // Real O2 Event Markers (from /api/market/kline markers)
       layout.eventHitboxes = []
-      if (st.showMarkers && st.markers.length) {
+      const scopeFilter = st.markerScope || 'all'
+      const visibleMarkers = st.markers.filter((mk) => scopeFilter === 'all' || (mk.scope || 'company') === scopeFilter)
+      if (st.showMarkers && visibleMarkers.length) {
         const seenIdx = new Set()
-        for (const mk of st.markers) {
+        for (const mk of visibleMarkers) {
           const mt = String(mk.time || '').trim()
           if (!mt || !Number.isFinite(parseChartTimeMs(mt))) continue
           const bIdx = timeToBarIdx(mt, bars, st.interval)
           if (bIdx == null || bIdx < loIdx || bIdx > hiIdx || seenIdx.has(bIdx)) continue
           seenIdx.add(bIdx)
           const ex = idxToX(bIdx + 0.5, layout), ey = mainPane.top + mainPane.height - 15
-          const ec = mk.color || blueCol
+          const sent = mk.sentiment || 'neutral'
+          const ec = sent === 'bullish' ? upCol : (sent === 'bearish' ? dnCol : (mk.color || blueCol))
           const key = `${st.secid}|${mt}`
           const act = st.activeEventKey === key
           g.fillStyle = act ? ec : bg; g.strokeStyle = ec; g.lineWidth = 1.4
           g.beginPath(); g.arc(ex, ey, 9, 0, Math.PI * 2); g.fill(); g.stroke()
           const badge = lang() === 'zh' ? '讯' : 'N'
           g.font = '600 10px ' + fontSans; g.fillStyle = act ? '#fff' : ec; g.textAlign = 'center'
-          g.fillText(badge, ex, ey + 3.5); g.textAlign = 'left'
+          g.fillText(badge, ex, ey + 3.5)
+          if (sent === 'bullish' || sent === 'bearish') {
+            g.font = '700 9px ' + fontSans
+            g.fillText(sent === 'bullish' ? '▲' : '▼', ex, ey - 11)
+          }
+          g.textAlign = 'left'
           layout.eventHitboxes.push({ x: ex, y: ey, r: 12, mk, bar: bars[bIdx], key })
         }
       }
@@ -1630,7 +1639,7 @@ export const TradingViewWorkbench = {
       const evHtml = [
         ...st.newsEvents.slice(0, 3).map((ev) => `
           <div class="tvw-det-ev-item" data-focus-time="${esc(ev.time)}">
-            <div class="tvw-det-ev-top"><span class="tvw-event-tag news">${t('ev_news')}</span><span class="tvw-event-date tv-num">${esc(String(ev.time || '').slice(0, 10))}</span></div>
+            <div class="tvw-det-ev-top"><span class="tvw-event-tag news">${t('ev_news')}${ev.event_type ? ' · ' + esc(eventTypeText(ev.event_type)) : ''}</span><span class="tvw-event-date tv-num">${esc(String(ev.time || '').slice(0, 10))}</span></div>
             <div class="tvw-det-ev-txt">${esc(ev.title)}</div>
             <button type="button" class="tvw-ev-open" data-open-news="${esc(ev.id)}" title="${t('act_open_news')}">${t('act_open_news')} ↗</button>
           </div>
@@ -1801,6 +1810,9 @@ export const TradingViewWorkbench = {
       }
       if (st.activeIndCat === 'all' || st.activeIndCat === 'extra') {
         html.push(`<div class="tvw-ind-cat-row" data-toggle-extra="markers"><div><div class="tvw-ind-cat-title">${t('layer_markers')}</div></div><span class="tvw-ind-cat-tag">${st.showMarkers ? 'ON' : 'OFF'}</span></div>`)
+        const scCur = st.markerScope || 'all'
+        const scLabel = scCur === 'company' ? t('scope_company') : (scCur === 'macro' ? t('scope_macro') : t('scope_all'))
+        html.push(`<div class="tvw-ind-cat-row" data-marker-scope-cycle="1"><div><div class="tvw-ind-cat-title">${t('layer_markers_scope')}</div></div><span class="tvw-ind-cat-tag">${scLabel}</span></div>`)
         html.push(`<div class="tvw-ind-cat-row" data-open-pine="1"><div><div class="tvw-ind-cat-title">${t('open_pine_cta')}</div><div class="tvw-ind-cat-sub">Pine Script v5 · Top 10 Strategies</div></div><span class="tvw-ind-cat-tag">Pine v5</span></div>`)
       }
       listEl.innerHTML = html.join('')
@@ -2228,10 +2240,20 @@ export const TradingViewWorkbench = {
       ctx.tab.value = 'news'
       if (typeof ctx.selectNewsItem === 'function') ctx.selectNewsItem({ id })
     }
+    function eventTypeText(et) {
+      if (!et) return ''
+      const m = EVENT_TYPES_I18N[lang() === 'en' ? 'en' : 'zh'] || EVENT_TYPES_I18N.zh
+      return m[et] || et
+    }
     function showEventPopover(hb) {
       const pop = q('[data-el="event-pop"]'); if (!pop) return
       const evs = (hb.mk.events && hb.mk.events.length) ? hb.mk.events : [{ id: hb.mk.news_id, title: hb.mk.title || '', sentiment: 'neutral' }]
-      pop.innerHTML = `<div class="tvw-event-pop-head"><span class="tvw-event-tag news">${t('ev_news')}${evs.length > 1 ? ' · ' + evs.length : ''}</span><span class="tvw-event-date tv-num">${esc(hb.bar.time)}</span></div>` + evs.slice(0, 4).map((e) => `<div class="tvw-event-row" data-open-news="${esc(e.id)}" style="border-left-color:${SENT_COLOR[e.sentiment] || SENT_COLOR.neutral}"><span>${esc(e.title)}</span></div>`).join('')
+      const scopeTag = hb.mk.scope === 'macro' ? ` · ${t('scope_macro')}` : ''
+      const head = `<div class="tvw-event-pop-head"><span class="tvw-event-tag news">${t('ev_news')}${evs.length > 1 ? ' · ' + evs.length : ''}${scopeTag}</span><span class="tvw-event-date tv-num">${esc(hb.bar.time)}</span></div>`
+      const rows = evs.slice(0, 4).map((e) => `<div class="tvw-event-row" data-open-news="${esc(e.id)}" style="border-left-color:${SENT_COLOR[e.sentiment] || SENT_COLOR.neutral}"><span>${esc(e.title)}</span>${e.event_type ? `<em style="font-style:normal;opacity:.6;margin-left:6px;font-size:10px">${esc(eventTypeText(e.event_type))}</em>` : ''}</div>`).join('')
+      const firstId = evs[0] && evs[0].id
+      const foot = firstId ? `<div style="padding:4px 8px 8px;text-align:right"><button type="button" class="tvw-ev-open" data-fb-news="${esc(firstId)}" data-fb-secid="${esc(st.secid)}">${esc(t('ev_irrelevant'))}</button></div>` : ''
+      pop.innerHTML = head + rows + foot
       pop.style.left = Math.max(st.layout.plotLeft + 8, Math.min(st.layout.plotLeft + st.layout.plotW - 272, hb.x - 132)) + 'px'
       pop.style.top = Math.max(12, hb.y - 138) + 'px'
       pop.classList.add('show')
@@ -3183,6 +3205,30 @@ export const TradingViewWorkbench = {
       // Delegated clicks inside root + body portal overlays
       const onRootDelegatedClick = (e) => {
         const onw = e.target.closest('[data-open-news]'); if (onw) { e.stopPropagation(); openNewsItem(onw.dataset.openNews); return }
+        const fbBtn = e.target.closest('[data-fb-news]')
+        if (fbBtn) {
+          e.stopPropagation()
+          const sid = fbBtn.dataset.fbSecid || st.secid
+          const nid = Number(fbBtn.dataset.fbNews || 0)
+          if (sid && nid) {
+            fetch('/api/market/news_feedback', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ secid: sid, item_id: nid, verdict: 'irrelevant' }),
+            }).then(() => {
+              const ep = q('[data-el="event-pop"]'); if (ep) ep.classList.remove('show')
+              st.pinnedEventKey = null; st.activeEventKey = null
+              loadPrimaryKline(st.secid, { skipFund: true })
+            }).catch(() => {})
+          }
+          return
+        }
+        const scCycle = e.target.closest('[data-marker-scope-cycle]')
+        if (scCycle) {
+          const order = ['all', 'company', 'macro']
+          st.markerScope = order[(order.indexOf(st.markerScope || 'all') + 1) % 3]
+          renderIndicatorsModal((q('[data-el="ind-search-input"]') || {}).value || '')
+          renderChart(); notifyState(true); return
+        }
         const tInd = e.target.closest('[data-toggle-ind]'); if (tInd) { e.stopPropagation(); const it = st.indicators.find((x) => x.id === tInd.dataset.toggleInd); if (it) { it.visible = !it.visible; renderChart(); notifyState(true) } return }
         const eInd = e.target.closest('[data-edit-ind]'); if (eInd) { e.stopPropagation(); openIndicatorSettings(eInd.dataset.editInd); return }
         const rInd = e.target.closest('[data-rm-ind]'); if (rInd) { e.stopPropagation(); st.indicators = st.indicators.filter((x) => x.id !== rInd.dataset.rmInd); renderStrategyPanel(); renderChart(); notifyState(true); return }

@@ -380,20 +380,80 @@ def _http_json_proxy(
         hdrs.update(headers)
     return http_get_json(url, headers=hdrs, timeout=timeout, proxy_url=px)
 
-_NEWS_KEYWORDS_MAP: list[tuple[tuple[str, ...], list[str]]] = [
-    (("GC00Y", "GLD", "SI00Y", "XAU"), ["黄金", "Gold", "美联储", "FOMC", "Fed", "利率", "降息", "央行"]),
-    (("CL00Y", "B00Y", "NG00Y", "601857", "00883", "OIL"), ["原油", "油价", "OPEC", "Brent", "WTI", "能源", "天然气", "伊朗", "中东"]),
-    (("601919", "601872", "600026", "002352", "601006", "01919"), ["航运", "港口", "集装箱", "运价", "SCFI", "BDI", "物流", "铁路", "中远", "顺丰", "俄铁", "红海"]),
-    (("USDCNH", "EURUSD", "USDJPY", "GBPUSD", "UDI"), ["汇率", "人民币", "美元", "美联储", "央行", "利率"]),
-    (("USDRUB", "CNYRUB", "EURRUB"), ["卢布", "俄罗斯", "俄央行", "ЦБ РФ", "制裁", "俄铁"]),
-    (("NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "NDX", "QQQ"), ["AI", "芯片", "半导体", "英伟达", "算力", "科技", "美联储"]),
-    (("000001", "399300", "399001", "399006", "510300", "511090"), ["A股", "央行", "降准", "财政", "政策", "证监会", "GDP", "关税"]),
-    (("HSI", "HSTECH", "00700", "09988", "03690", "BABA"), ["港股", "恒生", "腾讯", "阿里", "美团", "人民币"]),
-    (("bitcoin", "ethereum", "solana"), ["Bitcoin", "比特币", "加密", "Crypto", "ETF", "SEC"]),
-]
+# Exact-secid macro keyword map: ONLY applied to indices / commodities / FX / crypto,
+# never to individual stocks (fixes e.g. "000001" colliding between 上证指数 and 平安银行).
+_MACRO_KEYWORDS_BY_SECID: dict[str, list[str]] = {
+    "1.000001": ["A股", "沪指", "上证", "证监会", "降准", "降息", "央行", "财政", "GDP", "关税", "北向资金"],
+    "0.399001": ["A股", "深成指", "深证", "证监会", "降准", "降息", "央行", "政策", "GDP", "关税"],
+    "0.399300": ["A股", "沪深300", "证监会", "降准", "降息", "央行", "财政", "政策", "GDP", "关税"],
+    "0.399006": ["A股", "创业板", "证监会", "降准", "央行", "政策", "GDP", "关税"],
+    "100.HSI": ["港股", "恒生", "恒指", "南向资金", "腾讯", "阿里", "美团"],
+    "124.HSTECH": ["港股", "恒生科技", "科技股", "腾讯", "阿里", "美团"],
+    "100.SPX": ["美股", "标普", "S&P", "美联储", "FOMC", "非农", "CPI", "财报", "科技股"],
+    "100.NDX": ["美股", "纳指", "纳斯达克", "美联储", "FOMC", "非农", "CPI", "财报", "科技股", "芯片"],
+    "100.DJIA": ["美股", "道指", "道琼斯", "美联储", "FOMC", "CPI"],
+    "100.N225": ["日经", "日股", "日本", "日本央行", "BOJ", "日元"],
+    "100.FTSE": ["英国", "富时", "英股", "英国央行", "BOE"],
+    "100.GDAXI": ["德国", "DAX", "欧股", "欧洲央行", "ECB"],
+    "133.USDCNH": ["人民币", "离岸人民币", "汇率", "美元", "央行", "中间价"],
+    "CBR.USDRUB": ["卢布", "俄罗斯", "俄央行", "制裁", "俄油"],
+    "CBR.CNYRUB": ["卢布", "人民币", "俄罗斯", "俄央行"],
+    "CBR.EURRUB": ["卢布", "欧元", "俄罗斯", "俄央行"],
+    "119.EURUSD": ["欧元", "美元", "汇率", "欧洲央行", "ECB", "美联储"],
+    "119.USDJPY": ["日元", "美元", "汇率", "日本央行", "BOJ", "美联储"],
+    "119.GBPUSD": ["英镑", "美元", "汇率", "英国央行", "BOE", "美联储"],
+    "100.UDI": ["美元指数", "美元", "美联储", "FOMC", "非农", "CPI"],
+    "101.GC00Y": ["黄金", "金价", "Gold", "美联储", "FOMC", "实际利率", "避险", "央行购金"],
+    "101.SI00Y": ["白银", "Silver", "黄金", "美联储"],
+    "102.CL00Y": ["原油", "油价", "OPEC", "WTI", "EIA", "库存", "伊朗", "中东", "俄油"],
+    "112.B00Y": ["原油", "油价", "OPEC", "Brent", "布伦特", "EIA", "伊朗", "中东"],
+    "101.HG00Y": ["铜", "铜价", "Copper", "LME"],
+    "102.NG00Y": ["天然气", "LNG", "Natural Gas", "EIA"],
+    "CG.bitcoin": ["Bitcoin", "比特币", "加密", "Crypto", "ETF", "SEC"],
+    "CG.ethereum": ["Ethereum", "以太坊", "加密", "Crypto", "ETF", "SEC"],
+    "CG.solana": ["Solana", "加密", "Crypto", "ETF", "SEC"],
+    "CG.binancecoin": ["BNB", "币安", "Binance", "加密", "Crypto"],
+    "CG.ripple": ["XRP", "瑞波", "Ripple", "加密", "Crypto"],
+    "CG.dogecoin": ["Dogecoin", "狗狗币", "加密", "Crypto"],
+    "CG.chainlink": ["Chainlink", "加密", "Crypto"],
+    "CG.cardano": ["Cardano", "ADA", "加密", "Crypto"],
+    "107.SPY": ["美股", "标普", "S&P", "ETF", "美联储"],
+    "105.QQQ": ["美股", "纳指", "纳斯达克", "ETF", "科技股", "美联储"],
+    "107.GLD": ["黄金", "Gold", "ETF", "美联储"],
+    "105.TLT": ["美债", "国债", "收益率", "美联储", "利率"],
+    "1.510300": ["A股", "沪深300", "ETF", "证监会", "降准", "央行"],
+    "1.511090": ["国债", "债市", "收益率", "央行", "降准", "降息"],
+}
+_MACRO_KEYWORDS_BY_SECID_LOWER = {k.lower(): v for k, v in _MACRO_KEYWORDS_BY_SECID.items()}
+
+# Strong company-entity aliases for auto-linking secid -> news entity.
+_SECID_ENTITY_ALIASES: dict[str, tuple[str, list[str]]] = {
+    "1.600519": ("Kweichow Moutai", ["贵州茅台", "茅台", "Moutai", "Kweichow Moutai"]),
+    "0.300750": ("CATL", ["宁德时代", "CATL"]),
+    "1.601318": ("Ping An", ["中国平安", "Ping An"]),
+    "1.600036": ("China Merchants Bank", ["招商银行", "招行", "China Merchants Bank", "CMB"]),
+    "0.002594": ("BYD", ["比亚迪", "BYD"]),
+    "1.601899": ("Zijin Mining", ["紫金矿业", "Zijin Mining"]),
+    "1.601857": ("PetroChina", ["中国石油", "中石油", "PetroChina"]),
+    "1.600900": ("China Yangtze Power", ["长江电力", "China Yangtze Power"]),
+    "0.002475": ("Luxshare Precision", ["立讯精密", "Luxshare"]),
+    "105.NVDA": ("NVIDIA", ["英伟达", "NVIDIA", "Nvidia Corp.", "NVDA"]),
+    "105.AAPL": ("Apple", ["苹果", "苹果公司", "Apple", "AAPL"]),
+    "105.MSFT": ("Microsoft", ["微软", "Microsoft", "MSFT"]),
+    "105.AMZN": ("Amazon", ["亚马逊", "Amazon", "AMZN"]),
+    "105.GOOGL": ("Alphabet", ["谷歌", "Alphabet", "Google", "GOOGL"]),
+    "105.META": ("Meta Platforms", ["Meta", "Facebook", "Meta Platforms"]),
+    "105.TSLA": ("Tesla", ["特斯拉", "Tesla", "TSLA"]),
+    "106.BABA": ("Alibaba", ["阿里巴巴", "阿里", "Alibaba", "BABA"]),
+    "116.00700": ("Tencent", ["腾讯控股", "腾讯", "Tencent"]),
+    "116.09988": ("Alibaba", ["阿里巴巴", "阿里", "Alibaba"]),
+    "116.03690": ("Meituan", ["美团", "美团-W", "Meituan"]),
+    "116.00883": ("CNOOC", ["中国海洋石油", "中海油", "CNOOC"]),
+}
 
 _NEWS_MARKER_ROWS_CACHE: dict[tuple, tuple[float, list[dict]]] = {}
 _NEWS_MARKER_CACHE_LOCK = threading.Lock()
+_EVENT_CAL_CACHE_LOCK = threading.Lock()
 
 
 def _num(val, default: float | None = None) -> float | None:
@@ -659,25 +719,32 @@ def _resample_bars(bars: list[dict], iv: str) -> list[dict]:
 
 
 def _symbol_keywords(secid: str, name: str = "") -> list[str]:
-    kws: list[str] = []
-    up = f"{secid} {name}".upper()
-    for keys, words in _NEWS_KEYWORDS_MAP:
-        if any(k.upper() in up for k in keys):
-            kws.extend(words)
-    clean_name = re.sub(r"(ETF|INC|-A|-W|控股|指数|COMEX|NYMEX|当月连续|\(CBR\))", "", name or "", flags=re.I).strip()
-    if len(clean_name) >= 2:
-        kws.append(clean_name)
-    code = secid.split(".", 1)[1] if "." in secid else secid
-    if code and not code.isdigit() and len(code) >= 2:
-        kws.append(code)
-    seen: set[str] = set()
-    out: list[str] = []
-    for k in kws:
-        kl = k.strip()
-        if kl and kl.lower() not in seen:
-            seen.add(kl.lower())
-            out.append(kl)
-    return out[:14]
+    """Exact-secid macro keywords (indices/commodities/FX/crypto only). No fuzzy matching."""
+    return list(_MACRO_KEYWORDS_BY_SECID_LOWER.get(str(secid or "").strip().lower(), []))
+
+
+def _compile_kw_matcher(kw: str):
+    """Return (plain_lower, compiled_regex_for_ascii_or_None). ASCII tokens use word boundaries."""
+    k = str(kw or "").strip()
+    if not k:
+        return "", None
+    if all(ord(c) < 128 for c in k):
+        return k.lower(), re.compile(r"(?<![A-Za-z0-9])" + re.escape(k) + r"(?![A-Za-z0-9])", re.IGNORECASE)
+    return k.lower(), None
+
+
+def _kw_hit_count(kw_list: list[str], text: str) -> int:
+    hits = 0
+    for kw in kw_list:
+        low, rx = _compile_kw_matcher(kw)
+        if not low:
+            continue
+        if rx is not None:
+            if rx.search(text):
+                hits += 1
+        elif low in text.lower():
+            hits += 1
+    return hits
 
 
 def _resolve_tushare_target(secid: str) -> tuple[str, str] | None:
@@ -1194,6 +1261,8 @@ class MarketManager:
         self.cfg = cfg
         self.news_mgr = news_mgr
         self._meta_map: dict[str, dict] = {}
+        self._cal_cache: dict[str, float] = {}
+        self._cal_cache_at = 0.0
         for panel in MARKET_PANELS:
             for it in panel["items"]:
                 self._meta_map[it["secid"]] = {**it, "group": panel["id"]}
@@ -1251,6 +1320,10 @@ class MarketManager:
         def _loop():
             time.sleep(15.0)
             last_ov = 0.0
+            try:
+                self._event_boost_map()
+            except Exception:
+                pass
             last_macro = 0.0
             while True:
                 now = time.time()
@@ -2329,12 +2402,187 @@ class MarketManager:
         ]
         return bars[-limit:], it.get("name") or pair, "CBR"
 
+    def _auto_link_security_entities(self, secid: str, name: str) -> list[dict]:
+        """Resolve / link a chart secid to a structured news entity (strong company relation)."""
+        store = getattr(self.news_mgr, "store", None)
+        if store is None:
+            return []
+        try:
+            rows = store.get_security_entities(secid)
+            if rows:
+                return rows
+        except Exception:
+            pass
+        alias = _SECID_ENTITY_ALIASES.get(secid)
+        meta = self._meta_map.get(secid) or {}
+        names: list[str] = []
+        name_en = ""
+        if alias:
+            name_en = alias[0]
+            names.extend(alias[1])
+        for cand in (name, meta.get("name") or "", alias[0] if alias else ""):
+            cand = str(cand or "").strip()
+            if cand and cand.lower() not in {x.lower() for x in names}:
+                names.append(cand)
+        if not names:
+            return []
+        try:
+            eid = store.link_security_entity(
+                secid, names[0], name_en=name_en or (names[1] if len(names) > 1 else ""),
+                aliases=names[1:], relation="company", weight=1.0,
+            )
+            if eid:
+                return store.get_security_entities(secid)
+        except Exception:
+            pass
+        return []
+
+    def _event_boost_map(self) -> dict[str, float]:
+        """Offline event-study calibrated per-event-type impact boost (cached ~10 min)."""
+        now_t = time.time()
+        with _EVENT_CAL_CACHE_LOCK:
+            if self._cal_cache and now_t - self._cal_cache_at < 60.0:
+                return self._cal_cache
+        try:
+            with self.store.con() as c:
+                c.execute(
+                    """CREATE TABLE IF NOT EXISTS event_calibration (
+                           event_type TEXT PRIMARY KEY,
+                           avg_abs_ret REAL DEFAULT 0,
+                           base_abs_ret REAL DEFAULT 0,
+                           boost REAL DEFAULT 0,
+                           samples INTEGER DEFAULT 0,
+                           updated_at INTEGER DEFAULT 0
+                       )"""
+                )
+                rows = c.execute("SELECT event_type, boost, updated_at FROM event_calibration").fetchall()
+            out = {str(r["event_type"]): float(r["boost"] or 0.0) for r in rows}
+            last_upd = max([int(r["updated_at"] or 0) for r in rows], default=0)
+            with _EVENT_CAL_CACHE_LOCK:
+                self._cal_cache = out
+                self._cal_cache_at = now_t
+            if (not rows
+                    or (now_t - last_upd > 6 * 3600)
+                    or (len(out) < 8 and now_t - last_upd > 300)):
+                threading.Thread(target=self.refresh_event_calibration, daemon=True, name="o2-event-cal").start()
+            return out
+        except Exception:
+            return {}
+
+    def refresh_event_calibration(self, days: int = 120) -> dict:
+        """Offline local event-study calibration using market_bars daily returns.
+
+        For each event_type: average |daily return| of a liquid benchmark on event dates vs baseline.
+        Stored in event_calibration and used to slightly boost / penalise relevance by event type.
+        """
+        now_t = int(time.time())
+        start_d = (datetime.date.today() - datetime.timedelta(days=int(days))).isoformat()
+        try:
+            with self.store.con() as c:
+                c.execute(
+                    """CREATE TABLE IF NOT EXISTS event_calibration (
+                           event_type TEXT PRIMARY KEY,
+                           avg_abs_ret REAL DEFAULT 0,
+                           base_abs_ret REAL DEFAULT 0,
+                           boost REAL DEFAULT 0,
+                           samples INTEGER DEFAULT 0,
+                           updated_at INTEGER DEFAULT 0
+                       )"""
+                )
+                bench = ""
+                for cand in ("1.000001", "100.SPX", "100.NDX", "0.399300"):
+                    row = c.execute(
+                        "SELECT COUNT(*) AS n FROM market_bars WHERE interval='1d' AND secid=? AND trade_date>=?",
+                        (cand, start_d),
+                    ).fetchone()
+                    if row and int(row["n"] or 0) >= 60:
+                        bench = cand
+                        break
+                if not bench:
+                    row = c.execute(
+                        """SELECT secid, COUNT(*) AS n FROM market_bars
+                           WHERE interval='1d' AND trade_date>=?
+                           GROUP BY secid ORDER BY n DESC LIMIT 1""",
+                        (start_d,),
+                    ).fetchone()
+                    bench = str(row["secid"]) if row else ""
+                if not bench:
+                    return {"ok": False, "error": "no benchmark bars"}
+                bar_rows = c.execute(
+                    """SELECT trade_date, close FROM market_bars
+                       WHERE interval='1d' AND secid=? AND trade_date>=? ORDER BY trade_date""",
+                    (bench, start_d),
+                ).fetchall()
+                dates: list[str] = []
+                abs_by_date: dict[str, float] = {}
+                prev_close = None
+                for r in bar_rows:
+                    d = str(r["trade_date"])[:10]
+                    cl = _num(r["close"], 0.0) or 0.0
+                    if prev_close and prev_close > 0 and cl > 0:
+                        dates.append(d)
+                        abs_by_date[d] = abs(cl / prev_close - 1.0)
+                    if cl > 0:
+                        prev_close = cl
+                if len(dates) < 30:
+                    return {"ok": False, "error": "not enough benchmark bars"}
+                base = sum(abs_by_date.values()) / len(abs_by_date)
+                import bisect as _bisect
+                ev_rows = c.execute(
+                    """SELECT event_type, published_at FROM news_items
+                       WHERE is_canonical=1 AND published_at>=? AND event_type!='' AND event_type IS NOT NULL""",
+                    (now_t - int(days) * 86400,),
+                ).fetchall()
+                buckets: dict[str, list[float]] = {}
+                for r in ev_rows:
+                    et = str(r["event_type"] or "")
+                    if not et:
+                        continue
+                    d = datetime.datetime.fromtimestamp(int(r["published_at"] or 0)).strftime("%Y-%m-%d")
+                    idx = _bisect.bisect_left(dates, d)
+                    if idx >= len(dates):
+                        continue
+                    buckets.setdefault(et, []).append(abs_by_date.get(dates[idx], 0.0))
+                c.execute("DELETE FROM event_calibration")
+                n_ins = 0
+                for et, vals in buckets.items():
+                    if len(vals) < 10:
+                        continue
+                    avg = sum(vals) / len(vals)
+                    ratio = (avg / base) if base > 0 else 1.0
+                    boost = max(-0.3, min(0.6, (ratio - 1.0) * 0.5))
+                    c.execute(
+                        "INSERT OR REPLACE INTO event_calibration(event_type, avg_abs_ret, base_abs_ret, boost, samples, updated_at) "
+                        "VALUES (?,?,?,?,?,?)",
+                        (et, round(avg, 6), round(base, 6), round(boost, 4), len(vals), now_t),
+                    )
+                    n_ins += 1
+            with _EVENT_CAL_CACHE_LOCK:
+                self._cal_cache = {}
+                self._cal_cache_at = 0.0
+            return {"ok": True, "benchmark": bench, "types": n_ins}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def news_feedback(self, secid: str, item_id: int, verdict: str = "irrelevant") -> dict:
+        store = getattr(self.news_mgr, "store", None)
+        if store is None:
+            return {"ok": False, "error": "news store unavailable"}
+        try:
+            store.record_marker_feedback(secid, int(item_id), verdict)
+            return {"ok": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
     def _news_markers_for_bars(self, secid: str, name: str, bars: list[dict]) -> tuple[list[dict], list[dict]]:
-        """Industry-standard K-line event attribution across ALL timeframes (5m/15m/60m/1d/1w/1M):
-        - Strict entity/title relevance matching (NO unrelated global macro fallback)
-        - Anomaly-bar anchoring (|ret| >= 1.8*sigma or vol >= 2x 20D avg)
-        - Timeframe-aware alignment (intraday snaps to nearest bar ts; 1d/1w/1M snaps including current active bar)
-        - Per-bar clustering into clean minimal badges (zero overlapping text)
+        """K-line news attribution: entity-ID linked, strong/weak split, per-bar bucketed.
+
+        - Stocks & ETFs: strong company matches only, from security_entity_map -> news_item_entities.
+        - Indices / commodities / FX / crypto: macro keyword layer keyed by exact secid
+          (word-boundary ASCII, no fuzzy substring matching).
+        - Per-bar top-N bucketing prevents recent high-impact news from starving older bars;
+          user "irrelevant" feedback excludes items per secid; event-type boost comes from
+          offline event-study calibration.
         """
         if not self.news_mgr or not bars:
             return [], []
@@ -2361,9 +2609,7 @@ class MarketManager:
             isinstance(b.get("time"), (int, float)) or (len(str(b.get("time") or "")) > 10)
             for b in bars[:5]
         )
-
-        # Build ordered bar anchor list: (raw_time_key, ts_sec)
-        bar_keys: list[str | int] = []
+        bar_keys: list = []
         bar_ts_list: list[int] = []
         bar_key_set: set = set()
         for b in bars:
@@ -2378,24 +2624,16 @@ class MarketManager:
                 bar_ts_list.append(ts_v)
         if not bar_keys:
             return [], []
-
-        # Infer typical bar span (seconds) so news inside the latest open 1w/1M/intraday bar snaps cleanly
         if len(bar_ts_list) >= 2:
             diffs = sorted(max(60, bar_ts_list[i] - bar_ts_list[i - 1]) for i in range(1, len(bar_ts_list)))
             bar_span_sec = diffs[len(diffs) // 2]
         else:
             bar_span_sec = 86400
-        # Allow news slightly after last bar start (e.g., Dec 3 news on "2026-12-01" monthly bar or this week's bar)
         tail_grace_sec = max(bar_span_sec + 86400 * 2, 86400 * 4) if not is_intraday else max(bar_span_sec * 4, 86400)
-
         start_ts = bar_ts_list[0] - max(bar_span_sec, 86400)
         end_ts = bar_ts_list[-1] + tail_grace_sec
 
-        kws = [k.lower() for k in _symbol_keywords(secid, name) if k and len(k.strip()) >= 2]
-        if not kws:
-            return [], []
-
-        # Detect anomaly bars (large move or volume spike)
+        # Anomaly bars (large move or volume spike)
         rets_by_key: dict = {}
         vols_by_key: dict = {}
         ret_vals: list[float] = []
@@ -2434,7 +2672,6 @@ class MarketManager:
                 return bar_keys[-1]
             dt = datetime.datetime.fromtimestamp(pub_ts)
             d = dt.strftime("%Y-%m-%d")
-            # For weekly/monthly bars (span >= 5 days), find the bar bucket containing date d
             if bar_span_sec >= 5 * 86400:
                 if d < bar_keys[0]:
                     return None
@@ -2445,7 +2682,7 @@ class MarketManager:
                     else:
                         break
                 return chosen
-            # Daily bar: after-hours/weekend snaps to next trading bar; latest open day snaps to last bar
+            # Daily bar: after-close / weekend snaps to the next trading bar; latest open bar takes tail
             after_close = dt.hour >= 16 or dt.weekday() >= 5
             if not after_close and d in bar_key_set:
                 return d
@@ -2456,109 +2693,161 @@ class MarketManager:
                 return bar_keys[-1]
             return None
 
-        # Pre-filter by symbol keywords INSIDE SQL before LIMIT: the whole-window
-        # top-N-by-impact cap used to be saturated by a few days of high-impact
-        # global macro items, so ordinary stocks/news (impact 0-3) never survived
-        # the LIMIT and their processed flashes could not be overlaid on the chart.
-        cache_key = (tuple(kws), start_ts // 60, end_ts // 60)
-        rows = None
-        now_tick = time.time()
-        with _NEWS_MARKER_CACHE_LOCK:
-            hit = _NEWS_MARKER_ROWS_CACHE.get(cache_key)
-            if hit and now_tick - hit[0] < 25.0:
-                rows = hit[1]
-            elif hit:
-                _NEWS_MARKER_ROWS_CACHE.pop(cache_key, None)
-        if rows is None:
+        store = self.news_mgr.store
+        try:
+            irrelevant = store.irrelevant_marker_ids(secid)
+        except Exception:
+            irrelevant = set()
+
+        macro_kws_raw = _symbol_keywords(secid, name)
+        scope = "macro" if macro_kws_raw else "company"
+        rows: list[dict] = []
+        if scope == "macro":
+            kws = [k.lower() for k in macro_kws_raw if k and len(k.strip()) >= 2]
+            ckey = ("macro", tuple(kws), start_ts // 60, end_ts // 60)
+            now_tick = time.time()
+            rows = None
+            with _NEWS_MARKER_CACHE_LOCK:
+                hit = _NEWS_MARKER_ROWS_CACHE.get(ckey)
+                if hit and now_tick - hit[0] < 300.0:
+                    rows = hit[1]
+                elif hit:
+                    _NEWS_MARKER_ROWS_CACHE.pop(ckey, None)
+            if rows is None:
+                try:
+                    conds: list[str] = []
+                    params: list = [start_ts, end_ts]
+                    for k in kws:
+                        conds.append(
+                            "(instr(lower(IFNULL(title_zh,'')), ?) > 0"
+                            " OR instr(lower(IFNULL(title_orig,'')), ?) > 0"
+                            " OR instr(lower(IFNULL(entities_json,'')), ?) > 0)"
+                        )
+                        params.extend([k, k, k])
+                    where_kw = " OR ".join(conds)
+                    with store.con() as c:
+                        raw_rows = c.execute(
+                            f"""SELECT id, feed_name, lang, title_orig, title_zh, sentiment, impact,
+                                       published_at, event_type, entities_json
+                                FROM news_items
+                                WHERE IFNULL(is_canonical,1)=1 AND published_at >= ? AND published_at <= ?
+                                  AND ({where_kw})
+                                ORDER BY impact DESC, published_at DESC LIMIT 500""",
+                            params,
+                        ).fetchall()
+                    rows = [dict(r) for r in raw_rows]
+                    with _NEWS_MARKER_CACHE_LOCK:
+                        if len(_NEWS_MARKER_ROWS_CACHE) >= 128:
+                            for old_k in list(_NEWS_MARKER_ROWS_CACHE.keys())[:32]:
+                                _NEWS_MARKER_ROWS_CACHE.pop(old_k, None)
+                        _NEWS_MARKER_ROWS_CACHE[ckey] = (now_tick, rows)
+                except Exception:
+                    return [], []
+        else:
             try:
-                kw_conds: list[str] = []
-                kw_params: list = [start_ts, end_ts]
-                for k in kws:
-                    kw_conds.append(
-                        "(instr(lower(IFNULL(title_zh,'')), ?) > 0"
-                        " OR instr(lower(IFNULL(title_orig,'')), ?) > 0"
-                        " OR instr(lower(IFNULL(entities_json,'')), ?) > 0)"
-                    )
-                    kw_params.extend([k, k, k])
-                kw_where = " OR ".join(kw_conds)
-                with self.news_mgr.store.con() as c:
+                ent_rows = store.get_security_entities(secid)
+            except Exception:
+                ent_rows = []
+            if not ent_rows:
+                ent_rows = self._auto_link_security_entities(secid, name)
+            eids = sorted({int(r["entity_id"]) for r in ent_rows if r.get("entity_id")})
+            if not eids:
+                return [], []
+            try:
+                ph = ",".join("?" for _ in eids)
+                with store.con() as c:
                     raw_rows = c.execute(
-                        f"""SELECT id, feed_name, lang, title_orig, title_zh, sentiment, impact, published_at, entities_json
-                           FROM news_items
-                           WHERE IFNULL(is_canonical, 1) = 1 AND published_at >= ? AND published_at <= ?
-                             AND ({kw_where})
-                           ORDER BY impact DESC, published_at DESC
-                           LIMIT 400""",
-                        kw_params,
+                        f"""SELECT DISTINCT ni.id, ni.feed_name, ni.lang, ni.title_orig, ni.title_zh,
+                                           ni.sentiment, ni.impact, ni.published_at, ni.event_type, ni.entities_json
+                            FROM news_item_entities nie JOIN news_items ni ON ni.id = nie.item_id
+                            WHERE nie.entity_id IN ({ph}) AND ni.is_canonical = 1
+                              AND ni.published_at >= ? AND ni.published_at <= ?
+                            ORDER BY ni.published_at DESC LIMIT 600""",
+                        [*eids, start_ts, end_ts],
                     ).fetchall()
                 rows = [dict(r) for r in raw_rows]
-                with _NEWS_MARKER_CACHE_LOCK:
-                    if len(_NEWS_MARKER_ROWS_CACHE) >= 128:
-                        for old_k in list(_NEWS_MARKER_ROWS_CACHE.keys())[:32]:
-                            _NEWS_MARKER_ROWS_CACHE.pop(old_k, None)
-                    _NEWS_MARKER_ROWS_CACHE[cache_key] = (now_tick, rows)
             except Exception:
                 return [], []
 
+        boost_map = self._event_boost_map() if (macro_kws_raw or rows) else {}
+        kws_match = [k.lower() for k in macro_kws_raw if k and len(k.strip()) >= 2]
+
         scored: list[tuple[int, dict, object]] = []
-        for r in rows:
-            it = dict(r) if not isinstance(r, dict) else r
-            title_blob = f"{it.get('title_zh') or ''} {it.get('title_orig') or ''}".lower()
-            ent_blob = str(it.get("entities_json") or "").lower()
-            rel = 0
-            if any(k in ent_blob for k in kws):
-                rel += 60
-            if any(k in title_blob for k in kws):
-                rel += 40
-            if rel < 40:
+        for it in rows:
+            try:
+                iid = int(it.get("id") or 0)
+            except Exception:
                 continue
+            if iid in irrelevant:
+                continue
+            if scope == "macro":
+                blob = f"{it.get('title_zh') or ''} {it.get('title_orig') or ''} {it.get('entities_json') or ''}"
+                hits = _kw_hit_count(kws_match, blob)
+                if hits <= 0:
+                    continue
+                rel = 40 + min(30, (hits - 1) * 10)
+            else:
+                rel = 70
+            imp = int(it.get("impact") or 0)
+            if imp >= 4:
+                rel += 12
             pub_ts = int(it.get("published_at") or 0)
             bk = _snap_bar_key(pub_ts)
             if bk is None:
                 continue
-            imp = int(it.get("impact") or 0)
-            if imp >= 4:
-                rel += 12
             if bk in anomaly_keys:
                 rel += 18
+            et = str(it.get("event_type") or "")
+            if et:
+                rel += int(round(12 * float(boost_map.get(et, 0.0))))
             scored.append((rel, it, bk))
-
-        scored.sort(key=lambda x: (x[0], int(x[1].get("impact") or 0), int(x[1].get("published_at") or 0)), reverse=True)
-        top_scored = scored[:36]
+        if not scored:
+            return [], []
 
         by_bar: dict = {}
-        events: list[dict] = []
-        for rel, it, bk in top_scored:
+        for rel, it, bk in scored:
+            by_bar.setdefault(bk, []).append((rel, it))
+
+        def _ev_dict(rel, it, bk):
             title = (it.get("title_zh") or it.get("title_orig") or "").strip()
-            sent = str(it.get("sentiment") or "neutral")
-            ev = {
+            return {
                 "id": it["id"],
                 "time": bk,
                 "published_at": int(it.get("published_at") or 0),
                 "lang": it.get("lang") or "en",
                 "feed_name": it.get("feed_name") or "",
                 "title": title,
-                "sentiment": sent,
+                "sentiment": str(it.get("sentiment") or "neutral"),
                 "impact": int(it.get("impact") or 0),
                 "relevance": rel,
                 "anomaly": bk in anomaly_keys,
+                "event_type": str(it.get("event_type") or ""),
+                "scope": scope,
+                "strong": scope == "company",
                 "matched": True,
             }
-            events.append(ev)
-            by_bar.setdefault(bk, []).append(ev)
 
         markers: list[dict] = []
-        for bk, day_evs in sorted(by_bar.items(), key=lambda x: str(x[0])):
+        all_events: list[tuple[int, dict]] = []
+        for bk in sorted(by_bar.keys(), key=lambda x: str(x)):
+            evs_scored = sorted(
+                by_bar[bk],
+                key=lambda x: (x[0], int(x[1].get("impact") or 0), int(x[1].get("published_at") or 0)),
+                reverse=True,
+            )[:3]
+            day_evs = []
+            for rel, it in evs_scored:
+                ev = _ev_dict(rel, it, bk)
+                day_evs.append(ev)
+                all_events.append((rel, ev))
             bull = sum(1 for e in day_evs if e["sentiment"] == "bullish")
             bear = sum(1 for e in day_evs if e["sentiment"] == "bearish")
             if bull > bear:
-                pos = "belowBar"
+                pos, sent_net = "belowBar", "bullish"
             elif bear > bull:
-                pos = "aboveBar"
+                pos, sent_net = "aboveBar", "bearish"
             else:
-                pos = "aboveBar"
-            # Marker colour reflects event importance (highest impact wins):
-            # important (impact >= 4) red, general (2-3) yellow, ordinary (0-1) black.
+                pos, sent_net = "aboveBar", "neutral"
             imp_max = max(int(e.get("impact") or 0) for e in day_evs)
             if imp_max >= 4:
                 importance, color = "important", "#ef4444"
@@ -2566,7 +2855,10 @@ class MarketManager:
                 importance, color = "general", "#f59e0b"
             else:
                 importance, color = "normal", "#111827"
-            cnt = len(day_evs)
+            ets = []
+            for e in day_evs:
+                if e["event_type"] and e["event_type"] not in ets:
+                    ets.append(e["event_type"])
             markers.append({
                 "time": bk,
                 "position": pos,
@@ -2575,13 +2867,21 @@ class MarketManager:
                 "size": 1,
                 "text": "讯",
                 "news_id": day_evs[0]["id"],
-                "count": cnt,
+                "count": len(day_evs),
                 "impact_max": imp_max,
                 "importance": importance,
                 "anomaly": bk in anomaly_keys,
-                "events": day_evs[:6],
+                "scope": scope,
+                "strong": scope == "company",
+                "sentiment": sent_net,
+                "event_types": ets,
+                "events": day_evs[:4],
             })
-        return markers, events[:24]
+        all_events.sort(
+            key=lambda x: (x[0], int(x[1].get("impact") or 0), int(x[1].get("published_at") or 0)),
+            reverse=True,
+        )
+        return markers[:400], [e for _rel, e in all_events[:30]]
 
     def _kline_local_quant_store(self, secid: str, iv: str, limit: int) -> tuple[list[dict], str, str]:
         """Read locally synced daily bars directly from unified data/o2.sqlite (market_bars)."""
