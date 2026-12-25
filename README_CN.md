@@ -27,8 +27,8 @@
 
 <p>
   <a href="#-核心亮点一览">核心亮点</a> &nbsp;·&nbsp;
-  <a href="#1-ai-投研智能体与-ai-elements-人机协同">AI 智能体</a> &nbsp;·&nbsp;
-  <a href="#2-超级图表工作台与-pine-script-v5">超级图表</a> &nbsp;·&nbsp;
+  <a href="#1-超级图表工作台pine-script-v5-与-ai-侧边栏">超级图表</a> &nbsp;·&nbsp;
+  <a href="#2-ai-投研智能体与-ai-elements-人机协同">AI 智能体</a> &nbsp;·&nbsp;
   <a href="#3-24-列动态金融看板与行情终端">动态看板</a> &nbsp;·&nbsp;
   <a href="#4-全球四语种情报流与地缘风险图谱">新闻与地缘</a> &nbsp;·&nbsp;
   <a href="#5-开箱即用的机构级量化实验舱">量化实验舱</a> &nbsp;·&nbsp;
@@ -59,8 +59,8 @@
 
 | 核心模块 | 差异化能力亮点 |
 |---|---|
+| **📈 超级图表工作台 (`超级图表`)** | TradingView 级多周期专业 K 线台：内置 **Pine Script v5 编辑器与本地策略回测（PineTS）**、10 种专业画线工具与跨周期同步、未来时间轴留白、**基于实体 ID 归因的新闻快讯 K 线标注（`讯`）+ `NEWS` 情绪半衰期副图**、财务基本面面板及 **AI 侧边栏双向控制**。 |
 | **🤖 AI 投研智能体 (`问答`)** | 内置 18 项工具自主编排、全新 **AI Elements**（流式思考链 `<Reasoning>` 实时计时、`<ChainOfThought>` 工具入参/耗时/结果检查器、`<Sources>` 与 `<InlineCitation>` 悬浮溯源卡片）、对话内嵌事件标注 K 线、**人机双向协同画线**与多模态文档/图片解析。 |
-| **📈 超级图表工作台 (`超级图表`)** | TradingView 级多周期专业 K 线台：内置 **Pine Script v5 编辑器与本地策略回测（PineTS）**、10 种专业画线工具与跨周期同步、未来时间轴留白、**基于实体 ID 归因的新闻快讯 K 线自动标注**、财务基本面面板及 AI 侧边栏双向控制。 |
 | **📊 动态看板与行情 (`看板`)** | 24 列自由拖拽缩放画布、**40+ 内置终端组件**（四层跨市场风险雷达、申万/GICS/全球热力图、美债双利差 `ust_spread_dual`、Polymarket 地缘赔率、海运咽喉点、历史走势类比、宏观时钟）、**实时 SSE 数据总线**、5m K 线视口同步，支持 **AI 生成沙箱 Python 实时图表**。 |
 | **🌍 全球情报与地缘图谱 (`新闻流`)** | 预置 **84 个英/中/俄/日四语种信源**，基于 Rust **Tantivy** BM25 + C++20 **USearch** SIMD HNSW 实现毫秒级跨语种去重聚类、**L0/L1 LLM 异步情绪/影响力评分与事件分类**、实体归因直连 K 线、实时双语对照翻译，以及 100% 离线**全球地缘图谱**与**因果传导图**。 |
 | **🧪 内置量化实验舱 (`回测`)** | **Windows 安装包与便携版原生内置独立 `quant_worker.exe`**（开箱即用，零 Python 配置），完整集成 **VectorBT** 择时轮动、**Qlib + LightGBM** 多因子选股、**80 个内置因子**（Alpha101/158/191/TA-Lib/PIT 财务）+ 公式 DSL，以及 **DuckDB + ZSTD Parquet** 零前视偏差 PIT 数仓。 |
@@ -71,7 +71,36 @@
 
 ---
 
-## 1. AI 投研智能体与 AI Elements 人机协同
+## 1. 超级图表工作台、Pine Script v5 与 AI 侧边栏
+
+独立的 **超级图表（SuperChart）** 工作台提供媲美 TradingView 的专业看盘、脚本化回测与 AI 协同研判体验，将 K 线技术分析、全球新闻归因、Pine Script v5 策略与 AI 侧边栏融为一体：
+
+- **全流程动图预览**：完整展示从多指标 K 线与 `NEWS(10.0×)` 情绪脉冲副图 → 点击 `讯` 查看新闻归因与半衰期弹窗 → 展开底部 **Pine Script v5** 编辑器运行 `SuperTrend` 策略 → 呼出右侧 **AI 侧边栏**（支持明/暗双主题）的丝滑交互。
+
+<img src="./assets/readme/superchart-demo.gif" alt="O2 超级图表全功能交互演示动图" width="100%" />
+<p align="center"><sub><strong>SuperChart 交互演示（GIF）</strong> — K 线 + <code>NEWS</code> 情绪副图 → 快讯归因与半衰期弹窗 → Pine Script v5 编辑器 → AI 侧边栏（浅色/深色主题无缝切换）。</sub></p>
+
+- **内置 Pine Script v5 编辑器与本地策略回测**：基于 PineTS 本地运行时，直接编写、保存并运行 `indicator()` 自定义技术指标与 `strategy()` 交易策略（如 SuperTrend 超级趋势策略及情绪门控叠加），支持主/副图渲染与买卖信号回测。
+- **新闻快讯 K 线归因（`讯`）与情绪半衰期副图**：通过实体 ID 归因引擎（`src/news_attribution.py`），将全球四语种新闻流中与当前标的相关的快讯按时间戳精准钉在 K 线下方；点击任意 `讯` 图标即可展开按类别（监管/产品/财报/法律）分级的归因卡片与情绪半衰期曲线，并支持悬停单条屏蔽以持续校准归因质量。
+- **超级图表 AI 侧边栏（双向控制 `chart_control` + `kline_draw`）**：在图表右侧直接呼出专属 AI 助手，随时针对当前标的与周期提问、让 AI 自动切换标的/周期/指标，或直接在 K 线上叠加支撑阻力位、通道与交易计划框。
+- **未来时间轴与 10 种跨周期同步画线工具**：支持时间轴向右留白预判未来走势，10 种专业画线工具自动跨 `5m / 15m / 1H / 1D / 1W / 1M` 周期同步定位，支持 OHLC 磁吸、多标的叠加对比与复权切换。
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="./assets/readme/superchart-pine.png" alt="O2 超级图表与 Pine Script v5 编辑器" width="100%" />
+      <p align="center"><sub><strong>Pine Script v5 编辑器 + <code>NEWS</code> 情绪副图</strong> — 蜡烛图叠加斐波那契回撤、<code>讯</code> 快讯标记、<code>NEWS(10.0×)</code> 情绪脉冲副图、底部 <code>SuperTrend</code> Pine v5 策略代码与右侧标的财务基本面。</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="./assets/readme/superchart-ai-sidebar.png" alt="O2 超级图表与右侧 AI 侧边栏" width="100%" />
+      <p align="center"><sub><strong>SuperChart AI 侧边栏</strong> — 看盘同时一键展开右侧 AI 协同助手，支持结合当前 K 线上下文深度研判，并通过 <code>chart_control</code> 与 <code>kline_draw</code> 双向操控图表与画线图层。</sub></p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 2. AI 投研智能体与 AI Elements 人机协同
 
 ### 多步自主工具调用、AI Elements 透明推演与结构化研报
 
@@ -125,20 +154,6 @@ O2 独创 **用户手绘层** 与 **AI 画线层** 双图层隔离与实时同�
     </td>
   </tr>
 </table>
-
----
-
-## 2. 超级图表工作台与 Pine Script v5
-
-独立的 **超级图表（SuperChart）** 工作台提供媲美 TradingView 的专业看盘与脚本化投研体验，并无缝接入 O2 的多语种情报流与 AI 智能体：
-
-- **内置 Pine Script v5 编辑器与本地策略回测**：基于 PineTS 本地运行时，直接编写、保存并运行 `indicator()` 自定义技术指标与 `strategy()` 交易策略，支持叠加主图或副图输出信号买卖点。
-- **未来时间轴与跨周期同步画线**：支持时间轴向右留白预判未来走势，10 种专业画线工具自动跨 `5m / 15m / 1H / 1D / 1W / 1M` 周期同步定位，支持多标的百分比叠加对比与复权切换。
-- **新闻快讯 K 线自动标注（`讯`）与实体归因**：通过实体 ID 归因引擎（`src/news_attribution.py`），将全球四语种新闻流中与当前标的直接相关的快讯按时间戳精准钉在 K 线下方，点击即可溯源阅读并支持人工反馈校准。
-- **标的财务基本面与 AI 侧边栏联动**：右侧一体化抽屉展示自选池、52 周价格区间、市值/PE/PB/ROE/毛利率/营收同比及近期事件公告，支持 AI 侧边栏通过 `chart_control` 与 `kline_draw` 实时切标的、调指标、画支撑阻力位。
-
-<img src="./assets/readme/superchart-pine.png" alt="O2 超级图表工作台与 Pine Script v5 编辑器" width="100%" />
-<p align="center"><sub><strong>超级图表 + Pine v5 工作台</strong> — 斐波那契回撤与支撑阻力画线、K 线底部实时新闻快讯标注（<code>讯</code>）、底部停靠式 Pine Script v5 编辑器与策略回测面板，以及右侧自选与财务基本面详情。</sub></p>
 
 ---
 

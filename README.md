@@ -27,8 +27,8 @@
 
 <p>
   <a href="#-at-a-glance">Highlights</a> &nbsp;·&nbsp;
-  <a href="#1-ai-research-agent-ai-elements--collaborative-charting">AI Agent</a> &nbsp;·&nbsp;
-  <a href="#2-superchart-workbench--pine-script-v5">SuperChart</a> &nbsp;·&nbsp;
+  <a href="#1-superchart-workbench-pine-script-v5--ai-sidebar">SuperChart</a> &nbsp;·&nbsp;
+  <a href="#2-ai-research-agent-ai-elements--collaborative-charting">AI Agent</a> &nbsp;·&nbsp;
   <a href="#3-dynamic-24-column-terminal-dashboard--markets">Dashboard</a> &nbsp;·&nbsp;
   <a href="#4-global-multilingual-news-wire--geo-intelligence">News &amp; Geo-Intel</a> &nbsp;·&nbsp;
   <a href="#5-built-in-institutional-grade-quantitative-lab">Quant Lab</a> &nbsp;·&nbsp;
@@ -59,8 +59,8 @@
 
 | Module | What Makes O2 Different |
 |---|---|
+| **📈 SuperChart Workbench (`SuperChart`)** | TradingView-grade multi-timeframe charting with a built-in **Pine Script v5 editor & local strategy runner (PineTS)**, 10 drawing tools with cross-timeframe sync, future timeline padding, **entity-ID attributed news flash pins + `NEWS` sentiment half-life sub-pane**, fundamentals drawer, and **bidirectional AI Sidebar**. |
 | **🤖 AI Research Agent (`Ask`)** | Multi-step orchestration across 18 built-in tools, **AI Elements** (live-streaming `<Reasoning>` with duration timer, `<ChainOfThought>` tool argument/latency/output inspector, `<Sources>` & `<InlineCitation>` hover preview cards), inline event-annotated K-lines, **bidirectional AI + User chart drawing**, and multimodal attachments. |
-| **📈 SuperChart Workbench (`SuperChart`)** | TradingView-grade multi-timeframe charting with a built-in **Pine Script v5 editor & local strategy runner (PineTS)**, 10 drawing tools with cross-timeframe sync, future timeline padding, **entity-ID attributed news flash pins on K-lines**, fundamentals drawer, and bidirectional AI sidebar control. |
 | **📊 Dynamic Dashboard & Markets** | 24-column drag-and-resize free grid, **40+ built-in widgets** (4-layer Risk Radar, Sector Heatmap, `ust_spread_dual` 10Y-2Y/10Y-3M yield spreads, Polymarket Odds, Maritime Chokepoints, Analog Finder, Macro Clock), **real-time SSE data bus**, visible 5m K-line sync, plus **sandboxed Python AI Live Widgets**. |
 | **🌍 Global News & Geo-Intel** | **84 preset feeds (EN/ZH/RU/JA)** powered by Rust **Tantivy** BM25 + C++20 **USearch** SIMD HNSW cross-lingual deduplication & clustering, **L0/L1 async LLM sentiment/impact scoring & event classification**, chart news attribution, live bilingual translation, 100% offline **Global Geo Atlas**, and **Causal Transmission Graph**. |
 | **🧪 Built-In Quant Lab (`Backtest`)** | **Windows installer & portable ZIP bundle standalone `quant_worker.exe` out of the box** (zero Python setup) with **VectorBT** timing/rotation, **Qlib + LightGBM** multi-factor ML, **80 built-in factors** (Alpha101/158/191/TA-Lib/PIT Fundamentals) + formula DSL, and a **DuckDB + ZSTD Parquet** PIT warehouse. |
@@ -71,7 +71,36 @@
 
 ---
 
-## 1. AI Research Agent, AI Elements & Collaborative Charting
+## 1. SuperChart Workbench, Pine Script v5 & AI Sidebar
+
+The dedicated **SuperChart** workbench delivers a TradingView-grade charting, scripting, and AI-assisted research environment — unifying candlestick technical analysis, multilingual news attribution, Pine Script v5 strategies, and a live AI Sidebar in one screen:
+
+- **Interactive Walkthrough (GIF)**: Cycles from candlesticks + `NEWS(10.0×)` sentiment sub-pane → clicking a news flash pin for the attribution & half-life popup → docked **Pine Script v5** editor running `SuperTrend` → toggling the right-side **AI Sidebar** across Light & Dark themes.
+
+<img src="./assets/readme/superchart-demo.gif" alt="O2 SuperChart Interactive Walkthrough GIF" width="100%" />
+<p align="center"><sub><strong>SuperChart Walkthrough (GIF)</strong> — Candlesticks &amp; <code>NEWS</code> sentiment sub-pane → News Attribution &amp; Half-Life popup → Pine Script v5 editor → AI Sidebar (Light &amp; Dark themes).</sub></p>
+
+- **Built-In Pine Script v5 Editor & Local Strategy Runner**: Powered by the local PineTS runtime, write, save, and execute custom `indicator()` plots and `strategy()` backtests (such as SuperTrend + sentiment-gated overlays) directly on the chart with Buy/Sell markers.
+- **Entity-Attributed News Pins & Sentiment Half-Life Sub-Pane**: The entity-ID attribution engine (`src/news_attribution.py`) pins relevant multilingual wire flashes directly onto candlesticks and plots a decaying `NEWS(10.0×)` sentiment pulse sub-pane — click any pin to inspect categorized news items (Regulatory / Product / Earnings / Legal) and hover individual items to mute/calibrate attribution.
+- **SuperChart AI Sidebar (`chart_control` + `kline_draw`)**: Open the docked right-side AI assistant while analyzing any symbol to ask chart-context questions, let the agent switch symbols/timeframes/indicators, or draw support/resistance levels and trade plans straight onto the canvas.
+- **Future Timeline & 10 Cross-Timeframe Synced Drawing Tools**: Pan past the latest bar into future timestamps; all 10 drawing tools sync across `5m / 15m / 1H / 1D / 1W / 1M` with OHLC magnet snapping and multi-symbol overlay comparison.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="./assets/readme/superchart-pine.png" alt="O2 SuperChart with Pine Script v5 Editor" width="100%" />
+      <p align="center"><sub><strong>Pine Script v5 Editor + <code>NEWS</code> Sentiment Sub-Pane</strong> — Candlesticks with Fibonacci retracement, news flash pins, <code>NEWS(10.0×)</code> sentiment pulse sub-pane, docked <code>SuperTrend</code> Pine v5 editor, and live fundamentals drawer.</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="./assets/readme/superchart-ai-sidebar.png" alt="O2 SuperChart with AI Sidebar" width="100%" />
+      <p align="center"><sub><strong>SuperChart AI Sidebar</strong> — Docked right-side AI co-pilot with live chart awareness and bidirectional <code>chart_control</code> + <code>kline_draw</code> orchestration.</sub></p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 2. AI Research Agent, AI Elements & Collaborative Charting
 
 ### Multi-Step Autonomous Research, AI Elements & Structured Synthesis
 
@@ -125,20 +154,6 @@ Draw your own trade plan on the chart, ask *"What is my position?"*, and O2 read
     </td>
   </tr>
 </table>
-
----
-
-## 2. SuperChart Workbench & Pine Script v5
-
-The dedicated **SuperChart** workbench delivers a TradingView-grade charting and scripting environment directly connected to O2's news intelligence engine and AI Research Agent:
-
-- **Built-In Pine Script v5 Editor & Local Strategy Runner**: Powered by the local PineTS runtime, write, save, and run custom `indicator()` plots and `strategy()` backtests directly on the chart with overlay or sub-pane output and Buy/Sell signal markers.
-- **Future Timeline & Cross-Timeframe Synced Drawings**: Pan past the latest candle into future timestamps for forward projections; all 10 drawing tools automatically sync across `5m / 15m / 1H / 1D / 1W / 1M` intervals with OHLC magnet snapping and multi-symbol overlay comparison.
-- **Entity-Attributed News Flash Pins on K-Lines**: The entity-ID attribution engine (`src/news_attribution.py`) pins relevant multilingual wire flashes directly onto the corresponding candlesticks — click any marker to inspect the article or calibrate attribution feedback.
-- **Fundamentals Drawer & Bidirectional AI Sidebar**: Inspect watchlist quotes, 52-week range, Market Cap, P/E, P/B, ROE, Gross Margin, YoY Revenue, and recent corporate events alongside an AI sidebar that can switch symbols, toggle indicators, and draw levels via `chart_control` and `kline_draw`.
-
-<img src="./assets/readme/superchart-pine.png" alt="O2 SuperChart Workbench with Pine Script v5 Editor" width="100%" />
-<p align="center"><sub><strong>SuperChart + Pine v5 Workbench</strong> — Fibonacci retracements &amp; S/R levels, real-time news flash pins along the K-line axis, docked Pine Script v5 editor &amp; strategy tester, and live watchlist/fundamentals drawer.</sub></p>
 
 ---
 
