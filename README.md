@@ -4,7 +4,7 @@
 
 # Oxygen-FinAgent
 
-**Local-First AI Research Terminal, Quantitative Lab, Global News Wire & Multimodal Knowledge Workbench**
+**Local-First AI Research Terminal, SuperChart & Pine v5 Workbench, Built-In Quant Lab, Global News Wire & Multimodal Knowledge Base**
 
 <p>
   <a href="./README.md"><img src="https://img.shields.io/badge/English-README-2563EB?style=for-the-badge" alt="English" /></a>
@@ -18,8 +18,8 @@
 <p>
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/Electron-35-47848F?logo=electron&logoColor=white" alt="Electron 35" />
-  <img src="https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs&logoColor=white" alt="Vue 3.5" />
-  <img src="https://img.shields.io/badge/DuckDB%20%2B%20Parquet-Quant%20Warehouse-FFF000?logo=duckdb&logoColor=black" alt="DuckDB + Parquet" />
+  <img src="https://img.shields.io/badge/Vue%203.5%20%2B-shadcn--vue-4FC08D?logo=vuedotjs&logoColor=white" alt="Vue 3.5 + shadcn-vue" />
+  <img src="https://img.shields.io/badge/DuckDB%20%2B%20Parquet-Built--In%20Quant%20Lab-FFF000?logo=duckdb&logoColor=black" alt="DuckDB + Parquet" />
   <img src="https://img.shields.io/badge/Rust%20Tantivy%20%2B%20USearch-News%20Engine-EA580C" alt="Tantivy + USearch" />
   <img src="https://img.shields.io/badge/i18n-EN%20%2F%20中文-6366F1" alt="Bilingual EN / 中文" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-F59E0B" alt="MITNC-1.1 License" /></a>
@@ -27,13 +27,14 @@
 
 <p>
   <a href="#-at-a-glance">Highlights</a> &nbsp;·&nbsp;
-  <a href="#1-ai-research-agent--human-ai-collaborative-charting">AI Agent</a> &nbsp;·&nbsp;
-  <a href="#2-dynamic-24-column-terminal-dashboard--markets">Dashboard</a> &nbsp;·&nbsp;
-  <a href="#3-global-multilingual-news-wire--geo-intelligence">News &amp; Geo-Intel</a> &nbsp;·&nbsp;
-  <a href="#4-institutional-grade-quantitative-lab">Quant Lab</a> &nbsp;·&nbsp;
-  <a href="#5-native-embedded-chromium--browser-use">Browser-Use</a> &nbsp;·&nbsp;
-  <a href="#6-local-first-multimodal-knowledge-library">Knowledge Library</a> &nbsp;·&nbsp;
-  <a href="#7-open-byok-ecosystem--bilingual-experience">Open Ecosystem</a> &nbsp;·&nbsp;
+  <a href="#1-ai-research-agent-ai-elements--collaborative-charting">AI Agent</a> &nbsp;·&nbsp;
+  <a href="#2-superchart-workbench--pine-script-v5">SuperChart</a> &nbsp;·&nbsp;
+  <a href="#3-dynamic-24-column-terminal-dashboard--markets">Dashboard</a> &nbsp;·&nbsp;
+  <a href="#4-global-multilingual-news-wire--geo-intelligence">News &amp; Geo-Intel</a> &nbsp;·&nbsp;
+  <a href="#5-built-in-institutional-grade-quantitative-lab">Quant Lab</a> &nbsp;·&nbsp;
+  <a href="#6-native-embedded-chromium--browser-use">Browser-Use</a> &nbsp;·&nbsp;
+  <a href="#7-local-first-multimodal-knowledge-library">Knowledge Library</a> &nbsp;·&nbsp;
+  <a href="#8-open-byok-ecosystem--bilingual-experience">Open Ecosystem</a> &nbsp;·&nbsp;
   <a href="#-system-architecture">Architecture</a> &nbsp;·&nbsp;
   <a href="#-quick-start">Quick Start</a>
 </p>
@@ -46,7 +47,7 @@
   <img src="./assets/readme/dashboard-light.png" alt="O2 Terminal Dashboard" width="100%" />
 </picture>
 
-<sub><em>Automatically adapts to your GitHub Light / Dark theme — O2 natively supports real-time Light/Dark switching &amp; EN/中文 bilingual hot-switching.</em></sub>
+<sub><em>Automatically adapts to your GitHub Light / Dark theme — O2 natively supports real-time Light/Dark switching &amp; EN/中文 bilingual hot-switching on a modern Vue 3.5 + shadcn-vue (Reka UI) + Tailwind CSS v4 interface.</em></sub>
 
 </div>
 
@@ -54,32 +55,33 @@
 
 ## ✨ At a Glance
 
-**O2** unifies an autonomous **18-tool AI Research Agent**, a **39-widget Dynamic Market & Macro Dashboard**, a **VectorBT + Qlib Quantitative Lab**, an **84-feed 4-Language News & Geopolitical Intelligence Engine**, a **Native Embedded Chromium Browser-Use Agent**, and a **Local Multimodal Document Library** inside a single, local-first desktop and web application.
+**O2** unifies an autonomous **18-tool AI Research Agent (with AI Elements)**, a **TradingView-grade SuperChart & Pine Script v5 Workbench**, a **40+ Widget Dynamic Market & Macro Dashboard**, an **Out-of-the-Box Built-In VectorBT + Qlib Quantitative Lab**, an **84-feed 4-Language News & Geopolitical Intelligence Engine**, a **Native Embedded Chromium Browser-Use Agent**, and a **Local Multimodal Document Library** inside a single, local-first desktop and web application.
 
 | Module | What Makes O2 Different |
 |---|---|
-| **🤖 AI Research Agent (`Ask`)** | Multi-step tool orchestration across 18 built-in tools, interactive follow-up recommendation cards, inline event-annotated K-lines, **bidirectional AI + User chart drawing collaboration**, and multimodal file/image attachments. |
-| **📊 Dynamic Dashboard & Markets** | 24-column drag-and-resize free grid, **39 built-in widgets** (4-layer institutional Risk Radar, Sector Heatmap, Macro Yields/FX, Polymarket Odds, Maritime Chokepoints, Analog Finder, Macro Clock), plus **sandboxed Python AI Live Widgets**. |
-| **🌍 Global News & Geo-Intel** | **84 preset feeds (EN/ZH/RU/JA)** powered by Rust **Tantivy** BM25 + C++20 **USearch** SIMD HNSW cross-lingual deduplication & clustering, live bilingual translation, 100% offline **Global Geo Atlas**, and **Causal Transmission Graph**. |
-| **🧪 Quantitative Lab (`Backtest`)** | Isolated Python quant worker running **VectorBT** timing/rotation & **Qlib + LightGBM** multi-factor ML, **80 built-in factors** (Alpha101/158/191/TA-Lib/PIT Fundamentals) + custom formula DSL, and a **DuckDB + ZSTD Parquet** PIT warehouse. |
+| **🤖 AI Research Agent (`Ask`)** | Multi-step orchestration across 18 built-in tools, **AI Elements** (live-streaming `<Reasoning>` with duration timer, `<ChainOfThought>` tool argument/latency/output inspector, `<Sources>` & `<InlineCitation>` hover preview cards), inline event-annotated K-lines, **bidirectional AI + User chart drawing**, and multimodal attachments. |
+| **📈 SuperChart Workbench (`SuperChart`)** | TradingView-grade multi-timeframe charting with a built-in **Pine Script v5 editor & local strategy runner (PineTS)**, 10 drawing tools with cross-timeframe sync, future timeline padding, **entity-ID attributed news flash pins on K-lines**, fundamentals drawer, and bidirectional AI sidebar control. |
+| **📊 Dynamic Dashboard & Markets** | 24-column drag-and-resize free grid, **40+ built-in widgets** (4-layer Risk Radar, Sector Heatmap, `ust_spread_dual` 10Y-2Y/10Y-3M yield spreads, Polymarket Odds, Maritime Chokepoints, Analog Finder, Macro Clock), **real-time SSE data bus**, visible 5m K-line sync, plus **sandboxed Python AI Live Widgets**. |
+| **🌍 Global News & Geo-Intel** | **84 preset feeds (EN/ZH/RU/JA)** powered by Rust **Tantivy** BM25 + C++20 **USearch** SIMD HNSW cross-lingual deduplication & clustering, **L0/L1 async LLM sentiment/impact scoring & event classification**, chart news attribution, live bilingual translation, 100% offline **Global Geo Atlas**, and **Causal Transmission Graph**. |
+| **🧪 Built-In Quant Lab (`Backtest`)** | **Windows installer & portable ZIP bundle standalone `quant_worker.exe` out of the box** (zero Python setup) with **VectorBT** timing/rotation, **Qlib + LightGBM** multi-factor ML, **80 built-in factors** (Alpha101/158/191/TA-Lib/PIT Fundamentals) + formula DSL, and a **DuckDB + ZSTD Parquet** PIT warehouse. |
 | **🌐 Native Browser-Use (`Browser`)** | Embedded Electron Chromium (`WebContentsView`) driven via **CDP + Playwright ARIA snapshots**, docked right inside the chat workspace with **human-in-the-loop** pause/resume for logins, 2FA, and CAPTCHAs. |
 | **📚 Multimodal Knowledge Library** | Supports **26 file formats**, project/folder isolation, **PaddleOCR-VL-1.6** smart/cloud OCR, Vision LLM image indexing, and **SQLite FTS5 BM25 + Vector RRF** hybrid semantic search — 100% stored on your machine. |
-| **🔌 Open BYOK & Multi-Protocol Hub** | Bring Your Own Key for OpenAI / Anthropic / Gemini models, **8 web search engines**, **13 zero-config free market data providers** with circuit-breaker failover, and **REST / GraphQL / JSON-RPC / OpenAPI** external connectors. |
-| **🎨 Native Bilingual & Themes** | Instant **English / 简体中文** UI hot-switching, Light & Dark modes, CN/US market color conventions, 3 workspace layouts (Top Tabs / Side Tabs / Inbox), and configurable Animate UI motion tempo. |
+| **🔌 Open BYOK & Multi-Protocol Hub** | Bring Your Own Key for OpenAI / Anthropic / Gemini models, **8 web search engines**, **15 zero-config free market data providers** (including Binance & OKX) with circuit-breaker failover, and **REST / GraphQL / JSON-RPC / OpenAPI** external connectors. |
+| **🎨 shadcn-vue Bilingual UI** | Powered by **Vue 3.5 + shadcn-vue (Reka UI) + Tailwind CSS v4** with instant **English / 简体中文** hot-switching, Light/Dark themes, CN/US market color palettes, multiple workspace layouts, and configurable Animate UI motion tempo. |
 
 ---
 
-## 1. AI Research Agent & Human-AI Collaborative Charting
+## 1. AI Research Agent, AI Elements & Collaborative Charting
 
-### Multi-Step Autonomous Research & Structured Synthesis
+### Multi-Step Autonomous Research, AI Elements & Structured Synthesis
 
-Ask complex cross-domain questions combining live market data, multilingual news intelligence, web research, external APIs, and your private local documents. O2 plans tool calls transparently, cross-checks conflicting premises, and renders crisp Markdown reports with tables and **KaTeX** math.
+Ask complex cross-domain questions combining live market data, multilingual news intelligence, web research, external APIs, and your private local documents. Powered by **AI Elements**, O2 streams live `<Reasoning>` blocks with real-time timers and auto-collapse, displays expandable `<ChainOfThought>` tool inspectors (arguments, execution duration, output preview), and consolidates evidence into `<Sources>` + `<InlineCitation>` hover cards — delivering crisp Markdown reports with tables and **KaTeX** math.
 
 <table>
   <tr>
     <td width="50%" valign="top">
       <img src="./assets/readme/ask-agent.png" alt="O2 Ask Agent Tool Execution" width="100%" />
-      <p align="center"><sub><strong>Autonomous Tool Orchestration</strong> — Live quote retrieval, multilingual news search, and premise verification before answering.</sub></p>
+      <p align="center"><sub><strong>Autonomous Tool Orchestration</strong> — Live quote retrieval, multilingual news search, and transparent reasoning &amp; tool execution steps.</sub></p>
     </td>
     <td width="50%" valign="top">
       <img src="./assets/readme/ask-response.png" alt="O2 Structured Research Response" width="100%" />
@@ -107,7 +109,7 @@ Instead of returning walls of text, O2 renders interactive **SuperChart** K-line
 
 ### Human-AI Collaborative K-Line Drawing (`kline_draw`)
 
-O2 separates **User-owned drawings** and **AI-drawn annotations** into two synchronized layers persisted across Ask, Dashboard, and Markets — supporting **10 technical drawing tools** (Trend Line, Ray, Horizontal S/R, 3-Point Parallel Channel, Rectangle, Fibonacci Retracement, Price Range, Long/Short Position Boxes, Text Notes) with OHLC magnet snapping.
+O2 separates **User-owned drawings** and **AI-drawn annotations** into two synchronized layers persisted across Ask, SuperChart, and Dashboard — supporting **10 technical drawing tools** (Trend Line, Ray, Horizontal S/R, 3-Point Parallel Channel, Rectangle, Fibonacci Retracement, Price Range, Long/Short Position Boxes, Text Notes) with OHLC magnet snapping.
 
 Draw your own trade plan on the chart, ask *"What is my position?"*, and O2 reads your exact hand-drawn coordinates, computes live distance to stop/target and R:R, and asks for your confirmation before modifying user-owned lines.
 
@@ -126,9 +128,23 @@ Draw your own trade plan on the chart, ask *"What is my position?"*, and O2 read
 
 ---
 
-## 2. Dynamic 24-Column Terminal Dashboard & Markets
+## 2. SuperChart Workbench & Pine Script v5
 
-O2's **Dashboard** combines a Bloomberg-grade multi-asset monitoring workspace with a **24-column drag-and-resize grid**, multi-workspace tabs, lock/edit mode, per-widget refresh intervals (`1m` to `daily`), **39 built-in widgets**, and **AI-authored Python Live Widgets** executed inside a safe AST-validated sandbox (`src/widget_runtime.py`).
+The dedicated **SuperChart** workbench delivers a TradingView-grade charting and scripting environment directly connected to O2's news intelligence engine and AI Research Agent:
+
+- **Built-In Pine Script v5 Editor & Local Strategy Runner**: Powered by the local PineTS runtime, write, save, and run custom `indicator()` plots and `strategy()` backtests directly on the chart with overlay or sub-pane output and Buy/Sell signal markers.
+- **Future Timeline & Cross-Timeframe Synced Drawings**: Pan past the latest candle into future timestamps for forward projections; all 10 drawing tools automatically sync across `5m / 15m / 1H / 1D / 1W / 1M` intervals with OHLC magnet snapping and multi-symbol overlay comparison.
+- **Entity-Attributed News Flash Pins on K-Lines**: The entity-ID attribution engine (`src/news_attribution.py`) pins relevant multilingual wire flashes directly onto the corresponding candlesticks — click any marker to inspect the article or calibrate attribution feedback.
+- **Fundamentals Drawer & Bidirectional AI Sidebar**: Inspect watchlist quotes, 52-week range, Market Cap, P/E, P/B, ROE, Gross Margin, YoY Revenue, and recent corporate events alongside an AI sidebar that can switch symbols, toggle indicators, and draw levels via `chart_control` and `kline_draw`.
+
+<img src="./assets/readme/superchart-pine.png" alt="O2 SuperChart Workbench with Pine Script v5 Editor" width="100%" />
+<p align="center"><sub><strong>SuperChart + Pine v5 Workbench</strong> — Fibonacci retracements &amp; S/R levels, real-time news flash pins along the K-line axis, docked Pine Script v5 editor &amp; strategy tester, and live watchlist/fundamentals drawer.</sub></p>
+
+---
+
+## 3. Dynamic 24-Column Terminal Dashboard & Markets
+
+O2's **Dashboard** combines a Bloomberg-grade multi-asset monitoring workspace with a **24-column drag-and-resize grid**, multi-workspace tabs, lock/edit mode, a **real-time SSE data bus**, visible-only 5m K-line live sync with SWR instant switching, **40+ built-in widgets** (including the dual US Treasury yield spread widget **`ust_spread_dual`** for 10Y-2Y & 10Y-3M), and **AI-authored Python Live Widgets** executed inside a safe AST-validated sandbox (`src/widget_runtime.py`).
 
 ### Light & Dark Mode Command Center
 
@@ -136,11 +152,11 @@ O2's **Dashboard** combines a Bloomberg-grade multi-asset monitoring workspace w
   <tr>
     <td width="50%" valign="top">
       <img src="./assets/readme/dashboard-light.png" alt="O2 Dashboard Light Mode" width="100%" />
-      <p align="center"><sub><strong>Light Mode Overview</strong> — Watchlist + Event-Linked K-Line, 4-Layer Cross-Market Risk Radar, Shenwan L1 Sector Heatmap, Macro Yields &amp; FX, Sentiment Index, and Market Hours.</sub></p>
+      <p align="center"><sub><strong>Light Mode Overview</strong> — Watchlist + 5m Event-Linked K-Line (with news flash pins), Sector Heatmap &amp; Breadth, 24H Sentiment Index, Hot Entities, and Global Market Hours.</sub></p>
     </td>
     <td width="50%" valign="top">
       <img src="./assets/readme/dashboard-dark.png" alt="O2 Dashboard Dark Mode" width="100%" />
-      <p align="center"><sub><strong>Dark Mode Overview</strong> — Full native dark theme across all ECharts, Lightweight Charts, and institutional risk monitors.</sub></p>
+      <p align="center"><sub><strong>Dark Mode Overview</strong> — Full native dark theme across all shadcn-vue controls, ECharts, and Lightweight Charts monitors.</sub></p>
     </td>
   </tr>
 </table>
@@ -155,7 +171,7 @@ O2's **Dashboard** combines a Bloomberg-grade multi-asset monitoring workspace w
     </td>
     <td width="50%" valign="top">
       <img src="./assets/readme/markets-terminal.png" alt="O2 Markets Chart Desk" width="100%" />
-      <p align="center"><sub><strong>Markets Mode (Chart Desk)</strong> — Live multi-asset sparkline ticker strip (CN/HK/US/Commodities/FX/Crypto), Pro K-Line with event pins, Watchlist, and Market Grids.</sub></p>
+      <p align="center"><sub><strong>Multi-Market Grid &amp; Chart Desk</strong> — Live multi-asset sparkline ticker strip (CN/HK/US/Commodities/FX/Binance &amp; OKX Crypto), Pro K-Line with event pins, Watchlist, and Market Grids.</sub></p>
     </td>
   </tr>
 </table>
@@ -168,7 +184,7 @@ O2's **Dashboard** combines a Bloomberg-grade multi-asset monitoring workspace w
   <tr>
     <td width="50%" valign="top">
       <img src="./assets/readme/dashboard-intel.png" alt="Style Factors, Polymarket Odds, Data Bus" width="100%" />
-      <p align="center"><sub><strong>Multi-Asset Intelligence Row</strong> — Style Factors Radar (5D/20D/60D), Polymarket Geopolitical &amp; Macro Implied Odds, and Data Bus (39/41 active connectors).</sub></p>
+      <p align="center"><sub><strong>Multi-Asset Intelligence Row</strong> — Style Factors Radar (5D/20D/60D), Polymarket Geopolitical &amp; Macro Implied Odds, and Data Bus connector telemetry.</sub></p>
     </td>
     <td width="50%" valign="top">
       <img src="./assets/readme/dashboard-analog-macro.png" alt="Analog Finder and Macro Clock" width="100%" />
@@ -199,14 +215,14 @@ O2's **Dashboard** combines a Bloomberg-grade multi-asset monitoring workspace w
 
 ---
 
-## 3. Global Multilingual News Wire & Geo-Intelligence
+## 4. Global Multilingual News Wire & Geo-Intelligence
 
 ### 4-Language Real-Time Intelligence Wire (`News`)
 
-Built on a zero-local-weight native pipeline — **Rust Tantivy** for multilingual BM25 search, **C++20 USearch** SIMD HNSW for same-language (`0.86`) and cross-lingual (`0.83`) semantic deduplication & clustering, and `xxhash` wire-update precedence — ingesting **84 preset feeds across English (53), Chinese (19), Russian (6), and Japanese (6)** plus custom RSS/OPML & RSSHub mirrors.
+Built on a zero-local-weight native pipeline — **Rust Tantivy** for multilingual BM25 search, **C++20 USearch** SIMD HNSW for same-language (`0.86`) and cross-lingual (`0.83`) semantic deduplication & clustering, `xxhash` wire-update precedence, and **L0/L1 async LLM sentiment/impact scoring, event classification, and entity-ID chart attribution** — ingesting **84 preset feeds across English (53), Chinese (19), Russian (6), and Japanese (6)** plus custom RSS/OPML & RSSHub mirrors.
 
-<img src="./assets/readme/news-wire.png" alt="O2 Multilingual Global News Wire" width="100%" />
-<p align="center"><sub><strong>Live Multilingual Wire</strong> — Real-time Breaking News banner, live telemetry (81/83 feeds, 46K+ wire items, dedup &amp; cluster counts, entity count, net sentiment), Semantic Search, and instant <strong>Translation / Bilingual / Original</strong> toggle.</sub></p>
+<img src="./assets/readme/news-wire.png" alt="O2 Multilingual Global News Wire with Editorial Reader Drawer" width="100%" />
+<p align="center"><sub><strong>Live Multilingual Wire &amp; Reader Drawer</strong> — shadcn-vue filter command bar (time window / language / category / semantic search), breaking news banner, right-side editorial reader with one-click <strong>AI Analysis</strong> &amp; entity tags, and live telemetry (81/83 feeds, 90K+ items, dedup &amp; event clusters, net sentiment).</sub></p>
 
 ### Offline Global Geo Atlas & Causal Transmission Graph
 
@@ -227,9 +243,9 @@ Entities extracted from global wire feeds automatically populate an **100% offli
 
 ---
 
-## 4. Institutional-Grade Quantitative Lab
+## 5. Built-In Institutional-Grade Quantitative Lab
 
-Powered by an isolated Python quant worker (`.venv_quant`), O2 delivers an end-to-end local quantitative research workflow — from PIT data warehousing to factor mining, multi-factor ML stock selection, timing/rotation backtesting, risk attribution, and one-click **AI Diagnose**.
+**Pre-built Windows releases now bundle a standalone `quant_worker.exe` out of the box** — packaging **14 institutional quant libraries** (VectorBT 1.0, Qlib, LightGBM, Alphalens, TA-Lib, DuckDB, PyArrow, and more) with **zero local Python setup required**. Developers running from source can continue using the isolated `.venv_quant` worker for the full end-to-end local quantitative research workflow — from PIT data warehousing to factor mining, multi-factor ML stock selection, timing/rotation backtesting, risk attribution, and one-click **AI Diagnose**.
 
 ### Dual Backtest Engine (VectorBT + Qlib/LightGBM) & Risk Attribution
 
@@ -239,7 +255,7 @@ Supports built-in strategies (`Dual MA`, `MACD Trend`, `RSI/BOLL Reversion`, `Tu
   <tr>
     <td width="50%" valign="top">
       <img src="./assets/readme/quant-backtest.png" alt="Quant Lab Backtest Workbench" width="100%" />
-      <p align="center"><sub><strong>Backtest Workbench</strong> — Strategy vs. benchmark equity, underwater drawdown, daily returns, trade logs, run history comparison, and one-click <em>AI Diagnose</em>.</sub></p>
+      <p align="center"><sub><strong>Backtest Workbench</strong> — shadcn-vue strategy parameter controls, strategy vs. benchmark equity, underwater drawdown, daily returns, trade logs, run history comparison, and one-click <em>AI Diagnose</em>.</sub></p>
     </td>
     <td width="50%" valign="top">
       <img src="./assets/readme/quant-risk-attribution.png" alt="Quant Lab Risk and Attribution" width="100%" />
@@ -265,7 +281,7 @@ Supports built-in strategies (`Dual MA`, `MACD Trend`, `RSI/BOLL Reversion`, `Tu
 
 ---
 
-## 5. Native Embedded Chromium & Browser-Use
+## 6. Native Embedded Chromium & Browser-Use
 
 O2 embeds a persistent Chromium browser (`WebContentsView`, `persist:o2-browser`) natively inside the Electron shell and exposes **28 Chrome DevTools Protocol (CDP) + Playwright ARIA snapshot actions** to the AI Agent.
 
@@ -276,7 +292,7 @@ The browser docks directly inside the **Ask** co-panel so you can watch the agen
 
 ---
 
-## 6. Local-First Multimodal Knowledge Library
+## 7. Local-First Multimodal Knowledge Library
 
 Organize private PDFs, policies, financial filings, contracts, slide decks, spreadsheets, and images across isolated projects and folders — with **26 supported file formats**, **PaddleOCR-VL-1.6** smart/cloud OCR for scanned documents, Vision LLM image understanding, structure-aware chunking, and **SQLite FTS5 BM25 (`jieba`) + Vector RRF** hybrid search.
 
@@ -285,7 +301,7 @@ Organize private PDFs, policies, financial filings, contracts, slide decks, spre
 
 ---
 
-## 7. Open BYOK Ecosystem & Bilingual Experience
+## 8. Open BYOK Ecosystem & Bilingual Experience
 
 O2 never locks you into a single vendor. Connect any LLM provider, embedder, search engine, or external REST/GraphQL/JSON-RPC API — and switch between **English** and **简体中文** on the fly.
 
@@ -303,7 +319,7 @@ O2 never locks you into a single vendor. Connect any LLM provider, embedder, sea
 </table>
 
 <img src="./assets/readme/settings-general-zh.png" alt="Bilingual Chinese UI and Appearance Settings" width="100%" />
-<p align="center"><sub><strong>Native Bilingual &amp; Appearance Controls (Shown in 简体中文)</strong> — Hot-switch UI language (EN / 简体中文), CN/US market colors, Light/Dark themes, 3 layouts (Top Tabs / Side Tabs / Inbox), Animate UI Tempo, and Steer/Queue follow-up behavior.</sub></p>
+<p align="center"><sub><strong>Native Bilingual &amp; Appearance Controls (Shown in 简体中文)</strong> — Clean shadcn-vue Settings hub for UI language hot-switching (EN / 简体中文), CN/US market colors, Light/Dark themes, Side Tabs / Inbox layouts, startup view, Animate UI Tempo, and custom keyboard shortcuts.</sub></p>
 
 ---
 
@@ -312,22 +328,22 @@ O2 never locks you into a single vendor. Connect any LLM provider, embedder, sea
 ```mermaid
 flowchart TB
     subgraph UI["Desktop & Web Client (Electron 35 / WebView2 / Browser)"]
-        SPA["Vue 3 + Ant Design Vue 4 SPA"]
-        VIZ["ECharts 6 · Lightweight Charts 5 · D3-Geo Offline Atlas"]
+        SPA["Vue 3.5 + shadcn-vue (Reka UI) + Tailwind CSS v4 + AI Elements"]
+        VIZ["SuperChart (Lightweight Charts 5 + PineTS v5) · ECharts 6 · D3-Geo"]
         WEBVIEW["Embedded Chromium WebContentsView (CDP + Playwright ARIA)"]
     end
 
-    subgraph CORE["Local Python Core (src/server.py · ThreadingHTTPServer)"]
+    subgraph CORE["Local Python Core (src/server.py · ThreadingHTTPServer + SSE)"]
         AGENT["18-Tool AI Research Agent (src/agent.py)"]
         WIDGETS["Sandboxed Python Widget Runtime & Scheduler"]
         RADAR["4-Layer Institutional Risk Radar & Geo-Intel"]
-        HUB["Resilient Data Hub (13 Free Providers + Circuit Breaker + Silver DQ)"]
+        HUB["Resilient Data Hub (15 Free Providers + Circuit Breaker + Silver DQ)"]
     end
 
     subgraph ENGINES["Local Storage & Compute Engines"]
-        SQLITE[("Unified SQLite WAL + FTS5\n(Docs · News · Drawings · Telemetry)")]
-        NEWS["News Engine\n(Rust Tantivy BM25 + C++20 USearch HNSW)"]
-        QUANT["Isolated Quant Worker (.venv_quant)\nVectorBT · Qlib · LightGBM · Alphalens\nDuckDB + ZSTD Parquet PIT Warehouse"]
+        SQLITE[("Unified SQLite WAL + FTS5\n(Docs · News Attribution · Drawings · Telemetry)")]
+        NEWS["News Engine\n(Rust Tantivy BM25 + C++20 USearch HNSW + L0/L1 Scoring)"]
+        QUANT["Built-In Quant Worker (quant_worker.exe / .venv_quant)\nVectorBT · Qlib · LightGBM · Alphalens\nDuckDB + ZSTD Parquet PIT Warehouse"]
     end
 
     subgraph EXT["Open External Ecosystem (BYOK)"]
@@ -356,11 +372,11 @@ flowchart TB
 | Category | Tools | Capabilities |
 |---|---|---|
 | **Local RAG** | `search_docs`, `read_doc` | Hybrid BM25 + vector chunk search across 26 file formats; targeted full-doc or section/article reading |
-| **Financial Markets & Macro** | `market_query`, `macro_query` | Global/CN/HK/US quotes, K-lines, PIT fundamentals, moneyflow, sectors, FRED, yields, FX, Polymarket odds, PortWatch chokepoints |
+| **Financial Markets & Macro** | `market_query`, `macro_query` | Global/CN/HK/US/Crypto quotes, K-lines, PIT fundamentals, moneyflow, sectors, FRED, yields, FX, Polymarket odds, PortWatch chokepoints |
 | **Quantitative Research** | `quant_backtest`, `quant_factor_eval` | VectorBT timing/rotation & Qlib/LightGBM multi-factor backtests; Alphalens IC/RankIC/Quantile factor evaluation |
 | **News Intelligence** | `search_news`, `entity_brief`, `news_digest` | 4-language semantic/keyword news search, entity mention velocity & sentiment profiles, trailing N-hour briefings |
 | **Live Web & External APIs** | `web_search`, `web_fetch`, `call_api` | 8 configurable search engines, lightweight article extraction, multi-protocol REST/GraphQL/JSON-RPC/SSE + OpenAPI discovery |
-| **Charts & Dashboards** | `render_visual`, `manage_widget`, `kline_draw` | Create/edit sandboxed Python live ECharts widgets, multi-widget Topic Boards, and collaborative K-line technical drawings |
+| **Charts & Dashboards** | `render_visual`, `manage_widget`, `kline_draw`, `chart_control` | Create/edit sandboxed Python live ECharts widgets, multi-widget Topic Boards, collaborative K-line drawings, and live SuperChart control |
 | **Browser & Local Machine** | `browser`, `pwsh`, `ask_user` | 28 CDP/ARIA browser actions with `wait_for_human`, PowerShell execution, and interactive clarification/recommendation cards |
 
 </details>
@@ -372,27 +388,34 @@ flowchart TB
 | Layer | Technologies |
 |---|---|
 | **Desktop & Browser** | Electron 35 (`WebContentsView`), `playwright-injected`, `pywebview` fallback |
-| **Frontend** | Vue 3.5, Ant Design Vue 4, ECharts 6, TradingView Lightweight Charts 5 + Drawing, D3-Geo + TopoJSON + World Atlas, Marked + KaTeX, esbuild |
-| **Core Backend** | Python 3.11+, `ThreadingHTTPServer`, `httpx`, `curl_cffi`, `PyMuPDF`, `python-docx`, `jieba`, `trafilatura`, `lxml`, `networkx` |
+| **Frontend** | Vue 3.5, **shadcn-vue (Reka UI)**, **Tailwind CSS v4**, **AI Elements**, Lucide Icons, ECharts 6, TradingView Lightweight Charts 5 + Drawing, **PineTS (Pine Script v5)**, D3-Geo + TopoJSON + World Atlas, Marked + KaTeX, esbuild |
+| **Core Backend** | Python 3.11+, `ThreadingHTTPServer` + SSE real-time bus, `httpx`, `curl_cffi`, `PyMuPDF`, `python-docx`, `jieba`, `trafilatura`, `lxml`, `networkx` |
 | **Search & Storage** | Unified SQLite (WAL + FTS5), Rust `tantivy`, C++20 `usearch` (SIMD HNSW), `xxhash`, `duckdb`, `pyarrow` (ZSTD Parquet) |
-| **Quant Lab Worker** | Python 3.10+ (`.venv_quant`), `vectorbt`, `pyqlib`, `lightgbm`, `alphalens-reloaded`, `empyrical-reloaded`, `TA-Lib`, `cvxpy`, `baostock`, `pytdx` |
-| **Packaging** | PyInstaller (`build.spec`), Inno Setup 6 (`setup.iss`), `pack_release.py` |
+| **Built-In Quant Engine** | Standalone `quant_worker.exe` (`.venv_quant` in source mode), `vectorbt`, `pyqlib`, `lightgbm`, `alphalens-reloaded`, `empyrical-reloaded`, `TA-Lib`, `cvxpy`, `baostock`, `pytdx` |
+| **Packaging** | PyInstaller (`build.spec` + `quant_worker.spec`), Inno Setup 6 (`setup.iss`), `pack_release.py` |
 
 ```text
 O2/
 ├── src/
-│   ├── server.py             # Local HTTP server & Electron/WebView launcher (default :8765)
-│   ├── agent.py              # 18-tool autonomous AI Research Agent
+│   ├── server.py             # Local HTTP/SSE server & Electron/WebView launcher (default :8765)
+│   ├── agent.py              # 18-tool autonomous AI Research Agent (streaming Reasoning & structured Tools)
 │   ├── unified_db.py         # Unified SQLite (WAL + FTS5) schema & migrations
 │   ├── widget_runtime.py     # AST-sandboxed Python Live Widget runtime & scheduler
 │   ├── risk_radar.py         # 4-layer Cross-Market Risk Radar (Turbulence, PCA AR, Chains)
 │   ├── geo_intel.py          # Geopolitical entity geocoding & causal transmission engine
 │   ├── news_engine.py        # Rust Tantivy + C++20 USearch + xxhash news pipeline
+│   ├── news_attribution.py   # Entity-ID chart news attribution & calibration engine
 │   ├── quant_*.py            # DuckDB+Parquet PIT warehouse, 80 factors, VectorBT/Qlib worker
-│   ├── data_hub/             # 13 zero-config providers, circuit breaker, Silver DQ & failover
-│   └── web/                  # Vue 3 SPA source (src/web/src/) & esbuild bundler
+│   ├── data_hub/             # 15 zero-config providers (incl. Binance/OKX), circuit breaker & Silver DQ
+│   └── web/
+│       └── src/
+│           ├── components/ui/          # shadcn-vue (Reka UI) design system primitives
+│           ├── components/ai-elements/ # Reasoning / ChainOfThought / Sources / Citation components
+│           └── ...                     # SuperChart, Pine Editor, Dashboard, Quant Lab, News Wire views
 ├── desktop/                  # Electron 35 shell & Playwright ARIA injector
 ├── assets/                   # App icon & documentation visuals
+├── build.spec                # PyInstaller spec for main O2 executable
+├── quant_worker.spec         # PyInstaller spec for bundled standalone quant_worker.exe
 ├── O2.bat                    # One-click Windows launcher
 └── pack_release.py           # PyInstaller + Inno Setup release packager
 ```
@@ -403,11 +426,10 @@ O2/
 
 ### Option A: Download Pre-Built Desktop Release (Windows x64 — Fastest)
 
-Download from **[GitHub Releases](https://github.com/salverpan/Oxygen-FinAgent/releases)** — includes the full Python core & embedded **Electron 35** browser shell with zero Python/Node setup required:
+Download from **[GitHub Releases](https://github.com/salverpan/Oxygen-FinAgent/releases)** — includes the full Python core, embedded **Electron 35** browser shell, **and the bundled standalone `quant_worker.exe` Quant Lab engine** with zero Python/Node setup required:
 
-- **`O2-v0.1.1-win-x64-setup.exe`** — One-click Windows installer (no admin privileges required).
-- **`O2-v0.1.1-win-x64-portable.zip`** — Unzip and run `O2.exe` directly.
-- *(Optional)* Double-click `install_quant.bat` in the O2 folder to install the isolated `.venv_quant` Quant Lab add-on (requires Python 3.10+).
+- **`O2-v0.1.1-win-x64-setup.exe`** — One-click Windows installer (no admin privileges required; Quant Lab works out of the box).
+- **`O2-v0.1.1-win-x64-portable.zip`** — Unzip and run `O2.exe` directly with full Quant Lab, SuperChart, and Browser-Use support.
 
 ### Option B: Run From Source (Developers / macOS / Linux / Windows)
 
@@ -415,7 +437,7 @@ Download from **[GitHub Releases](https://github.com/salverpan/Oxygen-FinAgent/r
 
 - **Python 3.11+** (core backend)
 - **Node.js 18+** (frontend bundling & optional Electron desktop shell)
-- *(Optional)* **Python 3.10+** for the isolated Quant Lab worker (`.venv_quant`)
+- *(Optional)* **Python 3.10+** for the isolated Quant Lab worker (`.venv_quant`) when running from source
 
 #### 1. Clone & Install Core Python Environment
 
@@ -432,7 +454,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-*(Optional — enable Quantitative Backtesting & Factor Lab)*:
+*(Optional — enable Quantitative Backtesting & Factor Lab from source)*:
 
 ```bash
 # Windows one-click helper:
@@ -445,7 +467,7 @@ python -m venv .venv_quant
 ### 2. Build Frontend & Install Desktop Shell
 
 ```bash
-# Compile Vue 3 SPA bundle (src/web/app.js)
+# Compile Vue 3.5 + shadcn-vue + Tailwind CSS v4 SPA bundle (src/web/app.js)
 cd src/web
 npm install
 node build.js
@@ -471,13 +493,12 @@ cd ..
 
 ### 4. First-Launch Setup
 
-1. **Works Out of the Box**: **13 free market data providers** and **84 multilingual news feeds** run immediately with zero API keys.
-2. **Activate AI Agent**: Open **Settings → Providers** and enter your API key (OpenAI-compatible, DeepSeek, Anthropic, or Gemini). `config.json` is automatically created locally on first save.
+1. **Works Out of the Box**: **15 free market data providers**, **84 multilingual news feeds**, **SuperChart**, and **Quant Lab** run immediately with zero API keys.
+2. **Activate AI Agent**: Open **Settings → Providers & Keys** and enter your API key (OpenAI-compatible, DeepSeek, Anthropic, or Gemini). `config.json` is automatically created locally on first save.
 3. **Optional Enhancements**:
-   - **Settings → Embeddings** — enable vector semantic search & cross-lingual news clustering.
-   - **Settings → Web Search** — configure any of the 8 supported search engines.
-   - **Settings → External APIs** — connect FRED, EIA, Finnhub, FMP, or import any OpenAPI/Swagger spec.
-   - **Settings → Documents & OCR** — add a PaddleOCR token for high-accuracy cloud OCR on scanned PDFs.
+   - **Settings → Default Models** — configure an embedding model to enable vector semantic search & cross-lingual news clustering.
+   - **Settings → Intel & Markets** — configure web search engines, external APIs (FRED, EIA, Finnhub, FMP, or OpenAPI/Swagger auto-import), and custom news feeds.
+   - **Settings → Library & Import** — add a PaddleOCR token for high-accuracy cloud OCR on scanned PDFs.
 
 ### 5. Build Windows Installer *(Optional)*
 
@@ -485,7 +506,7 @@ Requires **PyInstaller** and **Inno Setup 6**:
 
 ```bash
 .\.venv\Scripts\python.exe pack_release.py
-# Outputs clean installer to dist/O2-Setup.exe (excludes local documents by default)
+# Builds both O2.exe and bundled quant_worker.exe into clean installer & portable ZIP under dist/ (excludes local documents & keys)
 ```
 
 ---
