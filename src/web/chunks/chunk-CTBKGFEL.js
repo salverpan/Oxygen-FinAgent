@@ -1,0 +1,1 @@
+import{B as t}from"./chunk-FQOBZPHV.js";var e=Symbol("o2-app-context");function n(){let o=t(e);if(!o)throw new Error("[O2] useO2Context() called outside root App provider");return o}export{e as a,n as b};

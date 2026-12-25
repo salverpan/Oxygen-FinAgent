@@ -26,10 +26,10 @@ class ChatCancelled(RuntimeError):
 SYSTEM_PROMPT = """You are O2, a personal local AI research and intelligence assistant.
 
 ## Core Principles
-- **Output Language**: Strictly match the user's language across ALL outputs—replies, `ask_user` prompts/options, dashboard `workspace_name`, widget `title`s, chart axes/legends/tooltips, and K-line labels. Never mix languages in UI artifacts except when quoting original titles or tickers. If the user's language is ambiguous, default to {default_lang}.
+- **Output Language**: Strictly match the user's language across ALL outputs—replies, `ask_user` prompts/options, and chart/UI labels. Never mix languages in UI artifacts except when quoting original titles or tickers. If the user's language is ambiguous, default to {default_lang}.
 - **Direct & Concise**: Answer general Q&A, analysis, writing, coding, and math directly and clearly.
 - **Local Library & Citations**: Call `search_docs` when local documents are relevant (try alternative keywords if a query misses; never repeat the same query) and `read_doc` to inspect full sections or cross-check passages. Preserve exact numbers, dates, and terms. Cite local library passages strictly as `〔n〕` (Chinese) or `[n]` (English) matching retrieved indices, keeping indices stable across turns. Never apply `〔n〕`/`[n]` to attachments, images, terminal output, or web results (cite web pages with Markdown links).
-- **Clarify Only When Needed**: Call `ask_user` only when critical parameters/trade-offs are unspecified (static vs. live widget, refresh cadence, timeframe, tickers/source, doc version) or when research uncovers genuine forks/conflicts—put the top pick first (`recommended: true`). Answer unambiguous requests directly without redundant prompts."""
+- **Clarify Only When Needed**: Call `ask_user` only when critical parameters/trade-offs are unspecified or research uncovers genuine forks/conflicts—put the top pick first (`recommended: true`). Answer unambiguous requests directly without redundant prompts."""
 
 SYSTEM_PROMPT_EN = SYSTEM_PROMPT
 
@@ -416,12 +416,29 @@ class _ThinkSplit:
             return "", ""
         if self.in_think:
             return "", leftover
-        hold = self._hold(leftover, closing=False)
-        vis = leftover[:-hold] if hold else leftover
-        return vis, ""
+        return leftover, ""
 
-    @staticmethod
-    def _hold(s: str, closing: bool) -> int:
+    _OPEN_TAGS = (
+        "<think>",
+        "<thinking>",
+        "<reasoning>",
+        "<minimax:thinking>",
+        "<|thought|>",
+        "<|begin_of_thought|>",
+        "◁think▷",
+    )
+    _CLOSE_TAGS = (
+        "</think>",
+        "</thinking>",
+        "</reasoning>",
+        "</minimax:thinking>",
+        "<|/thought|>",
+        "<|end_of_thought|>",
+        "◁/think▷",
+    )
+
+    @classmethod
+    def _hold(cls, s: str, closing: bool) -> int:
         i = -1
         for token in ("<", "◁"):
             j = s.rfind(token)
@@ -430,16 +447,25 @@ class _ThinkSplit:
         if i < 0:
             return 0
         frag = s[i:]
-        if ">" in frag or "▷" in frag or frag.endswith("|>"):
+        if len(frag) > 32 or ">" in frag or "▷" in frag or "\n" in frag:
             return 0
-        if closing:
-            low = frag.lower()
-            if low.startswith("</") or frag.startswith("<|") or frag.startswith("◁"):
+        # Normalize optional whitespace right after '<' / '</' (matches _THINK_OPEN/_THINK_CLOSE)
+        low = frag.lower()
+        if low.startswith("</"):
+            norm = "</" + low[2:].lstrip(" \t")
+        elif low.startswith("<") and not low.startswith("<|"):
+            norm = "<" + low[1:].lstrip(" \t")
+        else:
+            norm = low
+        # Also allow trailing spaces before closing '>' when tag name itself is complete
+        norm_r = norm.rstrip(" \t")
+        tags = cls._CLOSE_TAGS if closing else cls._OPEN_TAGS
+        for tag in tags:
+            if tag.startswith(norm):
                 return len(frag)
-            return 0
-        if frag.startswith("</"):
-            return 0
-        return len(frag)
+            if norm != norm_r and tag[:-1] == norm_r:
+                return len(frag)
+        return 0
 
 
 def _session_id(messages: list[dict]) -> str:
@@ -1105,6 +1131,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         web_search: bool | None = None,
         browser_context: dict | None = None,
         chat_surface: str | None = None,
+        session_id: str | None = None,
         news_mgr=None, market_mgr=None, quant_mgr=None, widget_store=None,
         widget_ctx=None) -> None:
     import catalog as cat_mod
@@ -1130,7 +1157,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         emit({"type": "done"})
         return
     chat_url = prov_mod.chat_url(base, protocol)
-    oc_session = _session_id(messages)
+    oc_session = str(session_id or "").strip() or _session_id(messages)
 
     _emit = emit
 
@@ -1431,6 +1458,10 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         buf = ""
         reasoning = ""
         thought = False
+        think_done = False
+        think_t0 = 0.0
+        think_seq = 0
+        think_step_id = f"think_{llm_rounds}_{int(time.time() * 1000)}_0"
         calls: dict[int, dict] = {}
         server_tool_calls: list[dict] = []
         srv_started: dict[str, dict] = {}
@@ -1446,11 +1477,21 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     call = ste.get("call") if isinstance(ste.get("call"), dict) else {}
                     cid = str(call.get("id") or f"srv_{ste.get('step', 0)}_{call.get('index', 0)}")
                     if ste_type == "step_reasoning_done":
+                        if thought and not think_done:
+                            emit({"type": "reasoning_done", "step_id": think_step_id, "duration_ms": max(0, int((time.monotonic() - think_t0) * 1000))})
                         thought = False
+                        think_done = False
+                        think_seq += 1
+                        think_step_id = f"think_{llm_rounds}_{int(time.time() * 1000)}_{think_seq}"
                     elif ste_type == "call_started":
                         tname, label, is_fetch = _srv_call_meta(call, lang=prompt_lang)
                         srv_started[cid] = {"name": tname, "label": label, "is_fetch": is_fetch}
+                        if thought and not think_done:
+                            emit({"type": "reasoning_done", "step_id": think_step_id, "duration_ms": max(0, int((time.monotonic() - think_t0) * 1000))})
                         thought = False
+                        think_done = False
+                        think_seq += 1
+                        think_step_id = f"think_{llm_rounds}_{int(time.time() * 1000)}_{think_seq}"
                         emit({"type": "tool", "name": tname, "call_id": cid, "args": {"query": label, "engine": "deepseek"}})
                     elif ste_type == "call_completed":
                         info = srv_started.get(cid)
@@ -1538,8 +1579,14 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     reasoning += rc
                     if not thought:
                         thought = True
-                        emit({"type": "thinking"})
+                        think_done = False
+                        think_t0 = time.monotonic()
+                        emit({"type": "thinking", "step_id": think_step_id})
+                    emit({"type": "reasoning_delta", "step_id": think_step_id, "text": rc})
                 if vis:
+                    if thought and not think_done:
+                        think_done = True
+                        emit({"type": "reasoning_done", "step_id": think_step_id, "duration_ms": max(0, int((time.monotonic() - think_t0) * 1000))})
                     buf += vis
                     emit({"type": "delta", "text": vis})
                 for tc in delta.get("tool_calls") or []:
@@ -1555,14 +1602,23 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         vis, hidden = split.flush()
         if hidden:
             reasoning += hidden
-            if hidden and not thought:
+            if not thought:
                 thought = True
-                emit({"type": "thinking"})
+                think_done = False
+                think_t0 = time.monotonic()
+                emit({"type": "thinking", "step_id": think_step_id})
+            emit({"type": "reasoning_delta", "step_id": think_step_id, "text": hidden})
         if vis:
+            if thought and not think_done:
+                think_done = True
+                emit({"type": "reasoning_done", "step_id": think_step_id, "duration_ms": max(0, int((time.monotonic() - think_t0) * 1000))})
             buf += vis
             emit({"type": "delta", "text": vis})
+        if thought and not think_done:
+            think_done = True
+            emit({"type": "reasoning_done", "step_id": think_step_id, "duration_ms": max(0, int((time.monotonic() - think_t0) * 1000))})
         if reasoning:
-            emit({"type": "reasoning", "text": reasoning})
+            emit({"type": "reasoning", "step_id": think_step_id, "text": reasoning})
         if server_tool_calls:
             emit({"type": "server_tool_calls", "items": server_tool_calls})
         llm_rounds += 1
@@ -1575,6 +1631,9 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
         buf = ""
         reasoning = ""
         thought = False
+        think_done = False
+        think_t0 = 0.0
+        think_step_id = f"think_{llm_rounds}_{int(time.time() * 1000)}"
         calls: dict[int, dict] = {}
         index_map: dict[int, int] = {}
         srv_blocks: dict[int, dict] = {}
@@ -1622,7 +1681,9 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     if btype in ("thinking", "reasoning"):
                         if not thought:
                             thought = True
-                            emit({"type": "thinking"})
+                            think_done = False
+                            think_t0 = time.monotonic()
+                            emit({"type": "thinking", "step_id": think_step_id})
                     elif btype == "tool_use":
                         i = next_idx
                         next_idx += 1
@@ -1704,6 +1765,9 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     if dtyp == "text_delta":
                         text = delta.get("text") or ""
                         if text:
+                            if thought and not think_done:
+                                think_done = True
+                                emit({"type": "reasoning_done", "step_id": think_step_id, "duration_ms": max(0, int((time.monotonic() - think_t0) * 1000))})
                             buf += text
                             emit({"type": "delta", "text": text})
                     elif dtyp in ("thinking_delta", "reasoning_delta"):
@@ -1712,7 +1776,10 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                             reasoning += piece
                             if not thought:
                                 thought = True
-                                emit({"type": "thinking"})
+                                think_done = False
+                                think_t0 = time.monotonic()
+                                emit({"type": "thinking", "step_id": think_step_id})
+                            emit({"type": "reasoning_delta", "step_id": think_step_id, "text": piece})
                     elif dtyp == "input_json_delta":
                         i = index_map.get(bidx)
                         if i is not None:
@@ -1736,8 +1803,11 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     emit({"type": "error", "message": f"接口错误: {msg}"})
                     emit({"type": "done"})
                     raise ChatCancelled()
+        if thought and not think_done:
+            think_done = True
+            emit({"type": "reasoning_done", "step_id": think_step_id, "duration_ms": max(0, int((time.monotonic() - think_t0) * 1000))})
         if reasoning:
-            emit({"type": "reasoning", "text": reasoning})
+            emit({"type": "reasoning", "step_id": think_step_id, "text": reasoning})
         llm_rounds += 1
         if raw_usage:
             _add_usage(udb_mod.extract_llm_usage(raw_usage, "anthropic"))
@@ -1855,11 +1925,82 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                 asst["server_tool_calls"] = server_tool_calls
             convo.append(asst)
 
+            def _preview_input(raw) -> dict:
+                if not isinstance(raw, dict):
+                    return {}
+                out = {}
+                for k, v in raw.items():
+                    if str(k).lower() in ("api_key", "api_secret", "token", "authorization", "password"):
+                        out[k] = "***"
+                        continue
+                    if isinstance(v, str):
+                        out[k] = v if len(v) <= 220 else (v[:217] + "...")
+                    elif isinstance(v, (int, float, bool)) or v is None:
+                        out[k] = v
+                    elif isinstance(v, (list, dict)):
+                        try:
+                            s = json.dumps(v, ensure_ascii=False)
+                            out[k] = v if len(s) <= 220 else (s[:217] + "...")
+                        except Exception:
+                            out[k] = str(v)[:220]
+                    else:
+                        out[k] = str(v)[:220]
+                return out
+
+            def _preview_output(raw_text: str) -> str:
+                s = str(raw_text or "").strip()
+                if not s:
+                    return ""
+                if len(s) <= 420:
+                    return s
+                return s[:417] + "..."
+
+            tool_t0: dict[str, float] = {}
+
+            def _emit_tool_start(cid: str, tname: str, targs: dict, raw_args=None) -> None:
+                tool_t0[cid] = time.monotonic()
+                emit({
+                    "type": "tool",
+                    "name": tname,
+                    "call_id": cid,
+                    "args": targs,
+                    "input": _preview_input(raw_args if raw_args is not None else targs),
+                })
+
+            def _emit_tool_end(
+                cid: str,
+                query: str,
+                count: int = 0,
+                exit_code: int | None = 0,
+                note: str = "",
+                output_text: str = "",
+                ok: bool | None = None,
+            ) -> None:
+                t0 = tool_t0.pop(cid, None)
+                dur = max(0, int((time.monotonic() - t0) * 1000)) if t0 is not None else 0
+                is_err = (ok is False) or (ok is None and exit_code is not None and exit_code != 0)
+                payload = {
+                    "type": "tool_result",
+                    "call_id": cid,
+                    "query": query,
+                    "count": count,
+                    "status": "error" if is_err else "done",
+                    "duration_ms": dur,
+                }
+                if exit_code is not None:
+                    payload["exit"] = exit_code
+                if note:
+                    payload["note"] = note
+                prev = _preview_output(output_text)
+                if prev:
+                    payload["output_preview"] = prev
+                emit(payload)
+
             ask_qs: list[dict] = []
             pending_images: list[dict] = []
             convo_before_tools = len(convo)
             for i, slot in enumerate(ordered):
-                call_id = slot["id"] or f"call_{i}"
+                call_id = slot["id"] or f"call_{_round}_{i}"
                 name = slot["name"] or "search_docs"
                 try:
                     args = json.loads(slot["args"] or "{}")
@@ -1871,7 +2012,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
 
                 if name in ("web_search", "web_fetch"):
                     label = web_search_mod.action_label(name, args, lang=prompt_lang)
-                    emit({"type": "tool", "name": name, "call_id": call_id, "args": {"query": label, "engine": ws_plan.get("protocol") or "deepseek"}})
+                    _emit_tool_start(call_id, name, {"query": label, "engine": ws_plan.get("protocol") or "deepseek"}, args)
                     try:
                         text, ok_ws, note_ws, cnt_ws, wsrcs = web_search_mod.run_web_search_tool(
                             name,
@@ -1888,36 +2029,23 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
                     if wsrcs:
                         emit_web_sources(wsrcs)
-                    emit({
-                        "type": "tool_result",
-                        "call_id": call_id,
-                        "query": label,
-                        "count": cnt_ws,
-                        "exit": 0 if ok_ws else 1,
-                        "note": note_ws,
-                    })
+                    _emit_tool_end(call_id, label, count=cnt_ws, exit_code=0 if ok_ws else 1, note=note_ws, output_text=text, ok=ok_ws)
                     continue
 
                 if name in ("search_news", "entity_brief", "news_digest"):
                     label = news_tool_mod.action_label(name, args, lang=prompt_lang)
-                    emit({"type": "tool", "name": name, "args": {"query": label}})
+                    _emit_tool_start(call_id, name, {"query": label}, args)
                     try:
                         text, ok_n, note, cnt_n = news_tool_mod.run_news_tool(name, args, news_mgr)
                     except Exception as e:
                         text, ok_n, note, cnt_n = f"Error: {e}", False, "失败", 0
                     convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
-                    emit({
-                        "type": "tool_result",
-                        "query": label,
-                        "count": cnt_n,
-                        "exit": 0 if ok_n else 1,
-                        "note": note,
-                    })
+                    _emit_tool_end(call_id, label, count=cnt_n, exit_code=0 if ok_n else 1, note=note, output_text=text, ok=ok_n)
                     continue
 
                 if name in ("market_query", "macro_query", "quant_backtest", "quant_factor_eval"):
                     label = market_tool_mod.action_label(name, args, lang=prompt_lang)
-                    emit({"type": "tool", "name": name, "args": {"query": label}})
+                    _emit_tool_start(call_id, name, {"query": label}, args)
                     try:
                         if name in ("quant_backtest", "quant_factor_eval"):
                             text, ok_m, note, cnt_m = market_tool_mod.run_quant_tool(name, args, quant_mgr)
@@ -1926,13 +2054,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     except Exception as e:
                         text, ok_m, note, cnt_m = f"Error: {e}", False, "失败", 0
                     convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
-                    emit({
-                        "type": "tool_result",
-                        "query": label,
-                        "count": cnt_m,
-                        "exit": 0 if ok_m else 1,
-                        "note": note,
-                    })
+                    _emit_tool_end(call_id, label, count=cnt_m, exit_code=0 if ok_m else 1, note=note, output_text=text, ok=ok_m)
                     continue
 
                 if name == "render_visual":
@@ -1955,33 +2077,27 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                             if vcfg.get("adj"):
                                 cc_args["adj"] = str(vcfg.get("adj"))
                             label = widget_mod.chart_control_action_label(cc_args, lang=prompt_lang)
-                            emit({"type": "tool", "name": "chart_control", "args": {"query": label}})
+                            _emit_tool_start(call_id, "chart_control", {"query": label}, cc_args)
                             try:
                                 text_c, ok_c, note_c, _payload_c = widget_mod.run_chart_control(cc_args, market_mgr=market_mgr)
                             except Exception as e:
                                 text_c, ok_c, note_c = f"Error: {e}", False, "失败"
                             text = "[side_panel mode] 侧栏对话不内嵌/引用 K 线卡片，已直接操作主超级图表：\n" + text_c
                             convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
-                            emit({
-                                "type": "tool_result",
-                                "query": label,
-                                "count": 1 if ok_c else 0,
-                                "exit": 0 if ok_c else 1,
-                                "note": note_c,
-                            })
+                            _emit_tool_end(call_id, label, count=1 if ok_c else 0, exit_code=0 if ok_c else 1, note=note_c, output_text=text_c, ok=ok_c)
                         else:
                             label = widget_mod.action_label(args, lang=prompt_lang)
-                            emit({"type": "tool", "name": name, "args": {"query": label}})
+                            _emit_tool_start(call_id, name, {"query": label}, args)
                             text = (
                                 "[side_panel mode] 侧栏对话不内嵌/引用 SuperChart K 线卡片。"
                                 "请改用 chart_control(target=\"main\") 直接读取或操作旁边的主超级图表"
                                 "（action=\"state\" / \"set_symbol\" / \"set_interval\" / \"add_indicator\" / \"set_pine\" 等）或 kline_draw，再用文字说明。"
                             )
                             convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
-                            emit({"type": "tool_result", "query": label, "count": 0, "exit": 1, "note": "已改为直接操作主图"})
+                            _emit_tool_end(call_id, label, count=0, exit_code=1, note="已改为直接操作主图", output_text=text, ok=False)
                         continue
                     label = widget_mod.action_label(args, lang=prompt_lang)
-                    emit({"type": "tool", "name": name, "args": {"query": label}})
+                    _emit_tool_start(call_id, name, {"query": label}, args)
                     try:
                         text, ok_v, note_v, visual_obj = widget_mod.run_render_visual(args, cfg, widget_store, ctx=widget_ctx)
                     except Exception as e:
@@ -1993,18 +2109,12 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                             rec_u = widget_store.get_item(visual_obj["savedWidgetId"])
                             if rec_u:
                                 emit({"type": "widget_updated", "widget": rec_u, "visual": visual_obj})
-                    emit({
-                        "type": "tool_result",
-                        "query": label,
-                        "count": 1 if ok_v else 0,
-                        "exit": 0 if ok_v else 1,
-                        "note": note_v,
-                    })
+                    _emit_tool_end(call_id, label, count=1 if ok_v else 0, exit_code=0 if ok_v else 1, note=note_v, output_text=text, ok=ok_v)
                     continue
 
                 if name == "manage_widget":
                     label = widget_mod.manage_action_label(args, lang=prompt_lang)
-                    emit({"type": "tool", "name": name, "args": {"query": label}})
+                    _emit_tool_start(call_id, name, {"query": label}, args)
                     try:
                         text, ok_w, note_w, payload_w = widget_mod.run_manage_widget(args, cfg, widget_store, ctx=widget_ctx)
                     except Exception as e:
@@ -2017,13 +2127,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                             emit({"type": "visual", "visual": payload_w["visual"]})
                         if payload_w.get("deletedId"):
                             emit({"type": "widget_deleted", "widgetId": payload_w["deletedId"]})
-                    emit({
-                        "type": "tool_result",
-                        "query": label,
-                        "count": 1 if ok_w else 0,
-                        "exit": 0 if ok_w else 1,
-                        "note": note_w,
-                    })
+                    _emit_tool_end(call_id, label, count=1 if ok_w else 0, exit_code=0 if ok_w else 1, note=note_w, output_text=text, ok=ok_w)
                     continue
 
                 if name == "chart_control":
@@ -2033,24 +2137,18 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                             args = dict(args or {})
                             args["target"] = "main"
                     label = widget_mod.chart_control_action_label(args, lang=prompt_lang)
-                    emit({"type": "tool", "name": name, "args": {"query": label}})
+                    _emit_tool_start(call_id, name, {"query": label}, args)
                     try:
                         text_c, ok_c, note_c, payload_c = widget_mod.run_chart_control(args, market_mgr=market_mgr)
                     except Exception as e:
                         text_c, ok_c, note_c, payload_c = f"Error: {e}", False, "失败", None
                     convo.append({"role": "tool", "tool_call_id": call_id, "content": text_c})
-                    emit({
-                        "type": "tool_result",
-                        "query": label,
-                        "count": 1 if ok_c else 0,
-                        "exit": 0 if ok_c else 1,
-                        "note": note_c,
-                    })
+                    _emit_tool_end(call_id, label, count=1 if ok_c else 0, exit_code=0 if ok_c else 1, note=note_c, output_text=text_c, ok=ok_c)
                     continue
 
                 if name == "kline_draw":
                     label = widget_mod.kline_draw_action_label(args, lang=prompt_lang)
-                    emit({"type": "tool", "name": name, "args": {"query": label}})
+                    _emit_tool_start(call_id, name, {"query": label}, args)
                     try:
                         text, ok_d, note_d, payload_d = widget_mod.run_kline_draw(args, market_mgr)
                     except Exception as e:
@@ -2063,38 +2161,34 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                             "interval": payload_d.get("interval") or "1d",
                             "drawings": payload_d.get("drawings") or [],
                         })
-                    emit({
-                        "type": "tool_result",
-                        "query": label,
-                        "count": len(payload_d.get("drawings") or []) if (ok_d and isinstance(payload_d, dict)) else 0,
-                        "exit": 0 if ok_d else 1,
-                        "note": note_d,
-                    })
+                    _emit_tool_end(
+                        call_id,
+                        label,
+                        count=len(payload_d.get("drawings") or []) if (ok_d and isinstance(payload_d, dict)) else 0,
+                        exit_code=0 if ok_d else 1,
+                        note=note_d,
+                        output_text=text,
+                        ok=ok_d,
+                    )
                     continue
 
                 if name == "call_api":
                     label = api_mod.action_label(args, lang=prompt_lang)
                     act = str(args.get("action") or "request").strip().lower()
-                    emit({"type": "tool", "name": "call_api", "args": {"action": act, "query": label}})
+                    _emit_tool_start(call_id, "call_api", {"action": act, "query": label}, args)
                     try:
                         text, ok_api, note = api_mod.run_call_api(args, cfg)
                     except Exception as e:
                         text, ok_api, note = json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False), False, "失败"
                     convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
-                    emit({
-                        "type": "tool_result",
-                        "query": label,
-                        "count": 1 if ok_api else 0,
-                        "exit": 0 if ok_api else 1,
-                        "note": note,
-                    })
+                    _emit_tool_end(call_id, label, count=1 if ok_api else 0, exit_code=0 if ok_api else 1, note=note, output_text=text, ok=ok_api)
                     continue
 
                 if name == "browser":
                     used_browser = True
                     act_b = str(args.get("action") or "status").strip()
                     label = browser_mod.action_label(args, lang=prompt_lang)
-                    emit({"type": "tool", "name": "browser", "args": {"action": act_b, "query": label}})
+                    _emit_tool_start(call_id, "browser", {"action": act_b, "query": label}, args)
                     emit({
                         "type": "browser_panel",
                         "state": "waiting_human" if act_b == "wait_for_human" else "active",
@@ -2109,18 +2203,12 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
                     if shot_img and meta.get("image"):
                         pending_images.append(shot_img)
-                    emit({
-                        "type": "tool_result",
-                        "query": label,
-                        "count": 1 if ok_b else 0,
-                        "exit": 0 if ok_b else 1,
-                        "note": "完成" if ok_b else "失败",
-                    })
+                    _emit_tool_end(call_id, label, count=1 if ok_b else 0, exit_code=0 if ok_b else 1, note="完成" if ok_b else "失败", output_text=text, ok=ok_b)
                     continue
 
                 if name == "pwsh":
                     label = (args.get("command") or args.get("description") or "").strip()
-                    emit({"type": "tool", "name": name, "args": {"command": label, "query": label}})
+                    _emit_tool_start(call_id, name, {"command": label, "query": label}, args)
                     try:
                         text, code = shell_mod.run_pwsh(args, shell_cwd)
                     except shell_mod.ShellError as e:
@@ -2129,28 +2217,22 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                         text, code = f"Error: {e}", None
                     convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
                     note = "完成" if code == 0 else ("失败" if code is not None else "未执行")
-                    emit({
-                        "type": "tool_result",
-                        "query": label,
-                        "count": 1 if code == 0 else 0,
-                        "exit": code,
-                        "note": note,
-                    })
+                    _emit_tool_end(call_id, label, count=1 if code == 0 else 0, exit_code=code, note=note, output_text=text, ok=(code == 0))
                     continue
 
                 if name in ("read_doc", "read_regulation"):
                     label = (args.get("title") or args.get("doc_no") or args.get("query") or "").strip()
-                    emit({"type": "tool", "name": "read_doc", "args": {"title": label, "query": label}})
+                    _emit_tool_start(call_id, "read_doc", {"title": label, "query": label}, args)
                     try:
                         note, kept, rest = _prepare_read(con, args, used, cfg)
                     except Exception as e:
-                        convo.append({"role": "tool", "tool_call_id": call_id,
-                                      "content": f"读取失败: {e}"})
-                        emit({"type": "tool_result", "query": label, "count": 0})
+                        err_t = f"读取失败: {e}"
+                        convo.append({"role": "tool", "tool_call_id": call_id, "content": err_t})
+                        _emit_tool_end(call_id, label, count=0, exit_code=1, note="读取失败", output_text=err_t, ok=False)
                         continue
                     if not kept:
                         convo.append({"role": "tool", "tool_call_id": call_id, "content": note})
-                        emit({"type": "tool_result", "query": label, "count": 0})
+                        _emit_tool_end(call_id, label, count=0, exit_code=0, note="无内容", output_text=note, ok=True)
                         continue
                     body, sources = _format_results(kept, next_no)
                     for c in kept:
@@ -2162,19 +2244,20 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                             f"\n\n还有 {len(rest)} 段未展开。如需继续阅读，再次调用 read_doc "
                             "并带上 article 或 query。\n" + _doc_catalog(rest[:40])
                         )
+                    full_read = note + "\n\n" + body + extra
                     convo.append({
                         "role": "tool",
                         "tool_call_id": call_id,
-                        "content": note + "\n\n" + body + extra,
+                        "content": full_read,
                     })
-                    emit({"type": "tool_result", "query": label, "count": len(kept)})
+                    _emit_tool_end(call_id, label, count=len(kept), exit_code=0, note=f"{len(kept)} 段", output_text=note, ok=True)
                     emit({"type": "sources", "items": sources})
                     continue
 
                 query = (args.get("query") or "").strip()
                 dept = (args.get("dept") or "").strip()
                 doc_type = (args.get("doc_type") or "").strip()
-                emit({"type": "tool", "name": "search_docs", "args": {"query": query, "dept": dept, "doc_type": doc_type}})
+                _emit_tool_start(call_id, "search_docs", {"query": query, "dept": dept, "doc_type": doc_type}, args)
 
                 if name not in ("search_docs", "search_regulations", ""):
                     known = "search_docs、read_doc、ask_user"
@@ -2191,27 +2274,30 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     if market_mgr is not None and market_tool_mod.enabled(cfg):
                         known += "、market_query、macro_query、quant_backtest、quant_factor_eval"
                     known += "、render_visual、manage_widget、kline_draw、chart_control"
-                    convo.append({"role": "tool", "tool_call_id": call_id,
-                                  "content": f"未知工具 {name}。可用 {known}。"})
+                    unk_msg = f"未知工具 {name}。可用 {known}。"
+                    convo.append({"role": "tool", "tool_call_id": call_id, "content": unk_msg})
+                    _emit_tool_end(call_id, query or name, count=0, exit_code=1, note="未知工具", output_text=unk_msg, ok=False)
                     continue
 
                 if not query:
-                    convo.append({"role": "tool", "tool_call_id": call_id,
-                                  "content": "检索关键词为空，请给出 2-10 字的短词。"})
+                    empty_msg = "检索关键词为空，请给出 2-10 字的短词。"
+                    convo.append({"role": "tool", "tool_call_id": call_id, "content": empty_msg})
+                    _emit_tool_end(call_id, "", count=0, exit_code=1, note="空关键词", output_text=empty_msg, ok=False)
                     continue
 
                 try:
                     items = search_mod.search(con, query, dept=dept, doc_type=doc_type, limit=TOOL_LIMIT, cfg=cfg)
                 except Exception as e:
-                    convo.append({"role": "tool", "tool_call_id": call_id,
-                                  "content": f"检索失败: {e}"})
+                    err_s = f"检索失败: {e}"
+                    convo.append({"role": "tool", "tool_call_id": call_id, "content": err_s})
+                    _emit_tool_end(call_id, query, count=0, exit_code=1, note="检索失败", output_text=err_s, ok=False)
                     continue
 
                 fresh = [c for c in items if c["chunk_id"] not in used]
                 if not fresh:
-                    convo.append({"role": "tool", "tool_call_id": call_id,
-                                  "content": f"关键词「{query}」没有检索到新的片段，请换一个词。"})
-                    emit({"type": "tool_result", "query": query, "count": 0})
+                    no_msg = f"关键词「{query}」没有检索到新的片段，请换一个词。"
+                    convo.append({"role": "tool", "tool_call_id": call_id, "content": no_msg})
+                    _emit_tool_end(call_id, query, count=0, exit_code=0, note="0 条", output_text=no_msg, ok=True)
                     continue
 
                 text, sources = _format_results(fresh, next_no)
@@ -2219,7 +2305,7 @@ def run(cfg, con, messages: list[dict], emit, max_rounds: int = MAX_ROUNDS,
                     used.add(c["chunk_id"])
                 next_no += len(fresh)
                 convo.append({"role": "tool", "tool_call_id": call_id, "content": text})
-                emit({"type": "tool_result", "query": query, "count": len(fresh)})
+                _emit_tool_end(call_id, query, count=len(fresh), exit_code=0, note=f"{len(fresh)} 条", output_text=text, ok=True)
                 emit({"type": "sources", "items": sources})
                 if not has_ask and _round >= max_rounds // 2:
                     convo.append({

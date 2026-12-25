@@ -722,6 +722,17 @@ def is_opencode_go(url: str) -> bool:
     return "opencode.ai" in u and "/inference/go" in u
 
 
+def is_commandcode(url: str) -> bool:
+    return "commandcode.ai" in (url or "").lower()
+
+
+def _clean_session_id(session: str) -> str:
+    s = "".join(ch for ch in str(session or "").strip() if 32 <= ord(ch) <= 126)[:256]
+    if not s or s.lower() in ("null", "undefined"):
+        return "o2-default"
+    return s
+
+
 def extra_headers(base_url: str, protocol: str, api_key: str, session: str = "") -> dict:
     proto = protocol_of(protocol)
     h = {}
@@ -731,7 +742,9 @@ def extra_headers(base_url: str, protocol: str, api_key: str, session: str = "")
     if proto == "gemini":
         h["x-goog-api-key"] = api_key
     if is_opencode(base_url):
-        h["x-opencode-session"] = session or "o2"
+        h["x-opencode-session"] = _clean_session_id(session) if session else "o2"
+    if is_commandcode(base_url):
+        h["CommandCode-Session-Id"] = _clean_session_id(session)
     return h
 
 

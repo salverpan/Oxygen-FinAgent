@@ -148,13 +148,14 @@ def guard_adjustment_seam(
     idx_values = out.index.to_numpy()
 
     # Group only the overlapping subset for O(k) validation
+    key_len = 19 if time_col == "trade_time" else 10
     sub = out[out["symbol"].isin(overlap_syms)]
     for sym, grp in sub.groupby("symbol", sort=False):
         meta = existing_meta.get(str(sym))
         if not meta:
             continue
         has_raw = bool(meta.get("has_raw"))
-        last_date = str(meta.get("last_date") or "")[:10]
+        last_key = str(meta.get("last_time") or meta.get("last_date") or "")[:key_len]
         last_raw_close = float(meta.get("last_raw_close") or 0.0)
         last_af = float(meta.get("last_adj_factor") or 1.0)
         last_nonraw_close = float(meta.get("last_nonraw_close") or 0.0)
@@ -163,15 +164,13 @@ def guard_adjustment_seam(
         inc_is_raw = grp["is_raw"].astype(bool)
         if has_raw:
             # Rule A: Existing canonical symbol is raw+adj_factor.
-            # Never allow pre-adjusted (is_raw=False) rows to overwrite existing dates or introduce a cliff.
+            # Never allow pre-adjusted (is_raw=False) rows to overwrite existing history or introduce a cliff.
             nonraw_grp = grp[~inc_is_raw]
             if not nonraw_grp.empty:
-                dates_s = nonraw_grp[time_col].astype(str).str.slice(0, 10)
-                # A1: Reject historical overwrite of canonical raw dates
-                overwrite_idx = nonraw_grp.index[dates_s <= last_date]
+                keys_s = nonraw_grp[time_col].astype(str).str.slice(0, key_len)
+                # A1: Reject historical overwrite of canonical raw dates/timestamps
+                overwrite_idx = nonraw_grp.index[keys_s <= last_key]
                 if len(overwrite_idx) > 0:
-                    pos = np.searchsorted(idx_values, overwrite_idx.to_numpy())
-                    # Fallback safe mask via index label
                     out_mask_drop = out.index.isin(overwrite_idx)
                     keep_mask &= ~out_mask_drop
                     seam_report["seam_rejected_rows"] += int(len(overwrite_idx))
@@ -182,12 +181,12 @@ def guard_adjustment_seam(
                             "rows": int(len(overwrite_idx)),
                         })
 
-                # A2: Check newer non-raw rows appended after last_date
-                newer = nonraw_grp[dates_s > last_date].sort_values(time_col)
+                # A2: Check newer non-raw rows appended after last_key
+                newer = nonraw_grp[keys_s > last_key].sort_values(time_col)
                 if not newer.empty and last_raw_close > 0:
                     first_cl = float(newer["close"].iloc[0] or 0.0)
                     ratio = first_cl / last_raw_close if last_raw_close > 0 else 1.0
-                    # Normal non-ex-dividend daily continuity band (±22%)
+                    # Normal non-ex-dividend continuity band (±22%)
                     if 0.78 <= ratio <= 1.22:
                         out.loc[newer.index, "is_raw"] = True
                         out.loc[newer.index, "adj_factor"] = last_af if last_af > 0 else 1.0
@@ -204,38 +203,59 @@ def guard_adjustment_seam(
                             })
 
             # Rule C: raw+adj_factor history must keep a monotonic cumulative factor.
-            # A vendor's adj_factor table can lag intraday daily rows; never let a missing
-            # factor fall back to 1.0 on dates newer than the stored history.
+            # If incoming raw rows lack a real factor (adj_factor==1.0 while stored last_af > 1.0),
+            # verify price continuity (±22%) before carrying forward last_af; quarantine dividend cliffs.
             raw_grp = grp[inc_is_raw]
             if not raw_grp.empty and last_af > 0:
-                raw_dates = raw_grp[time_col].astype(str).str.slice(0, 10)
-                newer_raw = raw_grp[raw_dates > last_date].sort_values(time_col)
-                floor_af = last_af
-                fixed_raw = 0
-                for ix in newer_raw.index:
-                    try:
-                        af_v = float(out.at[ix, "adj_factor"])
-                    except (TypeError, ValueError, KeyError):
-                        af_v = 0.0
-                    if not np.isfinite(af_v) or af_v <= 0.0 or af_v < floor_af * 0.999999:
-                        out.at[ix, "adj_factor"] = round(floor_af, 6)
-                        fixed_raw += 1
-                    else:
-                        floor_af = af_v
-                if fixed_raw:
-                    seam_report["seam_stitched_rows"] += int(fixed_raw)
-                    if len(seam_report["seam_warnings"]) < 30:
-                        seam_report["seam_warnings"].append({
-                            "symbol": str(sym),
-                            "type": "raw_adj_factor_carried_forward",
-                            "rows": int(fixed_raw),
-                        })
+                raw_keys = raw_grp[time_col].astype(str).str.slice(0, key_len)
+                newer_raw = raw_grp[raw_keys > last_key].sort_values(time_col)
+                if not newer_raw.empty:
+                    first_af = float(out.at[newer_raw.index[0], "adj_factor"] or 0.0)
+                    missing_factor = (
+                        last_af > 1.0 + 1e-6
+                        and (not np.isfinite(first_af) or first_af <= 1.0 + 1e-9)
+                    )
+                    if missing_factor and last_raw_close > 0:
+                        first_cl = float(newer_raw["close"].iloc[0] or 0.0)
+                        ratio = first_cl / last_raw_close
+                        if not (0.78 <= ratio <= 1.22):
+                            keep_mask &= ~out.index.isin(newer_raw.index)
+                            seam_report["seam_rejected_rows"] += int(len(newer_raw))
+                            if len(seam_report["seam_warnings"]) < 30:
+                                seam_report["seam_warnings"].append({
+                                    "symbol": str(sym),
+                                    "type": "raw_missing_factor_cliff_quarantined",
+                                    "ratio": round(ratio, 4),
+                                    "rows": int(len(newer_raw)),
+                                })
+                            newer_raw = newer_raw.iloc[0:0]
+
+                    floor_af = last_af
+                    fixed_raw = 0
+                    for ix in newer_raw.index:
+                        try:
+                            af_v = float(out.at[ix, "adj_factor"])
+                        except (TypeError, ValueError, KeyError):
+                            af_v = 0.0
+                        if not np.isfinite(af_v) or af_v <= 0.0 or af_v < floor_af * 0.999999:
+                            out.at[ix, "adj_factor"] = round(floor_af, 6)
+                            fixed_raw += 1
+                        else:
+                            floor_af = af_v
+                    if fixed_raw:
+                        seam_report["seam_stitched_rows"] += int(fixed_raw)
+                        if len(seam_report["seam_warnings"]) < 30:
+                            seam_report["seam_warnings"].append({
+                                "symbol": str(sym),
+                                "type": "raw_adj_factor_carried_forward",
+                                "rows": int(fixed_raw),
+                            })
         else:
             # Rule B: Existing symbol is non-raw (e.g. Yahoo / EastMoney fqt=1 / Global).
-            # Guard against extreme split-mismatch seam cliffs (>2.5x or <0.35x) on append.
+            keys_s = grp[time_col].astype(str).str.slice(0, key_len)
+            # Rule B1: Guard against extreme split-mismatch seam cliffs (>2.5x or <0.35x) on non-raw append.
             if last_nonraw_close >= 0.5 and mkt != "GLOBAL":
-                dates_s = grp[time_col].astype(str).str.slice(0, 10)
-                newer = grp[(dates_s > last_date) & (~inc_is_raw)].sort_values(time_col)
+                newer = grp[(keys_s > last_key) & (~inc_is_raw)].sort_values(time_col)
                 if not newer.empty:
                     first_cl = float(newer["close"].iloc[0] or 0.0)
                     ratio = first_cl / last_nonraw_close
@@ -249,6 +269,47 @@ def guard_adjustment_seam(
                                 "ratio": round(ratio, 4),
                                 "rows": int(len(newer)),
                             })
+
+            # Rule B2: Guard against factorless raw fallback (e.g. Sina/Pytdx with adj_factor==1.0)
+            # mixing unadjusted bars into an existing pre-adjusted (is_raw=False) series.
+            raw_grp = grp[inc_is_raw]
+            if not raw_grp.empty:
+                has_real_af = bool((raw_grp["adj_factor"].astype(float) - 1.0).abs().gt(1e-6).any())
+                if not has_real_af:
+                    raw_keys = raw_grp[time_col].astype(str).str.slice(0, key_len)
+                    overwrite_idx = raw_grp.index[raw_keys <= last_key]
+                    if len(overwrite_idx) > 0:
+                        keep_mask &= ~out.index.isin(overwrite_idx)
+                        seam_report["seam_rejected_rows"] += int(len(overwrite_idx))
+                        if len(seam_report["seam_warnings"]) < 30:
+                            seam_report["seam_warnings"].append({
+                                "symbol": str(sym),
+                                "type": "nonraw_raw_overwrite_blocked",
+                                "rows": int(len(overwrite_idx)),
+                            })
+                    newer_raw = raw_grp[raw_keys > last_key].sort_values(time_col)
+                    if not newer_raw.empty:
+                        if last_nonraw_close > 0 and mkt != "GLOBAL":
+                            first_cl = float(newer_raw["close"].iloc[0] or 0.0)
+                            ratio = first_cl / last_nonraw_close
+                            if 0.78 <= ratio <= 1.22:
+                                out.loc[newer_raw.index, "is_raw"] = False
+                                out.loc[newer_raw.index, "adj_factor"] = 1.0
+                                seam_report["seam_stitched_rows"] += int(len(newer_raw))
+                            else:
+                                keep_mask &= ~out.index.isin(newer_raw.index)
+                                seam_report["seam_rejected_rows"] += int(len(newer_raw))
+                                if len(seam_report["seam_warnings"]) < 30:
+                                    seam_report["seam_warnings"].append({
+                                        "symbol": str(sym),
+                                        "type": "nonraw_seam_cliff_quarantined",
+                                        "ratio": round(ratio, 4),
+                                        "rows": int(len(newer_raw)),
+                                    })
+                        else:
+                            out.loc[newer_raw.index, "is_raw"] = False
+                            out.loc[newer_raw.index, "adj_factor"] = 1.0
+                            seam_report["seam_stitched_rows"] += int(len(newer_raw))
 
     if not keep_mask.all():
         out = out.loc[keep_mask].copy()

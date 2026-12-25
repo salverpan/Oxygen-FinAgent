@@ -24,6 +24,7 @@ import geo_intel as geo_mod
 import news_engine as eng_mod
 import providers as prov_mod
 import unified_db as udb_mod
+import news_attribution as attr_mod
 
 USER_AGENT = "O2-News/1.0 (+https://localhost)"
 
@@ -108,6 +109,72 @@ EVENT_TYPES = (
     "geopolitics", "macro", "central_bank", "product", "management",
     "legal", "rating", "capital", "partnership", "accident", "other",
 )
+
+ASSET_BUCKETS = (
+    "OIL", "NATGAS", "GOLD", "SILVER", "COPPER",
+    "USD", "CNH", "EUR", "JPY", "GBP", "RUB",
+    "US_EQ", "CN_EQ", "HK_EQ", "EU_EQ", "JP_EQ",
+    "US_BOND", "CN_BOND", "CRYPTO", "SHIPPING",
+)
+
+_ASSET_BUCKET_ALIASES: dict[str, str] = {
+    "OIL": "OIL", "CRUDE": "OIL", "WTI": "OIL", "BRENT": "OIL", "ENERGY": "OIL", "原油": "OIL", "石油": "OIL",
+    "NATGAS": "NATGAS", "NG": "NATGAS", "LNG": "NATGAS", "GAS": "NATGAS", "天然气": "NATGAS",
+    "GOLD": "GOLD", "XAU": "GOLD", "黄金": "GOLD", "金价": "GOLD",
+    "SILVER": "SILVER", "XAG": "SILVER", "白银": "SILVER",
+    "COPPER": "COPPER", "HG": "COPPER", "铜": "COPPER",
+    "USD": "USD", "DXY": "USD", "DOLLAR": "USD", "美元": "USD",
+    "CNH": "CNH", "CNY": "CNH", "RMB": "CNH", "人民币": "CNH",
+    "EUR": "EUR", "EURO": "EUR", "欧元": "EUR",
+    "JPY": "JPY", "YEN": "JPY", "日元": "JPY",
+    "GBP": "GBP", "POUND": "GBP", "英镑": "GBP",
+    "RUB": "RUB", "RUBLE": "RUB", "卢布": "RUB",
+    "US_EQ": "US_EQ", "SPX": "US_EQ", "NDX": "US_EQ", "US_STOCKS": "US_EQ", "EQ": "US_EQ", "美股": "US_EQ",
+    "CN_EQ": "CN_EQ", "A_SHARES": "CN_EQ", "CHINA_EQ": "CN_EQ", "A股": "CN_EQ",
+    "HK_EQ": "HK_EQ", "HSI": "HK_EQ", "HSTECH": "HK_EQ", "港股": "HK_EQ",
+    "EU_EQ": "EU_EQ", "DAX": "EU_EQ", "FTSE": "EU_EQ", "欧股": "EU_EQ",
+    "JP_EQ": "JP_EQ", "N225": "JP_EQ", "日股": "JP_EQ",
+    "US_BOND": "US_BOND", "UST": "US_BOND", "TLT": "US_BOND", "TREASURY": "US_BOND", "BONDS": "US_BOND", "美债": "US_BOND",
+    "CN_BOND": "CN_BOND", "CGB": "CN_BOND", "国债": "CN_BOND",
+    "CRYPTO": "CRYPTO", "BTC": "CRYPTO", "BITCOIN": "CRYPTO", "ETH": "CRYPTO", "比特币": "CRYPTO", "加密": "CRYPTO",
+    "SHIPPING": "SHIPPING", "FREIGHT": "SHIPPING", "TANKER": "SHIPPING", "航运": "SHIPPING", "油运": "SHIPPING",
+}
+
+
+def normalize_asset_impacts(raw) -> dict[str, str]:
+    """Normalize LLM asset-impact map ({'OIL': '+', 'US_EQ': '-'}) into canonical bucket -> bullish|bearish."""
+    out: dict[str, str] = {}
+    if isinstance(raw, str):
+        s = raw.strip()
+        if s.startswith("{") or s.startswith("["):
+            try:
+                raw = json.loads(s)
+            except Exception:
+                return out
+        else:
+            return out
+    pairs: list[tuple[str, str]] = []
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            pairs.append((str(k or "").strip(), str(v or "").strip()))
+    elif isinstance(raw, list):
+        for it in raw:
+            if isinstance(it, dict):
+                k = str(it.get("a") or it.get("asset") or it.get("bucket") or "").strip()
+                v = str(it.get("d") or it.get("dir") or it.get("s") or it.get("sentiment") or "").strip()
+                if k:
+                    pairs.append((k, v))
+    for k, v in pairs:
+        ku = k.upper().replace("-", "_").replace(" ", "_")
+        bucket = _ASSET_BUCKET_ALIASES.get(ku) or _ASSET_BUCKET_ALIASES.get(k)
+        if not bucket:
+            continue
+        vl = v.lower()
+        if vl in ("+", "b", "bullish", "up", "long", "pos", "positive", "1"):
+            out[bucket] = "bullish"
+        elif vl in ("-", "s", "bearish", "down", "short", "neg", "negative", "-1"):
+            out[bucket] = "bearish"
+    return out
 
 _EVENT_TYPE_RULES: list[tuple[str, tuple[str, ...]]] = [
     ("earnings", ("财报", "业绩", "营收", "净利", "利润", "每股收益", "季报", "年报", "半年报", "earnings", "revenue", "profit", "eps", "quarterly results")),
@@ -857,6 +924,10 @@ class NewsStore:
                 c.execute("ALTER TABLE news_items ADD COLUMN event_type TEXT DEFAULT ''")
             if "l0_done" not in item_cols:
                 c.execute("ALTER TABLE news_items ADD COLUMN l0_done INTEGER DEFAULT 0")
+            if "asset_impacts_json" not in item_cols:
+                c.execute("ALTER TABLE news_items ADD COLUMN asset_impacts_json TEXT DEFAULT '{}'")
+            if "topics_json" not in item_cols:
+                c.execute("ALTER TABLE news_items ADD COLUMN topics_json TEXT DEFAULT '[]'")
             ent_cols = {r["name"] for r in c.execute("PRAGMA table_info(news_entities)").fetchall()}
             if "canonical_name_en" not in ent_cols:
                 c.execute("ALTER TABLE news_entities ADD COLUMN canonical_name_en TEXT DEFAULT ''")
@@ -2234,6 +2305,13 @@ class NewsStore:
             return 0
         with self._write_lock, self.con() as c:
             for u in updates:
+                af = normalize_asset_impacts(u.get("asset_impacts"))
+                af_json = json.dumps(af, ensure_ascii=False, separators=(",", ":")) if af else ""
+                fb_txt = " ".join(
+                    str(u.get(k) or "") for k in ("title_zh", "summary_zh", "title_en", "summary_en")
+                )
+                tps = attr_mod.normalize_topics(u.get("topics") or u.get("tp"), fb_txt)
+                tps_json = json.dumps(tps, ensure_ascii=False, separators=(",", ":"))
                 c.execute(
                     """UPDATE news_items
                        SET title_zh=COALESCE(NULLIF(?, ''), title_zh),
@@ -2241,7 +2319,10 @@ class NewsStore:
                            title_en=COALESCE(NULLIF(?, ''), title_en),
                            summary_en=COALESCE(NULLIF(?, ''), summary_en),
                            sentiment=?, impact=?, conflict_level=?, tags_json=?,
-                           event_type=COALESCE(NULLIF(?, ''), event_type), l1_status=?
+                           event_type=COALESCE(NULLIF(?, ''), event_type),
+                           asset_impacts_json=CASE WHEN ?!='' THEN ? ELSE IFNULL(asset_impacts_json, '{}') END,
+                           topics_json=CASE WHEN ?!='' AND ?!='[]' THEN ? ELSE IFNULL(topics_json, '[]') END,
+                           l1_status=?
                        WHERE id=?""",
                     (
                         u.get("title_zh") or "",
@@ -2253,6 +2334,11 @@ class NewsStore:
                         int(u.get("conflict_level")) if u.get("conflict_level") is not None else -1,
                         json.dumps(u.get("tags") or [], ensure_ascii=False),
                         str(u.get("event_type") or "").strip(),
+                        af_json,
+                        af_json,
+                        tps_json,
+                        tps_json,
+                        tps_json,
                         u.get("l1_status") or "done",
                         int(u["id"]),
                     ),
@@ -3866,9 +3952,13 @@ class NewsManager:
                         "Financial & geopolitical news analyzer. Return ONLY a strict JSON array.\n"
                         "Item: {\"id\":num,\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"tag\"],"
                         "\"ev\":\"earnings|guidance|ma|regulation|sanctions|tariffs|geopolitics|macro|central_bank|product|management|legal|rating|capital|partnership|accident|other\","
+                        "\"af\":{\"OIL|NATGAS|GOLD|SILVER|COPPER|USD|CNH|EUR|JPY|GBP|RUB|US_EQ|CN_EQ|HK_EQ|EU_EQ|JP_EQ|US_BOND|CN_BOND|CRYPTO|SHIPPING\":\"+|-\"},"
                         "\"en\":[{\"n\":\"Canonical English Entity\",\"t\":\"ORG|PER|LOC|ASSET\",\"s\":\"b|s|n\"}]}\n"
-                        "Rules: st/s: b=bullish s=bearish n=neutral; cl: 0=normal 3=tariffs/sanctions 5=major conflict (omit 0); "
-                        "ev: the single dominant event type; "
+                        "Rules: st/s are PRICE impact (b=bullish/price-up s=bearish/price-down n=neutral). "
+                        "NEVER mark wars/attacks/mine-hits/supply-disruptions bearish by moral tone: oil/gas supply shocks & conflict escalation are '+' for OIL/NATGAS/GOLD/SHIPPING and '-' for equities; rate hikes are '+' for USD and '-' for GOLD/US_BOND/US_EQ. "
+                        "af: include ONLY clearly impacted macro assets with '+' or '-' (omit af if none); "
+                        "im: 1-5 (cap at 2 if text explicitly states as-expected/in-line; 4-5 only for explicit surprises/beats/misses/major shocks); "
+                        "cl: 0=normal 3=tariffs/sanctions 5=major conflict (omit 0); ev: single dominant event type; "
                         "tg: 1-3 tags; en: <=3 trackable proper nouns (no generic nouns/event phrases; normalize to main entity; [] if none)."
                     )
                     for i in range(0, len(en_todo), 20):
@@ -3927,6 +4017,7 @@ class NewsManager:
                                 "conflict_level": cl_val,
                                 "tags": tags,
                                 "event_type": normalize_event_type(res.get("ev") or res.get("event_type"), f"{src['title_orig']} {src['summary_orig']}"),
+                                "asset_impacts": normalize_asset_impacts(res.get("af") or res.get("asset_impacts")) if res else {},
                                 "l1_status": "done",
                             })
                             if ents and imp >= 2:
@@ -3945,8 +4036,13 @@ class NewsManager:
                         "Financial & geopolitical news translator. Translate each item into concise English and extract entities/sentiment. Return ONLY a strict JSON array.\n"
                         "Item: {\"id\":num,\"te\":\"English Headline\",\"se\":\"1-sentence English lead\",\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"tag\"],"
                         "\"ev\":\"earnings|guidance|ma|regulation|sanctions|tariffs|geopolitics|macro|central_bank|product|management|legal|rating|capital|partnership|accident|other\","
+                        "\"af\":{\"OIL|NATGAS|GOLD|SILVER|COPPER|USD|CNH|EUR|JPY|GBP|RUB|US_EQ|CN_EQ|HK_EQ|EU_EQ|JP_EQ|US_BOND|CN_BOND|CRYPTO|SHIPPING\":\"+|-\"},"
                         "\"en\":[{\"n\":\"Canonical English Entity\",\"t\":\"ORG|PER|LOC|ASSET\",\"a\":\"Original\",\"s\":\"b|s|n\"}]}\n"
-                        "Rules: st/s: b=bullish s=bearish n=neutral; cl: 0=normal 1=watch 2=disruption 3=tariffs/sanctions 4=escalation 5=major conflict (omit 0); "
+                        "Rules: st/s are PRICE impact (b=bullish/price-up s=bearish/price-down n=neutral). "
+                        "NEVER mark wars/attacks/mine-hits/supply-disruptions bearish by moral tone: oil/gas supply shocks & conflict escalation are '+' for OIL/NATGAS/GOLD/SHIPPING and '-' for equities; rate hikes are '+' for USD and '-' for GOLD/US_BOND/US_EQ. "
+                        "af: include ONLY clearly impacted macro assets with '+' or '-' (omit af if none); "
+                        "im: 1-5 (cap at 2 if text explicitly states as-expected/in-line; 4-5 only for explicit surprises/beats/misses/major shocks); "
+                        "cl: 0=normal 1=watch 2=disruption 3=tariffs/sanctions 4=escalation 5=major conflict (omit 0); "
                         "ev: the single dominant event type; "
                         "tg: 1-3 tags; en: <=3 trackable proper nouns (no generic nouns/event phrases; omit `a` if equal to `n`; [] if none)."
                     )
@@ -3998,6 +4094,7 @@ class NewsManager:
                                     "conflict_level": cl_val,
                                     "tags": tags,
                                     "event_type": normalize_event_type(res.get("ev") or res.get("event_type"), f"{src['title_orig']} {src['summary_orig']}"),
+                                    "asset_impacts": normalize_asset_impacts(res.get("af") or res.get("asset_impacts")),
                                     "l1_status": "done",
                                 }
                                 if src["lang"] == "zh":
@@ -4048,9 +4145,13 @@ class NewsManager:
                     "Financial & geopolitical news analyzer (Chinese output). Return ONLY a strict JSON array.\n"
                     "Item: {\"id\":num,\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"中文标签\"],"
                     "\"ev\":\"earnings|guidance|ma|regulation|sanctions|tariffs|geopolitics|macro|central_bank|product|management|legal|rating|capital|partnership|accident|other\","
+                    "\"af\":{\"OIL|NATGAS|GOLD|SILVER|COPPER|USD|CNH|EUR|JPY|GBP|RUB|US_EQ|CN_EQ|HK_EQ|EU_EQ|JP_EQ|US_BOND|CN_BOND|CRYPTO|SHIPPING\":\"+|-\"},"
                     "\"en\":[{\"n\":\"规范中文实体名\",\"t\":\"ORG|PER|LOC|ASSET\",\"s\":\"b|s|n\"}]}\n"
-                    "Rules: st/s: b=bullish s=bearish n=neutral; cl: 0=normal 3=tariffs/sanctions 5=major conflict (omit 0); "
-                    "ev: the single dominant event type; "
+                    "Rules: st/s are PRICE impact (b=bullish/price-up s=bearish/price-down n=neutral). "
+                    "NEVER mark wars/attacks/mine-hits/supply-disruptions bearish by moral tone: oil/gas supply shocks & conflict escalation are '+' for OIL/NATGAS/GOLD/SHIPPING and '-' for equities; rate hikes are '+' for USD and '-' for GOLD/US_BOND/US_EQ. "
+                    "af: include ONLY clearly impacted macro assets with '+' or '-' (omit af if none); "
+                    "im: 1-5 (cap at 2 if text explicitly states as-expected/in-line; 4-5 only for explicit surprises/beats/misses/major shocks); "
+                    "cl: 0=normal 3=tariffs/sanctions 5=major conflict (omit 0); ev: the single dominant event type; "
                     "tg: 1-3 Chinese tags (put event names in tg); en: <=3 trackable proper nouns in Simplified Chinese "
                     "(no generic nouns or event phrases; normalize derivatives to main entity, e.g. 特朗普政府->特朗普; [] if none)."
                 )
@@ -4116,6 +4217,7 @@ class NewsManager:
                             "conflict_level": cl_val,
                             "tags": tags,
                             "event_type": normalize_event_type(res.get("ev") or res.get("event_type") if res else "", f"{src['title_orig']} {src['summary_orig']}"),
+                            "asset_impacts": normalize_asset_impacts(res.get("af") or res.get("asset_impacts")) if res else {},
                             "l1_status": "done",
                         })
                         if ents and imp >= 2:
@@ -4133,8 +4235,13 @@ class NewsManager:
                 "Multilingual financial & geopolitical translator. Translate each item into concise Simplified Chinese and extract entities/sentiment. Return ONLY a strict JSON array.\n"
                 "Item: {\"id\":num,\"tz\":\"中文标题\",\"sz\":\"1句中文导语\",\"st\":\"b|s|n\",\"im\":1-5,\"cl\":0-5,\"tg\":[\"中文标签\"],"
                 "\"ev\":\"earnings|guidance|ma|regulation|sanctions|tariffs|geopolitics|macro|central_bank|product|management|legal|rating|capital|partnership|accident|other\","
+                "\"af\":{\"OIL|NATGAS|GOLD|SILVER|COPPER|USD|CNH|EUR|JPY|GBP|RUB|US_EQ|CN_EQ|HK_EQ|EU_EQ|JP_EQ|US_BOND|CN_BOND|CRYPTO|SHIPPING\":\"+|-\"},"
                 "\"en\":[{\"n\":\"规范中文实体名\",\"t\":\"ORG|PER|LOC|ASSET\",\"a\":\"原文名\",\"s\":\"b|s|n\"}]}\n"
-                "Rules: st/s: b=bullish s=bearish n=neutral; cl: 0=normal 1=watch 2=disruption 3=tariffs/sanctions 4=escalation 5=major conflict (omit 0); "
+                "Rules: st/s are PRICE impact (b=bullish/price-up s=bearish/price-down n=neutral). "
+                "NEVER mark wars/attacks/mine-hits/supply-disruptions bearish by moral tone: oil/gas supply shocks & conflict escalation are '+' for OIL/NATGAS/GOLD/SHIPPING and '-' for equities; rate hikes are '+' for USD and '-' for GOLD/US_BOND/US_EQ. "
+                "af: include ONLY clearly impacted macro assets with '+' or '-' (omit af if none); "
+                "im: 1-5 (cap at 2 if text explicitly states as-expected/in-line; 4-5 only for explicit surprises/beats/misses/major shocks); "
+                "cl: 0=normal 1=watch 2=disruption 3=tariffs/sanctions 4=escalation 5=major conflict (omit 0); "
                 "ev: the single dominant event type; "
                 "tg: 1-3 Chinese tags (put event names in tg); en: <=3 trackable proper nouns in Simplified Chinese "
                 "(no generic nouns or event phrases; normalize derivatives to main entity; omit `a` if equal to `n`; [] if none)."
@@ -4195,6 +4302,7 @@ class NewsManager:
                             "conflict_level": cl_val,
                             "tags": tags,
                             "event_type": normalize_event_type(res.get("ev") or res.get("event_type"), f"{src['title_orig']} {src['summary_orig']}"),
+                            "asset_impacts": normalize_asset_impacts(res.get("af") or res.get("asset_impacts")),
                             "l1_status": "done",
                         }
                         if src["lang"] == "en":

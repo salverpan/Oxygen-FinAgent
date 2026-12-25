@@ -35,7 +35,7 @@ export const DashboardModals = {
   />
 
   <aui-drawer v-model:open="entityDrawerOpen" :title="entityProfile ? entityName(entityProfile) : L('Entity Profile', '实体详情')" :width="480" placement="right">
-    <a-spin :spinning="entityLoading">
+    <ui-spin :spinning="entityLoading">
       <div v-if="entityProfile" style="display:flex;flex-direction:column;gap:14px">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px">
           <span class="fin-ent-link" style="cursor:default">{{ entityTypeMeta(entityProfile.entity_type).label }}</span>
@@ -48,8 +48,8 @@ export const DashboardModals = {
           {{ entityProfile.aliases.join(' / ') }}
         </div>
         <div style="display:flex;gap:8px">
-          <a-button type="primary" size="small" @click="askAiAboutEntity()">{{ L('AI Analysis', 'AI 研判') }}</a-button>
-          <a-button size="small" @click="filterNewsByEntity(entityProfile.canonical_name)">{{ L('Related News', '相关快讯') }}</a-button>
+          <ui-button type="primary" size="small" @click="askAiAboutEntity()">{{ L('AI Analysis', 'AI 研判') }}</ui-button>
+          <ui-button size="small" @click="filterNewsByEntity(entityProfile.canonical_name)">{{ L('Related News', '相关快讯') }}</ui-button>
         </div>
 
         <div style="display:flex;flex-direction:column;gap:6px">
@@ -84,21 +84,21 @@ export const DashboardModals = {
           </div>
         </div>
       </div>
-    </a-spin>
+    </ui-spin>
   </aui-drawer>
 
   <!-- AI 情报简报弹窗 -->
   <aui-dialog v-model:open="briefModalOpen" :title="L('24H Intelligence Brief', '24 小时情报简报')" :width="640" :footer="null">
-    <a-spin :spinning="newsBriefLoading">
+    <ui-spin :spinning="newsBriefLoading">
       <div v-if="newsBriefText" class="answer-text" style="font-size:13.5px;line-height:1.65"
            v-html="newsBriefHtml"></div>
       <o2-empty v-else :description="L('No brief content yet', '暂无简报内容')" />
       <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--border)">
         <aui-copy-button v-if="newsBriefText" :content="newsBriefText" :title="L('Copy Brief', '复制简报')" />
-        <a-button @click="loadNewsBrief(true)">{{ L('Regenerate', '重新生成') }}</a-button>
-        <a-button type="primary" :disabled="!newsBriefText" @click="briefModalOpen = false; question = L('Synthesize the following 24H intelligence brief with local documents:\\n\\n', '请结合以下今日情报简报与本地文件做深度研判：\\n\\n') + newsBriefText; tab = 'ask'">{{ L('Send to Chat', '带入对话') }}</a-button>
+        <ui-button @click="loadNewsBrief(true)">{{ L('Regenerate', '重新生成') }}</ui-button>
+        <ui-button type="primary" :disabled="!newsBriefText" @click="briefModalOpen = false; question = L('Synthesize the following 24H intelligence brief with local documents:\\n\\n', '请结合以下今日情报简报与本地文件做深度研判：\\n\\n') + newsBriefText; tab = 'ask'">{{ L('Send to Chat', '带入对话') }}</ui-button>
       </div>
-    </a-spin>
+    </ui-spin>
   </aui-dialog>
 
   <!-- 多币种持仓录入/编辑弹窗 -->
@@ -117,50 +117,50 @@ export const DashboardModals = {
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <div style="display:flex;flex-direction:column;gap:4px">
           <label class="hint" style="font-size:12px">代码</label>
-          <a-input v-model:value="portfolioForm.symbol" size="small" placeholder="如 NVDA / SPY / USD" />
+          <ui-input v-model:value="portfolioForm.symbol" size="small" placeholder="如 NVDA / SPY / USD" />
         </div>
         <div style="display:flex;flex-direction:column;gap:4px">
           <label class="hint" style="font-size:12px">名称</label>
-          <a-input v-model:value="portfolioForm.name" size="small" placeholder="显示名称" />
+          <ui-input v-model:value="portfolioForm.name" size="small" placeholder="显示名称" />
         </div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <div style="display:flex;flex-direction:column;gap:4px">
           <label class="hint" style="font-size:12px">资产类别</label>
-          <a-select v-model:value="portfolioForm.asset_class" size="small">
-            <a-select-option value="equity">股票 (Equity)</a-select-option>
-            <a-select-option value="etf">ETF</a-select-option>
-            <a-select-option value="bond">债券 (Bond)</a-select-option>
-            <a-select-option value="commodity">商品 (Commodity)</a-select-option>
-            <a-select-option value="crypto">加密 (Crypto)</a-select-option>
-            <a-select-option value="cash">现金 (Cash)</a-select-option>
-          </a-select>
+          <ui-select v-model:value="portfolioForm.asset_class" size="small">
+            <ui-select-option value="equity">股票 (Equity)</ui-select-option>
+            <ui-select-option value="etf">ETF</ui-select-option>
+            <ui-select-option value="bond">债券 (Bond)</ui-select-option>
+            <ui-select-option value="commodity">商品 (Commodity)</ui-select-option>
+            <ui-select-option value="crypto">加密 (Crypto)</ui-select-option>
+            <ui-select-option value="cash">现金 (Cash)</ui-select-option>
+          </ui-select>
         </div>
         <div style="display:flex;flex-direction:column;gap:4px">
           <label class="hint" style="font-size:12px">计价币种</label>
-          <a-select v-model:value="portfolioForm.currency" size="small">
-            <a-select-option value="USD">USD</a-select-option>
-            <a-select-option value="CNY">CNY</a-select-option>
-            <a-select-option value="HKD">HKD</a-select-option>
-            <a-select-option value="EUR">EUR</a-select-option>
-            <a-select-option value="GBP">GBP</a-select-option>
-            <a-select-option value="JPY">JPY</a-select-option>
-          </a-select>
+          <ui-select v-model:value="portfolioForm.currency" size="small">
+            <ui-select-option value="USD">USD</ui-select-option>
+            <ui-select-option value="CNY">CNY</ui-select-option>
+            <ui-select-option value="HKD">HKD</ui-select-option>
+            <ui-select-option value="EUR">EUR</ui-select-option>
+            <ui-select-option value="GBP">GBP</ui-select-option>
+            <ui-select-option value="JPY">JPY</ui-select-option>
+          </ui-select>
         </div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <div style="display:flex;flex-direction:column;gap:4px">
           <label class="hint" style="font-size:12px">数量 / 现金金额</label>
-          <a-input-number v-model:value="portfolioForm.quantity" :min="0" size="small" style="width:100%" />
+          <ui-input-number v-model:value="portfolioForm.quantity" :min="0" size="small" style="width:100%" />
         </div>
         <div style="display:flex;flex-direction:column;gap:4px">
           <label class="hint" style="font-size:12px">持仓均价（现金留空）</label>
-          <a-input-number v-model:value="portfolioForm.avg_cost" :min="0" size="small" style="width:100%" />
+          <ui-input-number v-model:value="portfolioForm.avg_cost" :min="0" size="small" style="width:100%" />
         </div>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px;border-top:1px solid var(--border)">
-        <a-button size="small" @click="portfolioEditorOpen = false">取消</a-button>
-        <a-button size="small" type="primary" @click="savePortfolioPosition">保存持仓</a-button>
+        <ui-button size="small" @click="portfolioEditorOpen = false">取消</ui-button>
+        <ui-button size="small" type="primary" @click="savePortfolioPosition">保存持仓</ui-button>
       </div>
     </div>
   </aui-dialog>

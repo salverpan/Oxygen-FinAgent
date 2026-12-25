@@ -1388,7 +1388,7 @@ export function useDashboard(ctx) {
 
   function onAddCustomFromGallery(cw) {
     if (!cw) return
-    const isEcharts = cw.renderer === 'echarts' || cw.renderer === 'lightweight'
+    const isEcharts = cw.renderer === 'echarts'
     const bType = isEcharts ? 'custom_echarts' : ((cw.spec && cw.spec.widgetType) || cw.renderer || 'pro_kline')
     const bCfg = isEcharts
       ? {

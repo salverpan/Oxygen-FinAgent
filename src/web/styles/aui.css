@@ -81,7 +81,7 @@ a:focus-visible,
 .bt-chip,
 .bt-acc-h,
 .bt-stat-pill,
-.ant-btn {
+.ui-btn {
   transition:
     background-color var(--aui-color),
     border-color var(--aui-color),
@@ -137,7 +137,7 @@ a:focus-visible,
 .bt-seg-btn:active:not(:disabled),
 .bt-chip:active:not(:disabled),
 .bt-stat-pill:active:not(:disabled),
-.ant-btn:active:not(:disabled):not(.ant-btn-loading) {
+.ui-btn:active:not(:disabled) {
   transform: scale(var(--aui-scale-press));
 }
 
@@ -248,44 +248,7 @@ a:focus-visible,
   view-transition-name: none !important;
 }
 
-/* Ant Design Vue 全局浮层/弹窗/抽屉/开关动效节奏对齐 Animate UI Tokens */
-.ant-modal-wrap .ant-zoom-enter,
-.ant-modal-wrap .ant-zoom-appear {
-  animation-duration: calc(400ms * var(--aui-tempo)) !important;
-  animation-timing-function: var(--aui-ease-soft) !important;
-}
-.ant-modal-wrap .ant-zoom-leave {
-  animation-duration: calc(200ms * var(--aui-tempo)) !important;
-  animation-timing-function: var(--aui-ease-away) !important;
-}
-.ant-modal-mask,
-.ant-drawer-mask {
-  backdrop-filter: blur(2px);
-  transition: background-color var(--aui-overlay), opacity var(--aui-overlay) !important;
-}
-.ant-drawer-content-wrapper {
-  transition: transform var(--aui-sheet) !important;
-}
-.ant-select-dropdown.ant-slide-up-enter,
-.ant-select-dropdown.ant-slide-up-appear,
-.ant-dropdown.ant-slide-up-enter,
-.ant-dropdown.ant-slide-up-appear,
-.ant-select-dropdown.ant-slide-up-leave,
-.ant-dropdown.ant-slide-up-leave {
-  animation-duration: calc(220ms * var(--aui-tempo)) !important;
-  animation-timing-function: var(--aui-ease-soft) !important;
-}
-.ant-tooltip.ant-zoom-big-fast-enter,
-.ant-tooltip.ant-zoom-big-fast-appear {
-  animation-duration: calc(200ms * var(--aui-tempo)) !important;
-  animation-timing-function: var(--aui-ease-out) !important;
-}
-.ant-switch .ant-switch-handle {
-  transition: inset-inline-start var(--aui-spring-thumb), width var(--aui-color) !important;
-}
-.ant-switch .ant-switch-handle::before {
-  transition: inset-inline-start var(--aui-spring-thumb), inset-inline-end var(--aui-spring-thumb) !important;
-}
+/* shadcn-vue & Reka UI portals stay interactive above Dialog/Drawer locks */
 
 .ft-sync-pill {
   display: inline-flex; align-items: center; gap: 5px;
@@ -372,28 +335,28 @@ a:focus-visible,
 /* 1. Shared Gliding Tooltip (@animate-ui/vue/primitives/tooltip) */
 .aui-tooltip-content {
   z-index: 2200;
-  padding: 5px 10px;
+  padding: 4px 10px;
   border-radius: 6px;
   font-size: 12px;
   line-height: 1.35;
   font-weight: 500;
-  color: #f8fafc;
-  background: #0f172a;
-  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.28);
+  color: var(--background);
+  background: var(--foreground);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
   pointer-events: none;
   max-width: 280px;
   white-space: nowrap;
 }
 html[data-theme="dark"] .aui-tooltip-content {
-  background: #e2e8f0;
-  color: #0b0f17;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  background: var(--foreground);
+  color: var(--background);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
 }
 .aui-tooltip-arrow {
-  fill: #0f172a;
+  fill: var(--foreground);
 }
 html[data-theme="dark"] .aui-tooltip-arrow {
-  fill: #e2e8f0;
+  fill: var(--foreground);
 }
 
 /* 2. Animate UI Highlight gliding indicator surfaces */
@@ -655,25 +618,15 @@ html[data-theme="dark"] .aui-hl-seg-surface {
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
 }
-/* Ensure Ant Design Vue / custom floating portals stay interactive when Reka Dialog/Drawer locks body pointer-events */
-.ant-select-dropdown,
-.ant-picker-dropdown,
-.ant-dropdown,
-.ant-cascader-dropdown,
-.ant-popover,
-.ant-tooltip,
-.ant-modal-root,
-.ant-modal-wrap,
+/* Ensure shadcn-vue / Reka UI floating portals stay interactive when Dialog/Drawer locks body pointer-events */
+[data-shadcn-portal],
+[data-reka-popper-content-wrapper],
 .sp-popover {
   pointer-events: auto !important;
 }
-.ant-select-dropdown,
-.ant-picker-dropdown,
-.ant-dropdown,
-.ant-cascader-dropdown,
-.ant-popover,
+[data-reka-popper-content-wrapper],
 .sp-popover {
-  z-index: 1150 !important;
+  z-index: 1400 !important;
 }
 .aui-dialog-content {
   position: fixed;
@@ -853,8 +806,8 @@ html[data-theme="dark"] .aui-dialog-content {
   max-height: none;
 }
 .aui-drawer-content.doc-drawer .doc-spin,
-.aui-drawer-content.doc-drawer .ant-spin-nested-loading,
-.aui-drawer-content.doc-drawer .ant-spin-container {
+.aui-drawer-content.doc-drawer .ui-spin,
+.aui-drawer-content.doc-drawer .ui-spin-container {
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -1232,7 +1185,7 @@ html[data-theme="dark"] .hist-pick.on {
   background: rgba(255, 255, 255, 0.08);
 }
 html[data-theme="dark"] .provider-form,
-html[data-theme="dark"] .ingest-drop .ant-upload-drag,
+html[data-theme="dark"] .ingest-drop,
 html[data-theme="dark"] .attach-chip,
 html[data-theme="dark"] .ask-bw-zoom {
   background: var(--card);

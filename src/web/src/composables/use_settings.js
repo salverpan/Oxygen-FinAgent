@@ -1,5 +1,5 @@
 import { reactive, ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue/dist/vue.esm-bundler.js'
-import { Modal } from 'ant-design-vue'
+import { uiConfirm } from '../components/ui/index.js'
 import { L, readSavedLocalLang, setUiLanguage, detectUserLang } from '../i18n.js'
 import { ICO } from '../core/constants.js'
 import { api } from '../core/api.js'
@@ -241,61 +241,70 @@ export function useSettings(ctx) {
   ])
 
   const ocSettingsGroups = computed(() => [
-    [
-      { key: 'general', label: L('General & Appearance', '常规与外观'), icon: ICO.manage },
-      { key: 'shortcuts', label: L('Shortcuts', '快捷键'), icon: ICO.shortcut },
-    ],
-    [
-      { key: 'models', label: L('Models & Providers', '模型与服务商'), icon: ICO.sparkle },
-      { key: 'tools', label: L('Tools & APIs', 'AI 工具与连接器'), icon: ICO.globe },
-      { key: 'news', label: L('Markets & News', '情报与行情'), icon: ICO.rss },
-      { key: 'ocr', label: L('Library & OCR', '知识库与导入'), icon: ICO.library },
-    ],
-    [
-      {
-        key: 'about',
-        label: L('Storage & About', '存储与关于'),
-        icon: ICO.info,
-        badge: () => (updateState.has_update ? L('Update', '有更新') : ''),
-      },
-    ],
+    {
+      label: L('AI Core', 'AI 核心'),
+      items: [
+        { key: 'providers', label: L('Providers & Keys', '服务商与密钥'), icon: ICO.provider },
+        { key: 'models', label: L('Default Models', '默认模型'), icon: ICO.sparkle },
+        { key: 'tools', label: L('Tools & Permissions', 'AI 工具与权限'), icon: ICO.globe },
+      ],
+    },
+    {
+      label: L('Modules', '业务模块'),
+      items: [
+        { key: 'news', label: L('Markets & News', '情报与行情'), icon: ICO.rss },
+        { key: 'ocr', label: L('Library & OCR', '知识库与导入'), icon: ICO.library },
+      ],
+    },
+    {
+      label: L('App & System', '应用与系统'),
+      items: [
+        { key: 'general', label: L('General & Appearance', '常规与外观'), icon: ICO.manage },
+        {
+          key: 'about',
+          label: L('Storage & About', '存储与关于'),
+          icon: ICO.info,
+          badge: () => (updateState.has_update ? L('Update', '有更新') : ''),
+        },
+      ],
+    },
   ])
 
   const OC_SECTION_META = computed(() => ({
-    general: {
-      title: L('General & Appearance', '常规与外观'),
-      desc: L('Language, theme, layout, and default landing view', '界面语言、深浅主题、布局密度与默认首页'),
-      keywords: 'general 通用 常规 language 语言 english chinese 英文 中文 偏好 外观 主题 浅色 深色 light dark 涨跌 配色 界面 布局 layout 密度 默认 启动 动效 tempo',
-    },
-    shortcuts: {
-      title: L('Shortcuts', '快捷键'),
-      desc: L('Keyboard shortcuts across chat and workspace', '全局与对话键盘快捷键'),
-      keywords: 'shortcuts 快捷键 键盘 keyboard enter shift 缩放 平移 拖拽',
-    },
-    models: {
-      title: L('Models & Providers', '模型与服务商'),
-      desc: L('Chat models, LLM providers, API keys, and semantic embeddings', '对话模型、服务商密钥渠道与语义向量引擎'),
-      keywords: 'models 模型 默认 推理 reasoning 视觉 vision 多模态 上下文 思考 深度 effort 温度 temperature top_k 召回 切片 providers 提供商 渠道 大模型 llm api key 密钥 base url deepseek openai anthropic claude gemini 千问 智谱 硅基流动 embedding embeddings 向量 语义 检索 bge 向量化',
+    providers: {
+      title: L('Providers & Keys', '服务商与密钥'),
+      desc: L('Manage API keys and endpoints for chat, web search, and embeddings', '统一管理对话、搜索与向量三类渠道的密钥和接口地址'),
+      keywords: 'providers 服务商 渠道 密钥 api key base url deepseek openai anthropic claude gemini 千问 智谱 硅基流动 search 搜索 联网 博查 bocha tavily serper google brave exa jina searxng embedding embeddings 向量 语义 bge 向量化',
     },
     llm: {
-      title: L('Providers', '提供商'),
-      desc: L('LLM endpoints, protocols, and API keys', '大模型渠道、协议与密钥'),
-      keywords: 'providers 提供商 渠道 大模型 llm api key 密钥 base url deepseek openai anthropic claude gemini 千问 智谱 硅基流动',
+      title: L('Chat Providers', '对话渠道'),
+      desc: L('LLM endpoints, protocols, API keys, and channel models', '大模型渠道、协议、密钥与可用模型列表'),
+      keywords: 'providers 提供商 渠道 对话 大模型 llm api key 密钥 base url deepseek openai anthropic claude gemini 千问 智谱 硅基流动 同步模型',
     },
-    embed: {
-      title: L('Embeddings', '向量引擎'),
-      desc: L('Semantic embedding provider and index sync', '语义向量渠道与索引同步'),
-      keywords: 'embedding embeddings 向量 语义 检索 bge 千问 硅基流动 向量化',
+    search_ch: {
+      title: L('Search Providers', '搜索渠道'),
+      desc: L('Web search API channels and credentials', '联网搜索引擎接口与密钥'),
+      keywords: 'search 搜索 引擎 渠道 联网 web_search deepseek 博查 bocha tavily serper google brave exa jina searxng api key base url',
+    },
+    embed_ch: {
+      title: L('Embedding Providers', '向量渠道'),
+      desc: L('Semantic embedding channels, keys, and models', '语义向量渠道、密钥与模型'),
+      keywords: 'embedding embeddings 向量 渠道 语义 检索 bge 千问 硅基流动 向量化 api key base url',
+    },
+    models: {
+      title: L('Default Models', '默认模型'),
+      desc: L('Assign models by role and configure reasoning and retrieval defaults', '按用途分配主力对话、后台处理、默认搜索与向量引擎'),
+      keywords: 'models 默认 模型 分工 推理 reasoning 视觉 vision 思考 深度 effort 温度 temperature top_k 召回 切片 翻译 抽取 后台 搜索引擎 向量 语义 启用',
     },
     tools: {
-      title: L('Tools & APIs', 'AI 工具与连接器'),
-      desc: L('Agent tool permissions, web search engines, and external API connectors', '对话工具权限、联网搜索引擎与外部 API 连接器'),
-      keywords: 'tools 工具 权限 permissions 消息 队列 引导 浏览器 powershell 终端 search 搜索 引擎 联网 web_search web_fetch deepseek 博查 bocha tavily serper google brave exa jina searxng external api 外部 连接器 connector openapi swagger fred 汇率 行情 鉴权 bearer oauth2 hmac',
+      title: L('Tools & Permissions', 'AI 工具与权限'),
+      desc: L('Capability switches, follow-up behavior, and external API connectors', '对话工具权限开关、联网搜索开关与外部 API 连接器'),
+      keywords: 'tools 工具 权限 permissions 消息 队列 引导 浏览器 powershell 终端 联网 搜索 web_search web_fetch external api 外部 连接器 connector openapi swagger fred 汇率 行情 鉴权 bearer oauth2 hmac',
     },
-    search: {
-      title: L('Web Search', '搜索引擎'),
-      desc: L('Live web search providers and query limits', '联网检索渠道与条数设置'),
-      keywords: 'tools 工具 权限 permissions 消息 队列 引导 浏览器 powershell 终端 search 搜索 引擎 联网 web_search web_fetch deepseek 博查 bocha tavily serper google brave exa jina searxng',
+    perms: {
+      title: L('Tool Permissions', '工具权限'),
+      desc: L('Follow-up behavior, built-in tools, and web search toggle', '后续消息行为、工具开关与联网搜索设置'),
+      keywords: 'tools 工具 权限 permissions 消息 队列 引导 浏览器 powershell 终端 联网 搜索 web_search web_fetch 自动读取链接 deepseek',
     },
     api: {
       title: L('External APIs', '外部 API'),
@@ -304,16 +313,51 @@ export function useSettings(ctx) {
     },
     news: {
       title: L('Markets & News', '情报与行情'),
-      desc: L('Market sources, proxy, RSS feeds, and glossary', '行情源、代理、RSS 订阅与术语表'),
-      keywords: 'markets news 行情 新闻 rss opml 翻译 translate 代理 proxy yahoo tushare 情报 终端 术语表 glossary rsshub dashboard 看板',
+      desc: L('Market sources, proxy, news ingestion, RSS feeds, and glossary', '行情源、代理、情报抓取策略、RSS 订阅与术语表'),
+      keywords: 'markets news 行情 新闻 rss opml 翻译 translate 代理 proxy yahoo tushare 情报 终端 术语表 glossary rsshub dashboard 看板 抓取 索引',
+    },
+    news_market: {
+      title: L('Markets & Proxy', '行情与代理'),
+      desc: L('Primary market data source and network proxy', '行情主源与网络代理'),
+      keywords: 'markets 行情 数据源 主源 代理 proxy yahoo tushare',
+    },
+    news_ingest: {
+      title: L('News Ingestion', '情报抓取'),
+      desc: L('Terminal toggle, auto-translation, schedule, and index maintenance', '情报终端开关、抓取频率、RSSHub 与索引维护'),
+      keywords: 'news 情报 终端 抓取 频率 自动翻译 实体抽取 rsshub 索引 重建',
+    },
+    news_feeds: {
+      title: L('RSS Feeds', 'RSS 订阅源'),
+      desc: L('Manage RSS/Atom feeds and OPML import/export', '管理 RSS/Atom 订阅源与 OPML 导入导出'),
+      keywords: 'rss atom opml 订阅源 预设源',
+    },
+    news_glossary: {
+      title: L('Glossary', '术语表'),
+      desc: L('Standard translations for finance and logistics terms', '财经与航运专有术语译名表'),
+      keywords: 'glossary 术语表 翻译 译名',
     },
     ocr: {
       title: L('Library & OCR', '知识库与导入'),
       desc: L('OCR parsing, batch import, source folder, and index maintenance', 'OCR 识别、批量导入、文件源目录与索引维护'),
       keywords: 'documents ocr 文档 文字识别 paddle token 扫描件 pdf 批量 导入 batch concurrency 并发 快速元数据 文件源 文件夹 索引 重建 清空 src_root',
     },
+    general: {
+      title: L('General & Appearance', '常规与外观'),
+      desc: L('Language, theme, layout, motion tempo, and keyboard shortcuts', '界面语言、深浅主题、布局密度、动效与快捷键'),
+      keywords: 'general 通用 常规 language 语言 english chinese 英文 中文 偏好 外观 主题 浅色 深色 light dark 涨跌 配色 界面 布局 layout 密度 默认 启动 动效 tempo shortcuts 快捷键 键盘 keyboard enter shift 缩放 平移 拖拽',
+    },
+    appearance: {
+      title: L('Appearance & Preferences', '外观与偏好'),
+      desc: L('Language, theme, layout, and default landing view', '界面语言、深浅主题、布局密度与默认首页'),
+      keywords: 'general 通用 常规 language 语言 english chinese 英文 中文 偏好 外观 主题 浅色 深色 light dark 涨跌 配色 界面 布局 layout 密度 默认 启动 动效 tempo',
+    },
+    shortcuts: {
+      title: L('Shortcuts', '快捷键'),
+      desc: L('Keyboard shortcuts across chat and workspace', '全局与对话键盘快捷键'),
+      keywords: 'shortcuts 快捷键 键盘 keyboard enter shift 缩放 平移 拖拽',
+    },
     storage: {
-      title: L('Browser & Storage', '浏览器与存储'),
+      title: L('Browser & Storage', '下载与缓存'),
       desc: L('Downloads, temp cleanup, and local cache', '下载目录、临时回收与缓存'),
       keywords: 'browser storage 浏览器 存储 缓存 cache 下载 downloads 临时文件 uploads 截图 cookie 登录态 清理 空间',
     },
@@ -325,46 +369,86 @@ export function useSettings(ctx) {
   }))
 
   const settingsSection = ref('general')
-  const settingsModelsTab = ref('models') // models | llm | embed
-  const settingsToolsTab = ref('search') // search | api
+  const settingsProvidersTab = ref('llm') // llm | search | embed
+  const settingsToolsTab = ref('perms') // perms | api
+  const settingsNewsTab = ref('market') // market | ingest | feeds | glossary
+  const settingsGeneralTab = ref('appearance') // appearance | shortcuts
   const settingsAboutTab = ref('about') // about | storage
+  const settingsModelsTab = settingsProvidersTab // backward-compat alias
+
+  const settingsFold = reactive({
+    llmConn: false,
+    searchConn: false,
+    embedConn: false,
+    modelAdv: false,
+    searchAdv: false,
+    newsAdv: false,
+  })
+  const providerModelFilter = ref('')
+  watch(settingsPid, () => { providerModelFilter.value = '' })
+  const filteredCurrentProviderModels = computed(() => {
+    const list = (currentProvider.value && currentProvider.value.models) || []
+    const qStr = (providerModelFilter.value || '').trim().toLowerCase()
+    if (!qStr) return list
+    return list.filter((m) =>
+      String(m.id || '').toLowerCase().includes(qStr)
+      || String(m.label || '').toLowerCase().includes(qStr)
+    )
+  })
 
   const ocActiveMeta = computed(() => OC_SECTION_META.value[settingsSection.value] || OC_SECTION_META.value.general)
 
   function _normalizeSettingsKey(key) {
     if (key === 'index') return { sec: 'ocr' }
-    if (key === 'appearance') return { sec: 'general' }
-    if (key === 'llm') return { sec: 'models', modelsTab: 'llm' }
-    if (key === 'embed') return { sec: 'models', modelsTab: 'embed' }
-    if (key === 'models') return { sec: 'models', modelsTab: 'models' }
-    if (key === 'search') return { sec: 'tools', toolsTab: 'search' }
+    if (key === 'appearance') return { sec: 'general', generalTab: 'appearance' }
+    if (key === 'shortcuts') return { sec: 'general', generalTab: 'shortcuts' }
+    if (key === 'llm') return { sec: 'providers', providersTab: 'llm' }
+    if (key === 'search_ch') return { sec: 'providers', providersTab: 'search' }
+    if (key === 'embed' || key === 'embed_ch') return { sec: 'providers', providersTab: 'embed' }
+    if (key === 'providers') return { sec: 'providers' }
+    if (key === 'models') return { sec: 'models' }
+    if (key === 'search' || key === 'perms') return { sec: 'tools', toolsTab: 'perms' }
     if (key === 'api') return { sec: 'tools', toolsTab: 'api' }
     if (key === 'tools') return { sec: 'tools' }
+    if (key === 'news_market') return { sec: 'news', newsTab: 'market' }
+    if (key === 'news_ingest') return { sec: 'news', newsTab: 'ingest' }
+    if (key === 'news_feeds') return { sec: 'news', newsTab: 'feeds' }
+    if (key === 'news_glossary') return { sec: 'news', newsTab: 'glossary' }
+    if (key === 'news') return { sec: 'news' }
     if (key === 'storage') return { sec: 'about', aboutTab: 'storage' }
     if (key === 'about') return { sec: 'about', aboutTab: 'about' }
     return { sec: key || 'general' }
   }
 
+  function _applySettingsMapped(mapped) {
+    if (mapped.providersTab) settingsProvidersTab.value = mapped.providersTab
+    if (mapped.toolsTab) settingsToolsTab.value = mapped.toolsTab
+    if (mapped.newsTab) settingsNewsTab.value = mapped.newsTab
+    if (mapped.generalTab) settingsGeneralTab.value = mapped.generalTab
+    if (mapped.aboutTab) settingsAboutTab.value = mapped.aboutTab
+  }
+
+  function _scrollToSettingsAnchor(anchorKey) {
+    if (!anchorKey || anchorKey === settingsSection.value) return
+    nextTick(() => requestAnimationFrame(() => {
+      const el = document.getElementById('oc-sec-' + anchorKey)
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    }))
+  }
+
   watch(settingsSection, (val) => {
     const mapped = _normalizeSettingsKey(val)
-    if (mapped.modelsTab) settingsModelsTab.value = mapped.modelsTab
-    if (mapped.toolsTab) settingsToolsTab.value = mapped.toolsTab
-    if (mapped.aboutTab) settingsAboutTab.value = mapped.aboutTab
+    _applySettingsMapped(mapped)
     if (mapped.sec !== val) {
       settingsSection.value = mapped.sec
+      _scrollToSettingsAnchor(val)
       return
     }
     if (mapped.sec === 'about') { loadCacheStatus(); loadUpdateStatus() }
-    if (mapped.sec === 'models' && settingsModelsTab.value === 'embed') loadEmbedStatus()
+    if (mapped.sec === 'providers' || mapped.sec === 'models') loadEmbedStatus()
     if (mapped.sec === 'news') { ctx.loadNewsFeeds(); ctx.loadNewsStatus() }
-  })
-
-  watch(settingsModelsTab, (sub) => {
-    if (settingsSection.value === 'models' && sub === 'embed') loadEmbedStatus()
-  })
-
-  watch(settingsAboutTab, (sub) => {
-    if (settingsSection.value === 'about' && sub === 'storage') loadCacheStatus()
   })
 
   function isNavMatched(key) {
@@ -380,28 +464,24 @@ export function useSettings(ctx) {
   function showSettingsSec(key) {
     const qStr = (settingsSearch.value || '').trim().toLowerCase()
     if (qStr) return isNavMatched(key)
-    if (key === 'models' || key === 'llm' || key === 'embed') {
-      return settingsSection.value === 'models' && settingsModelsTab.value === key
-    }
-    if (key === 'search' || key === 'api') {
-      return settingsSection.value === 'tools' && settingsToolsTab.value === key
-    }
-    if (key === 'about' || key === 'storage') {
-      return settingsSection.value === 'about' && settingsAboutTab.value === key
-    }
+    if (key === 'llm' || key === 'search_ch' || key === 'embed_ch') return settingsSection.value === 'providers'
+    if (key === 'models') return settingsSection.value === 'models'
+    if (key === 'perms' || key === 'api') return settingsSection.value === 'tools'
+    if (key === 'news_market' || key === 'news_ingest' || key === 'news_feeds' || key === 'news_glossary') return settingsSection.value === 'news'
+    if (key === 'appearance' || key === 'shortcuts') return settingsSection.value === 'general'
+    if (key === 'about' || key === 'storage') return settingsSection.value === 'about'
     return settingsSection.value === key
   }
 
   function selectSettingsNav(key) {
     const mapped = _normalizeSettingsKey(key)
     settingsSearch.value = ''
-    if (mapped.modelsTab) settingsModelsTab.value = mapped.modelsTab
-    if (mapped.toolsTab) settingsToolsTab.value = mapped.toolsTab
-    if (mapped.aboutTab) settingsAboutTab.value = mapped.aboutTab
+    _applySettingsMapped(mapped)
     settingsSection.value = mapped.sec
     if (mapped.sec === 'about') { loadCacheStatus(); loadUpdateStatus() }
-    if (mapped.sec === 'models' && settingsModelsTab.value === 'embed') loadEmbedStatus()
+    if (mapped.sec === 'providers' || mapped.sec === 'models') loadEmbedStatus()
     if (mapped.sec === 'news') { ctx.loadNewsFeeds(); ctx.loadNewsStatus() }
+    if (key !== mapped.sec) _scrollToSettingsAnchor(key)
   }
 
   function exitSettings() {
@@ -680,7 +760,7 @@ export function useSettings(ctx) {
 
   function clearCacheTarget(target, label, needConfirm) {
     if (needConfirm) {
-      Modal.confirm({
+      uiConfirm({
         title: `确认清理${label}？`,
         content: '清理后内置浏览器中已登录的网站会话将被注销，需要重新登录。',
         okText: '确认重置',
@@ -1945,7 +2025,7 @@ export function useSettings(ctx) {
   function startEmbedPoll() {
     clearInterval(embedTimer)
     if (ctx.tab.value !== 'settings') return
-    if ((settingsSection.value === 'models' && settingsModelsTab.value === 'embed') || cfg.embed_running) loadEmbedStatus()
+    if (settingsSection.value === 'providers' || settingsSection.value === 'models' || cfg.embed_running) loadEmbedStatus()
     if (cfg.embed_running) {
       embedTimer = setInterval(async () => {
         if (embedPollBusy || (typeof document !== 'undefined' && document.hidden)) return
@@ -2207,9 +2287,15 @@ export function useSettings(ctx) {
     settingsPillStyle,
     bindSettingsNav,
     settingsSearch,
+    settingsProvidersTab,
     settingsModelsTab,
     settingsToolsTab,
+    settingsNewsTab,
+    settingsGeneralTab,
     settingsAboutTab,
+    settingsFold,
+    providerModelFilter,
+    filteredCurrentProviderModels,
     ocSettingsGroups,
     ocActiveMeta,
     isNavMatched,

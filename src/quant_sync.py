@@ -50,13 +50,17 @@ DAILY_BASIC_FIELDS = (
 )
 
 
-def _effective_market_end(end_dt: datetime.date) -> datetime.date:
-    wd = end_dt.weekday()
-    if wd == 5:
-        return end_dt - datetime.timedelta(days=1)
-    if wd == 6:
-        return end_dt - datetime.timedelta(days=2)
-    return end_dt
+def _effective_market_end(end_dt: datetime.date, market: str = "CN_STOCK") -> datetime.date:
+    try:
+        from data_hub.calendars import latest_session_on_or_before
+        return latest_session_on_or_before(market, end_dt)
+    except Exception:
+        wd = end_dt.weekday()
+        if wd == 5:
+            return end_dt - datetime.timedelta(days=1)
+        if wd == 6:
+            return end_dt - datetime.timedelta(days=2)
+        return end_dt
 
 
 def _quarter_periods(start_year: int, end_dt: datetime.date) -> list[str]:
@@ -78,12 +82,13 @@ def _compute_symbol_gaps(
     force_full: bool = False,
     incremental_only: bool = False,
     min_rows: int = 5,
+    market: str = "CN_STOCK",
 ) -> list[tuple[datetime.date, datetime.date]]:
     """Compute minimal date windows to fetch for a symbol without re-downloading covered history."""
     if force_full or not cov or cov[2] < min_rows:
         return [(start_dt, end_dt)]
 
-    eff_end = _effective_market_end(end_dt)
+    eff_end = _effective_market_end(end_dt, market)
     try:
         c_min = datetime.date.fromisoformat(cov[0][:10])
         c_max = datetime.date.fromisoformat(cov[1][:10])
@@ -96,7 +101,7 @@ def _compute_symbol_gaps(
         if start_dt < head_end:
             gaps.append((start_dt, head_end))
 
-    if c_max < (eff_end - datetime.timedelta(days=1)):
+    if c_max < eff_end:
         tail_start = max(start_dt, c_max - datetime.timedelta(days=3))
         if tail_start <= end_dt:
             gaps.append((tail_start, end_dt))
@@ -467,6 +472,26 @@ def run_sync(
         _add_daily(cs, secid, nm, mkt, ind)
         custom_canonical.append((cs, secid, nm, mkt, ind))
 
+    # Automatically include user's watchlist symbols in incremental/full sync so custom symbols stay fresh in Parquet
+    if bool(params.get("include_watchlist", True)) and dbp and os.path.isfile(dbp):
+        try:
+            con_wl = db_con(dbp, readonly=True)
+            try:
+                wl_rows = con_wl.execute("SELECT secid, symbol, name FROM watchlist").fetchall()
+            finally:
+                con_wl.close()
+            for wr in wl_rows or []:
+                wsid = str(wr[0] or "").strip()
+                wsym = str(wr[1] or wsid).strip()
+                wnm = str(wr[2] or wsym).strip()
+                if not wsid or wsid.startswith("CBR."):
+                    continue
+                cs, wmkt, _ = canonicalize(wsid)
+                if cs:
+                    _add_daily(cs, wsid, wnm, wmkt, wmkt or "Watchlist")
+        except Exception:
+            pass
+
     # -----------------------------------------------------------------------
     # Plan Phase 4: 5-Minute K-Line Sync Tasks (`cn_5m`, `hk_5m`, `us_5m`)
     # -----------------------------------------------------------------------
@@ -524,14 +549,18 @@ def run_sync(
     skipped_syms = 0
 
     for t in sym_daily_tasks:
-        gaps = _compute_symbol_gaps(cov_map.get(t[0]), start_dt, end_dt, force_full=force_full, incremental_only=incremental_only)
+        gaps = _compute_symbol_gaps(
+            cov_map.get(t[0]), start_dt, end_dt, force_full=force_full, incremental_only=incremental_only, market=t[3]
+        )
         if gaps:
             pending_daily.append((t, gaps))
         else:
             skipped_syms += 1
 
     for t in m5_tasks_raw:
-        gaps = _compute_symbol_gaps(cov_5m_map.get(t[0]), start_5m_dt, end_dt, force_full=force_full, incremental_only=incremental_only, min_rows=30)
+        gaps = _compute_symbol_gaps(
+            cov_5m_map.get(t[0]), start_5m_dt, end_dt, force_full=force_full, incremental_only=incremental_only, min_rows=30, market=t[3]
+        )
         if gaps:
             pending_5m.append((t, gaps))
         else:
@@ -863,12 +892,52 @@ def run_sync(
     # -----------------------------------------------------------------------
     if pending_daily and not paused and not _is_cancelled():
         emit_progress(_pct(), f"正在通过多源熔断链同步日线（{len(pending_daily)} 只标的）...")
+        raw_flags_1d = {} if force_full else qstore.get_symbol_raw_flags(store_dir, interval="1d")
+        from data_hub.corp_actions import fetch_corporate_actions_for_symbol
+
+        # Load per-symbol last corporate-actions check timestamps (7-day periodic auto-refresh + jump trigger)
+        ca_checked_map: dict[str, int] = {}
+        if dbp and os.path.isfile(dbp):
+            try:
+                con_ca = db_con(dbp, readonly=True)
+                try:
+                    r_ca = con_ca.execute("SELECT v FROM app_kv WHERE k='corp_actions_checked_v1'").fetchone()
+                    if r_ca and r_ca[0]:
+                        parsed_ca = json.loads(r_ca[0])
+                        if isinstance(parsed_ca, dict):
+                            ca_checked_map = {str(k): int(v) for k, v in parsed_ca.items()}
+                finally:
+                    con_ca.close()
+            except Exception:
+                ca_checked_map = {}
+        ca_now_ts = int(time.time())
+        ca_ttl_sec = 7 * 86400
+        ca_updated_syms: list[str] = []
 
         def _pull_daily_sym(item):
             (sym, secid, nm, mkt, ind), gaps = item
             bars_out: list[dict] = []
+            ca_rows: list[dict] = []
+            ca_refreshed = False
+            # Fetch independent corporate actions for equities: on first sync, force_full, or >=7 days since last check
+            has_ca = False
+            if mkt in ("CN_STOCK", "US_STOCK", "HK_STOCK", "US_ETF"):
+                try:
+                    existing_ca = [] if force_full else qstore.query_corporate_actions(store_dir, sym)
+                    last_chk = int(ca_checked_map.get(sym) or 0)
+                    stale_ca = force_full or (not existing_ca) or ((ca_now_ts - last_chk) >= ca_ttl_sec)
+                    if stale_ca:
+                        ca_rows = fetch_corporate_actions_for_symbol(mgr, sym, mkt)
+                        ca_refreshed = True
+                        has_ca = bool(ca_rows or existing_ca)
+                    else:
+                        has_ca = True
+                except Exception:
+                    ca_rows = []
+            # Request raw unadjusted prices whenever raw+factor or corporate_actions exist
+            req_adj = "none" if (raw_flags_1d.get(sym) or has_ca) else "qfq"
             for g_start, g_end in gaps:
-                ubars, src = mgr.fetch_daily_bars(sym, g_start, g_end, mode=source_mode)
+                ubars, src = mgr.fetch_daily_bars(sym, g_start, g_end, mode=source_mode, adj=req_adj)
                 for b in ubars:
                     d = b.to_dict()
                     d["symbol"] = sym
@@ -879,9 +948,25 @@ def run_sync(
                     bars_out.append(d)
                 if save_raw and ubars:
                     qstore.save_raw_snapshot(store_dir, src, "bars_1d", g_end.isoformat(), [b.to_dict() for b in ubars])
-            return sym, secid, nm, mkt, ind, bars_out
+
+            # Immediate ex-dividend / split trigger: if a raw equity jumped >10% day-over-day and CA wasn't refreshed today
+            if (
+                not ca_refreshed
+                and mkt in ("CN_STOCK", "US_STOCK", "HK_STOCK", "US_ETF")
+                and len(bars_out) >= 2
+            ):
+                try:
+                    c1 = float(bars_out[-1].get("close") or 0.0)
+                    c0 = float(bars_out[-2].get("close") or 0.0)
+                    if c0 > 0 and abs(c1 / c0 - 1.0) >= 0.10:
+                        ca_rows = fetch_corporate_actions_for_symbol(mgr, sym, mkt, raw_bars=bars_out)
+                        ca_refreshed = True
+                except Exception:
+                    pass
+            return sym, secid, nm, mkt, ind, bars_out, ca_rows, ca_refreshed
 
         buf_bars: list[dict] = []
+        buf_ca: list[dict] = []
         done_d = 0
         new_aliases: list[tuple[str, str, str, str]] = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
@@ -890,7 +975,11 @@ def run_sync(
                 done_units += 1
                 done_d += 1
                 try:
-                    sym, _secid, nm, mkt, ind, rows_d = fut.result()
+                    sym, _secid, nm, mkt, ind, rows_d, ca_d, ca_ref = fut.result()
+                    if ca_ref:
+                        ca_updated_syms.append(sym)
+                    if ca_d:
+                        buf_ca.extend(ca_d)
                     if rows_d:
                         buf_bars.extend(rows_d)
                         synced_bars_total += len(rows_d)
@@ -900,6 +989,9 @@ def run_sync(
                 except Exception:
                     failed_count += 1
                 if done_d % 20 == 0 or _is_cancelled():
+                    if buf_ca:
+                        qstore.upsert_corporate_actions(store_dir, buf_ca)
+                        buf_ca = []
                     if buf_bars:
                         qstore.upsert_bars(store_dir, buf_bars)
                         buf_bars = []
@@ -910,8 +1002,25 @@ def run_sync(
                     for f in fut_map:
                         f.cancel()
                     break
+        if buf_ca:
+            qstore.upsert_corporate_actions(store_dir, buf_ca)
         if buf_bars:
             qstore.upsert_bars(store_dir, buf_bars)
+        if ca_updated_syms and dbp and os.path.isfile(dbp):
+            try:
+                for s_ca in ca_updated_syms:
+                    ca_checked_map[s_ca] = ca_now_ts
+                con_ca_w = db_con(dbp, readonly=False)
+                try:
+                    con_ca_w.execute(
+                        "INSERT OR REPLACE INTO app_kv(k, v) VALUES ('corp_actions_checked_v1', ?)",
+                        (json.dumps(ca_checked_map, ensure_ascii=False),),
+                    )
+                    con_ca_w.commit()
+                finally:
+                    con_ca_w.close()
+            except Exception:
+                pass
         if new_aliases:
             con_a = db_con(dbp, readonly=False)
             try:
@@ -926,13 +1035,15 @@ def run_sync(
     # -----------------------------------------------------------------------
     if pending_5m and not paused and not _is_cancelled():
         emit_progress(_pct(), f"正在通过多源链同步 5 分钟 K 线（{len(pending_5m)} 只标的，{start_5m_dt.isoformat()} ~ {end_dt.isoformat()}）...")
+        raw_flags_5m = {} if force_full else qstore.get_symbol_raw_flags(store_dir, interval="5m")
 
         def _pull_5m_sym(item):
             (sym, secid, nm, mkt, ind), gaps = item
             out_5m: list[dict] = []
             last_src = ""
+            req_adj = "none" if raw_flags_5m.get(sym) else "qfq"
             for g_start, g_end in gaps:
-                ubars, src = mgr.fetch_5m_bars(sym, g_start, g_end, mode=source_mode)
+                ubars, src = mgr.fetch_5m_bars(sym, g_start, g_end, mode=source_mode, adj=req_adj)
                 if src:
                     last_src = src
                 for b in ubars:
@@ -1007,6 +1118,49 @@ def run_sync(
                 emit_progress(_pct(), f"资金流同步 {idx_m + 1}/{len(mf_syms)} 只（{synced_mf_total:,} 条）")
         if buf_mf:
             qstore.upsert_moneyflow(store_dir, buf_mf)
+
+    # -----------------------------------------------------------------------
+    # Execute Phase 6: Historical Index Constituents (Survivorship-Bias-Free)
+    # -----------------------------------------------------------------------
+    if (
+        any(k in scopes for k in ("cn_all", "hs300", "hs300_full", "zz500", "index_constituents"))
+        and not paused
+        and not _is_cancelled()
+    ):
+        try:
+            from data_hub.corp_actions import fetch_index_constituents_history
+            target_indices: list[str] = []
+            if any(k in scopes for k in ("cn_all", "hs300", "hs300_full", "index_constituents")):
+                target_indices.append("000300.SH")
+            if any(k in scopes for k in ("cn_all", "zz500", "index_constituents")):
+                target_indices.append("000905.SH")
+            if any(k in scopes for k in ("cn_all", "index_constituents")):
+                target_indices.append("000016.SH")
+            idx_rows_all: list[dict] = []
+            idx_start = max(start_dt, end_dt - datetime.timedelta(days=365 * 6))
+            for ic in target_indices:
+                if _is_cancelled():
+                    break
+                # Skip historical re-pull during daily incremental if already up-to-date
+                if incremental_only and not force_full:
+                    existing_cur = qstore.query_index_constituents_as_of(store_dir, ic, end_dt.isoformat())
+                    if existing_cur:
+                        # Only fetch current rebalance snapshot
+                        snaps = fetch_index_constituents_history(
+                            ic, end_dt - datetime.timedelta(days=20), end_dt,
+                            ts_call_fn=_ts_call if has_tushare else None,
+                        )
+                        idx_rows_all.extend(snaps)
+                        continue
+                snaps = fetch_index_constituents_history(
+                    ic, idx_start, end_dt,
+                    ts_call_fn=_ts_call if has_tushare else None,
+                )
+                idx_rows_all.extend(snaps)
+            if idx_rows_all:
+                qstore.upsert_index_constituents(store_dir, idx_rows_all)
+        except Exception:
+            pass
 
     # -----------------------------------------------------------------------
     # Compact accumulated delta partitions (keeps incremental writes fast & reads clean)

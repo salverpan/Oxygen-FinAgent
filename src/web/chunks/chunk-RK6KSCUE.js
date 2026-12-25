@@ -1,0 +1,1 @@
+import{b as t}from"./chunk-XTUKR2XR.js";var[C,R]=t("HoverCardRoot");function h(n){let e=[],o=document.createTreeWalker(n,NodeFilter.SHOW_ELEMENT,{acceptNode:a=>a.tabIndex>=0?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP});for(;o.nextNode();)e.push(o.currentNode);return e}export{C as a,h as b};

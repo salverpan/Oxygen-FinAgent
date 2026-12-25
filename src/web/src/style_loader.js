@@ -1,7 +1,7 @@
 // On-demand external domain CSS loader preserving deterministic cascade order
 // relative to <meta name="o2-domain-styles-anchor" /> (before aui.css overrides).
 
-const STYLE_VER = '145'
+const STYLE_VER = '168'
 
 // Canonical cascade order matches the original monolithic stylesheet order
 const DOMAIN_ORDER = ['docs', 'settings', 'news', 'dashboard']

@@ -132,7 +132,7 @@ export const FreeGrid = {
     function startDrag(it, e) {
       if (props.locked || props.maximizedId === it.id) return
       if (e.button !== 0) return
-      if (e.target && e.target.closest('button, input, select, textarea, a, .ant-switch, .ant-select')) return
+      if (e.target && e.target.closest('button, input, select, textarea, a, [data-slot="switch"], [data-slot="select-trigger"], [data-shadcn-portal]')) return
       e.preventDefault()
       syncWidth()
       const orig = itemPx(it)

@@ -549,9 +549,10 @@ export const WorkbenchView = {
                @click="$emit('select-job', j.id)"
                @dblclick.stop="startEditJobTitle(j)">
             <div class="bt-run-top">
-              <input v-if="j.status === 'done'" type="checkbox" class="bt-chk"
-                     :checked="compareIds.includes(j.id)"
-                     @click.stop="$emit('toggle-compare', j)" />
+              <ui-checkbox v-if="j.status === 'done'"
+                           :checked="compareIds.includes(j.id)"
+                           @click.stop
+                           @change="$emit('toggle-compare', j)" />
               <input v-if="editingJobId === j.id" v-model="editingTitle" type="text" class="bt-search-mini"
                      @click.stop @blur="commitEditJobTitle(j)" @keydown.enter.prevent="commitEditJobTitle(j)" />
               <span v-else class="bt-run-title" :title="customJobTitles[j.id] || j.title">{{ customJobTitles[j.id] || j.title }}</span>
@@ -701,12 +702,12 @@ export const WorkbenchView = {
             </template>
 
             <template v-else-if="mainView === 'kline' && klineSymbolOptions.length > 1">
-              <a-select :value="selectedKlineSymbol || klineSymbolOptions[0].symbol" size="small" show-search style="width:168px"
+              <ui-select :value="selectedKlineSymbol || klineSymbolOptions[0].symbol" size="small" show-search style="width:168px"
                         @change="(s) => loadSymbolReplay(s)">
-                <a-select-option v-for="so in klineSymbolOptions" :key="so.symbol" :value="so.symbol">
+                <ui-select-option v-for="so in klineSymbolOptions" :key="so.symbol" :value="so.symbol">
                   {{ so.name }} · {{ so.symbol }}
-                </a-select-option>
-              </a-select>
+                </ui-select-option>
+              </ui-select>
             </template>
 
             <template v-else-if="mainView === 'sweep'">
@@ -1072,18 +1073,18 @@ export const WorkbenchView = {
               <div v-if="btForm.engine === 'vectorbt'" class="bt-form-row">
                 <span class="bt-row-lbl">{{ L('Strategy', '策略模型') }}</span>
                 <div class="bt-row-ctrl">
-                  <a-select :value="btForm.strategy" size="small" style="width:168px" @change="onStrategyChange">
-                    <a-select-option v-for="t in vectorbtTemplates" :key="t.id" :value="t.id">{{ t.name }}</a-select-option>
-                  </a-select>
+                  <ui-select :value="btForm.strategy" size="small" style="width:168px" @change="onStrategyChange">
+                    <ui-select-option v-for="t in vectorbtTemplates" :key="t.id" :value="t.id">{{ t.name }}</ui-select-option>
+                  </ui-select>
                 </div>
               </div>
 
               <div v-if="btForm.engine === 'vectorbt'" class="bt-form-row">
                 <span class="bt-row-lbl">{{ L('Interval', 'K线周期') }}</span>
                 <div class="bt-row-ctrl">
-                  <a-select v-model:value="btForm.interval" size="small" style="width:168px">
-                    <a-select-option v-for="iv in INTERVAL_OPTIONS" :key="iv.value" :value="iv.value">{{ isEn ? (iv.label_en || iv.label) : iv.label }}</a-select-option>
-                  </a-select>
+                  <ui-select v-model:value="btForm.interval" size="small" style="width:168px">
+                    <ui-select-option v-for="iv in INTERVAL_OPTIONS" :key="iv.value" :value="iv.value">{{ isEn ? (iv.label_en || iv.label) : iv.label }}</ui-select-option>
+                  </ui-select>
                 </div>
               </div>
 
@@ -1105,64 +1106,64 @@ export const WorkbenchView = {
               <div v-else class="bt-form-row">
                 <span class="bt-row-lbl">{{ L('Universe', '资产池') }}</span>
                 <div class="bt-row-ctrl">
-                  <a-select v-model:value="btForm.universe" size="small" style="width:168px">
-                    <a-select-option v-for="u in universeOptions" :key="u.value" :value="u.value">{{ u.label }}</a-select-option>
-                  </a-select>
+                  <ui-select v-model:value="btForm.universe" size="small" style="width:168px">
+                    <ui-select-option v-for="u in universeOptions" :key="u.value" :value="u.value">{{ u.label }}</ui-select-option>
+                  </ui-select>
                 </div>
               </div>
 
               <!-- Strategy-Specific Rows -->
               <template v-if="btForm.strategy === 'dual_ma'">
-                <div class="bt-form-row"><span class="bt-row-lbl">快线周期</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.fast" :min="2" :max="120" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">慢线周期</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.slow" :min="5" :max="250" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">指数均线 EMA</span><div class="bt-row-ctrl"><aui-switch v-model:checked="btForm.sp.ema" size="small" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">快线周期</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.fast" :min="2" :max="120" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">慢线周期</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.slow" :min="5" :max="250" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">指数均线 EMA</span><div class="bt-row-ctrl"><ui-switch v-model:checked="btForm.sp.ema" size="small" /></div></div>
               </template>
 
               <template v-else-if="btForm.strategy === 'macd_trend'">
-                <div class="bt-form-row"><span class="bt-row-lbl">快线周期</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.fast" :min="4" :max="50" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">慢线周期</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.slow" :min="10" :max="100" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">信号周期</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.signal" :min="3" :max="30" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">长期过滤均线</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.ma_filter" :min="0" :max="250" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">快线周期</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.fast" :min="4" :max="50" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">慢线周期</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.slow" :min="10" :max="100" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">信号周期</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.signal" :min="3" :max="30" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">长期过滤均线</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.ma_filter" :min="0" :max="250" size="small" style="width:92px" /></div></div>
               </template>
 
               <template v-else-if="btForm.strategy === 'rsi_boll_reversion'">
-                <div class="bt-form-row"><span class="bt-row-lbl">RSI 周期</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.rsi_window" :min="4" :max="30" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">布林周期</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.boll_window" :min="10" :max="60" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">超卖阈值</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.rsi_low" :min="10" :max="50" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">超买阈值</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.rsi_high" :min="50" :max="90" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">RSI 周期</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.rsi_window" :min="4" :max="30" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">布林周期</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.boll_window" :min="10" :max="60" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">超卖阈值</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.rsi_low" :min="10" :max="50" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">超买阈值</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.rsi_high" :min="50" :max="90" size="small" style="width:92px" /></div></div>
               </template>
 
               <template v-else-if="btForm.strategy === 'turtle_breakout'">
-                <div class="bt-form-row"><span class="bt-row-lbl">突破周期</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.entry_window" :min="5" :max="120" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">离场周期</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.exit_window" :min="3" :max="60" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">突破周期</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.entry_window" :min="5" :max="120" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">离场周期</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.exit_window" :min="3" :max="60" size="small" style="width:92px" /></div></div>
               </template>
 
               <template v-else-if="btForm.strategy === 'etf_momentum_rotation'">
-                <div class="bt-form-row"><span class="bt-row-lbl">动量回看</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.lookback" :min="5" :max="120" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">调仓间隔</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.rebalance_days" :min="1" :max="60" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">持仓数量</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.top_k" :min="1" :max="15" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">空仓避险</span><div class="bt-row-ctrl"><aui-switch v-model:checked="btForm.sp.abs_momentum_filter" size="small" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">风险调整动量</span><div class="bt-row-ctrl"><aui-switch v-model:checked="btForm.sp.risk_adjusted" size="small" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">动量回看</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.lookback" :min="5" :max="120" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">调仓间隔</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.rebalance_days" :min="1" :max="60" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">持仓数量</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.top_k" :min="1" :max="15" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">空仓避险</span><div class="bt-row-ctrl"><ui-switch v-model:checked="btForm.sp.abs_momentum_filter" size="small" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">风险调整动量</span><div class="bt-row-ctrl"><ui-switch v-model:checked="btForm.sp.risk_adjusted" size="small" /></div></div>
               </template>
 
               <template v-else-if="btForm.strategy === 'factor_timing'">
                 <div class="bt-form-row">
                   <span class="bt-row-lbl">信号因子</span>
                   <div class="bt-row-ctrl">
-                    <a-select v-model:value="btForm.sp.factor_id" size="small" show-search style="width:168px">
-                      <a-select-option v-for="f in allFactors" :key="f.id" :value="f.id">{{ f.name }}</a-select-option>
-                    </a-select>
+                    <ui-select v-model:value="btForm.sp.factor_id" size="small" show-search style="width:168px">
+                      <ui-select-option v-for="f in allFactors" :key="f.id" :value="f.id">{{ f.name }}</ui-select-option>
+                    </ui-select>
                   </div>
                 </div>
-                <div class="bt-form-row"><span class="bt-row-lbl">分位窗口</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.pct_window" :min="20" :max="500" :step="10" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">买入分位</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.buy_quantile" :min="0.05" :max="0.98" :step="0.05" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">卖出分位</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.sell_quantile" :min="0.02" :max="0.95" :step="0.05" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">分位窗口</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.pct_window" :min="20" :max="500" :step="10" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">买入分位</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.buy_quantile" :min="0.05" :max="0.98" :step="0.05" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">卖出分位</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.sell_quantile" :min="0.02" :max="0.95" :step="0.05" size="small" style="width:92px" /></div></div>
               </template>
 
               <template v-else-if="btForm.strategy === 'custom_code'">
                 <div class="bt-form-row">
                   <span class="bt-row-lbl">策略名称</span>
-                  <div class="bt-row-ctrl"><a-input v-model:value="btForm.sp.code_name" size="small" style="width:160px" /></div>
+                  <div class="bt-row-ctrl"><ui-input v-model:value="btForm.sp.code_name" size="small" style="width:160px" /></div>
                 </div>
                 <div class="bt-form-row">
                   <span class="bt-row-lbl">代码工作区</span>
@@ -1176,10 +1177,10 @@ export const WorkbenchView = {
                 <div class="bt-form-row">
                   <span class="bt-row-lbl">合成模型</span>
                   <div class="bt-row-ctrl">
-                    <a-select v-model:value="btForm.sp.model_type" size="small" style="width:160px">
-                      <a-select-option value="lightgbm">LightGBM</a-select-option>
-                      <a-select-option value="linear_ic">RankIC 加权</a-select-option>
-                    </a-select>
+                    <ui-select v-model:value="btForm.sp.model_type" size="small" style="width:160px">
+                      <ui-select-option value="lightgbm">LightGBM</ui-select-option>
+                      <ui-select-option value="linear_ic">RankIC 加权</ui-select-option>
+                    </ui-select>
                   </div>
                 </div>
                 <div v-if="btForm.custom_factor_ids.length" class="bt-form-row">
@@ -1192,16 +1193,16 @@ export const WorkbenchView = {
                 <div v-else class="bt-form-row">
                   <span class="bt-row-lbl">特征集合</span>
                   <div class="bt-row-ctrl">
-                    <a-select v-model:value="btForm.sp.factor_set" size="small" style="width:160px">
-                      <a-select-option v-for="fs in FACTOR_SETS" :key="fs.id" :value="fs.id">{{ isEn ? (fs.label_en || fs.label) : fs.label }}</a-select-option>
-                    </a-select>
+                    <ui-select v-model:value="btForm.sp.factor_set" size="small" style="width:160px">
+                      <ui-select-option v-for="fs in FACTOR_SETS" :key="fs.id" :value="fs.id">{{ isEn ? (fs.label_en || fs.label) : fs.label }}</ui-select-option>
+                    </ui-select>
                   </div>
                 </div>
-                <div class="bt-form-row"><span class="bt-row-lbl">持仓数量</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.topk" :min="3" :max="50" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">单次轮换</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.n_drop" :min="1" :max="20" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">调仓间隔</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.rebalance_days" :min="1" :max="30" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">预测周期</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.label_horizon" :min="1" :max="20" size="small" style="width:92px" /></div></div>
-                <div class="bt-form-row"><span class="bt-row-lbl">训练集比例</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.sp.train_ratio" :min="0.35" :max="0.75" :step="0.05" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">持仓数量</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.topk" :min="3" :max="50" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">单次轮换</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.n_drop" :min="1" :max="20" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">调仓间隔</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.rebalance_days" :min="1" :max="30" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">预测周期</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.label_horizon" :min="1" :max="20" size="small" style="width:92px" /></div></div>
+                <div class="bt-form-row"><span class="bt-row-lbl">训练集比例</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.sp.train_ratio" :min="0.35" :max="0.75" :step="0.05" size="small" style="width:92px" /></div></div>
               </template>
             </div>
           </div>
@@ -1209,27 +1210,27 @@ export const WorkbenchView = {
           <div class="bt-inspector-sec">
             <div class="bt-sec-label"><span>交易成本</span></div>
             <div class="bt-inset-group">
-              <div class="bt-form-row"><span class="bt-row-lbl">初始资金</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.init_cash" :min="10000" :step="100000" size="small" style="width:126px" /></div></div>
+              <div class="bt-form-row"><span class="bt-row-lbl">初始资金</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.init_cash" :min="10000" :step="100000" size="small" style="width:126px" /></div></div>
               <div class="bt-form-row">
                 <span class="bt-row-lbl">业绩基准</span>
                 <div class="bt-row-ctrl">
-                  <a-select v-model:value="btForm.benchmark" size="small" style="width:126px">
-                    <a-select-option v-for="bm in BENCHMARK_OPTIONS" :key="bm.value" :value="bm.value">{{ isEn ? (bm.label_en || bm.label) : bm.label }}</a-select-option>
-                    <a-select-option v-if="isSingleAssetStrategy" value="self">{{ L('Buy & Hold', '标的持有') }}</a-select-option>
-                  </a-select>
+                  <ui-select v-model:value="btForm.benchmark" size="small" style="width:126px">
+                    <ui-select-option v-for="bm in BENCHMARK_OPTIONS" :key="bm.value" :value="bm.value">{{ isEn ? (bm.label_en || bm.label) : bm.label }}</ui-select-option>
+                    <ui-select-option v-if="isSingleAssetStrategy" value="self">{{ L('Buy & Hold', '标的持有') }}</ui-select-option>
+                  </ui-select>
                 </div>
               </div>
-              <div class="bt-form-row"><span class="bt-row-lbl">佣金 bps</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.fees_bps" :min="0" :max="50" :step="0.5" size="small" style="width:92px" /></div></div>
-              <div v-if="btForm.engine === 'qlib'" class="bt-form-row"><span class="bt-row-lbl">印花税 bps</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.stamp_duty_bps" :min="0" :max="50" :step="0.5" size="small" style="width:92px" /></div></div>
-              <div class="bt-form-row"><span class="bt-row-lbl">滑点 bps</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.slippage_bps" :min="0" :max="50" :step="1" size="small" style="width:92px" /></div></div>
+              <div class="bt-form-row"><span class="bt-row-lbl">佣金 bps</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.fees_bps" :min="0" :max="50" :step="0.5" size="small" style="width:92px" /></div></div>
+              <div v-if="btForm.engine === 'qlib'" class="bt-form-row"><span class="bt-row-lbl">印花税 bps</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.stamp_duty_bps" :min="0" :max="50" :step="0.5" size="small" style="width:92px" /></div></div>
+              <div class="bt-form-row"><span class="bt-row-lbl">滑点 bps</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.slippage_bps" :min="0" :max="50" :step="1" size="small" style="width:92px" /></div></div>
             </div>
           </div>
 
           <div v-if="isSingleAssetStrategy" class="bt-inspector-sec">
             <div class="bt-sec-label"><span>风控阈值</span></div>
             <div class="bt-inset-group">
-              <div class="bt-form-row"><span class="bt-row-lbl">止损 %</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.stop_loss_pct" :min="0" :max="50" size="small" style="width:92px" /></div></div>
-              <div class="bt-form-row"><span class="bt-row-lbl">止盈 %</span><div class="bt-row-ctrl"><a-input-number v-model:value="btForm.take_profit_pct" :min="0" :max="200" size="small" style="width:92px" /></div></div>
+              <div class="bt-form-row"><span class="bt-row-lbl">止损 %</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.stop_loss_pct" :min="0" :max="50" size="small" style="width:92px" /></div></div>
+              <div class="bt-form-row"><span class="bt-row-lbl">止盈 %</span><div class="bt-row-ctrl"><ui-input-number v-model:value="btForm.take_profit_pct" :min="0" :max="200" size="small" style="width:92px" /></div></div>
             </div>
           </div>
         </div>
@@ -1255,9 +1256,10 @@ export const WorkbenchView = {
                  @click="$emit('select-job', j.id)"
                  @dblclick.stop="startEditJobTitle(j)">
               <div class="bt-run-top">
-                <input v-if="j.status === 'done'" type="checkbox" class="bt-chk"
-                       :checked="compareIds.includes(j.id)"
-                       @click.stop="$emit('toggle-compare', j)" />
+                <ui-checkbox v-if="j.status === 'done'"
+                             :checked="compareIds.includes(j.id)"
+                             @click.stop
+                             @change="$emit('toggle-compare', j)" />
                 <input v-if="editingJobId === j.id" v-model="editingTitle" type="text" class="bt-search-mini"
                        @click.stop @blur="commitEditJobTitle(j)" @keydown.enter.prevent="commitEditJobTitle(j)" />
                 <span v-else class="bt-run-title" :title="customJobTitles[j.id] || j.title">{{ customJobTitles[j.id] || j.title }}</span>

@@ -100,6 +100,40 @@ def bundle_electron_runtime(app_dir: str) -> None:
         print("[WARN] Electron dist not found; packaged app will fall back to WebView2.")
 
 
+def build_web_frontend() -> None:
+    """Rebuild src/web bundle (app.js, chunks/, styles/shadcn.css) before packaging."""
+    web_dir = os.path.join(ROOT, "src", "web")
+    build_js = os.path.join(web_dir, "build.js")
+    node_exe = shutil.which("node")
+    if node_exe and os.path.isfile(build_js):
+        print("Building web frontend (node build.js) ...")
+        subprocess.check_call([node_exe, "build.js"], cwd=web_dir)
+
+
+def bundle_quant_worker(app_dir: str) -> bool:
+    """Build standalone, relocatable quant_worker.exe from .venv_quant and embed it
+    into dist/O2/quant_worker/ so Quant Lab works out of the box with zero Python setup."""
+    qpy = os.path.join(ROOT, ".venv_quant", "Scripts", "python.exe")
+    qspec = os.path.join(ROOT, "quant_worker.spec")
+    if not (os.path.isfile(qpy) and os.path.isfile(qspec)):
+        print("[WARN] .venv_quant or quant_worker.spec not found; skipping built-in quant_worker.")
+        return False
+
+    built_dir = os.path.join(DIST, "quant_worker")
+    if os.path.isdir(built_dir):
+        shutil.rmtree(built_dir)
+
+    print("Building built-in Quant Lab worker (quant_worker.spec) ...")
+    subprocess.check_call([qpy, "-m", "PyInstaller", "--noconfirm", "--clean", qspec], cwd=ROOT)
+
+    dst_qdir = os.path.join(app_dir, "quant_worker")
+    if os.path.isdir(dst_qdir):
+        shutil.rmtree(dst_qdir)
+    shutil.move(built_dir, dst_qdir)
+    print(f"Bundled built-in Quant Lab worker: {folder_mb(dst_qdir):.1f} MB")
+    return True
+
+
 def bundle_quant_addon(app_dir: str) -> None:
     """Copy lightweight Python quant worker scripts & 1-click installer so binary
     release users can optionally activate the isolated .venv_quant Quant Lab."""
@@ -127,7 +161,17 @@ def bundle_quant_addon(app_dir: str) -> None:
         )
 
 
-def write_quickstart(app_dir: str) -> None:
+def write_quickstart(app_dir: str, has_builtin_quant: bool = True) -> None:
+    q_en = (
+        "4. Built-in Quant Lab (VectorBT + LightGBM + 80 Factors + DuckDB PIT Warehouse) works out of the box.\n"
+        if has_builtin_quant
+        else "4. (Optional) Run install_quant.bat in this folder to enable the VectorBT/LightGBM Quant Lab.\n"
+    )
+    q_zh = (
+        "4. 已内置量化实验舱（VectorBT + LightGBM + 80 因子 + DuckDB 数仓），开箱即用无需额外安装 Python。\n"
+        if has_builtin_quant
+        else "4. （可选）双击本目录下的 install_quant.bat，可一键安装独立量化实验舱环境 (.venv_quant)。\n"
+    )
     text = (
         f"O2 v{APP_VERSION} — Quick Start / 快速上手\n"
         "============================================================\n\n"
@@ -135,13 +179,13 @@ def write_quickstart(app_dir: str) -> None:
         "1. Launch O2.exe (or from Start Menu / Desktop shortcut).\n"
         "2. 13 free market data providers & 84 multilingual news feeds work out of the box.\n"
         "3. Open Settings -> Providers to add your LLM API key (OpenAI / DeepSeek / Anthropic / Gemini).\n"
-        "4. (Optional) Run install_quant.bat in this folder to enable the VectorBT/LightGBM Quant Lab.\n"
+        + q_en +
         "5. Switch language (English / 简体中文) or Light/Dark theme anytime in Settings -> General.\n\n"
         "[简体中文]\n"
         "1. 双击 O2.exe（或从开始菜单/桌面快捷方式）启动。\n"
         "2. 内置 13 个免费行情源与 84 路四语种新闻流，开箱即用。\n"
         "3. 打开「设置 -> 提供商」，填入您自己的大模型 API Key 即可解锁 AI 智能体。\n"
-        "4. （可选）双击本目录下的 install_quant.bat，可一键安装独立量化实验舱环境 (.venv_quant)。\n"
+        + q_zh +
         "5. 在「设置 -> 通用」中可随时热切换中/英文界面与浅色/深色主题。\n"
     )
     with open(os.path.join(app_dir, "README-QuickStart.txt"), "w", encoding="utf-8") as f:
@@ -163,7 +207,9 @@ def build_portable_zip(app_dir: str, out_zip: str) -> None:
 
 def main() -> None:
     skip_electron = "--no-electron" in sys.argv[1:]
+    skip_quant = "--no-quant" in sys.argv[1:]
     ensure_icon()
+    build_web_frontend()
 
     # Clean stale docs_pack so public releases never accidentally bundle private docs
     docs_pack_root = os.path.join(ROOT, "build", "docs_pack")
@@ -186,8 +232,11 @@ def main() -> None:
     lac_dir = os.path.join(app_dir, "_internal", "jieba", "lac_small")
     if os.path.isdir(lac_dir):
         shutil.rmtree(lac_dir, ignore_errors=True)
+    has_builtin_quant = False
+    if not skip_quant:
+        has_builtin_quant = bundle_quant_worker(app_dir)
     bundle_quant_addon(app_dir)
-    write_quickstart(app_dir)
+    write_quickstart(app_dir, has_builtin_quant=has_builtin_quant)
     print(f"Uncompressed app dir: {folder_mb(app_dir):.1f} MB  {app_dir}")
 
     base_name = f"O2-v{APP_VERSION}-win-x64"

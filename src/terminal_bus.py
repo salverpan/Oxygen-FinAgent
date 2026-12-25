@@ -20,6 +20,32 @@ import time
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
+try:
+    from data_hub.calendars import (
+        calendar_available as _cal_available,
+        is_open_now as _cal_is_open_now,
+        is_session as _cal_is_session,
+        is_within_post_close_buffer as _cal_post_close_buf,
+    )
+except Exception:
+    _cal_available = lambda: False  # type: ignore[assignment]
+    _cal_is_open_now = None  # type: ignore[assignment]
+    _cal_is_session = None  # type: ignore[assignment]
+    _cal_post_close_buf = None  # type: ignore[assignment]
+
+try:
+    from data_hub.live_stream import (
+        CryptoKlineWSClient,
+        EastMoneyActiveSSEClient,
+        LocalBarAggregator,
+        resolve_crypto_stream_spec,
+    )
+except Exception:
+    CryptoKlineWSClient = None  # type: ignore[assignment]
+    EastMoneyActiveSSEClient = None  # type: ignore[assignment]
+    LocalBarAggregator = None  # type: ignore[assignment]
+    resolve_crypto_stream_spec = None  # type: ignore[assignment]
+
 
 # Exact official regular trading sessions for major global financial centers
 # (all DST transitions handled automatically via IANA ZoneInfo).
@@ -62,6 +88,14 @@ def global_market_session_state(now_utc: datetime.datetime | None = None) -> dic
     extended_markets: list[str] = []
 
     for ex in GLOBAL_EXCHANGE_SCHEDULES:
+        code = ex["code"]
+        if _cal_is_open_now is not None:
+            is_op, is_ln = _cal_is_open_now(code, dt)
+            if is_op:
+                open_markets.append(code)
+            elif is_ln:
+                lunch_markets.append(code)
+            continue
         loc = dt.astimezone(_get_tz(ex["tz"]))
         wd = loc.weekday()  # 0=Mon .. 6=Sun
         if wd >= 5:
@@ -69,15 +103,16 @@ def global_market_session_state(now_utc: datetime.datetime | None = None) -> dic
         mins = loc.hour * 60 + loc.minute
         sess = ex["sessions"]
         if any(a <= mins < b for a, b in sess):
-            open_markets.append(ex["code"])
+            open_markets.append(code)
         elif len(sess) == 2 and sess[0][1] <= mins < sess[1][0]:
-            lunch_markets.append(ex["code"])
+            lunch_markets.append(code)
 
-    # US Extended Hours (Pre-market 04:00-09:30 ET, After-hours 16:00-20:00 ET)
+    # US Extended Hours (Pre-market 04:00-09:30 ET, After-hours 16:00-20:00 ET, respecting official NYSE holidays)
     ny = dt.astimezone(_get_tz("America/New_York"))
     ny_wd = ny.weekday()
     ny_mins = ny.hour * 60 + ny.minute
-    if ny_wd < 5:
+    us_is_session_today = _cal_is_session("NYSE", ny.date()) if _cal_is_session is not None else (ny_wd < 5)
+    if us_is_session_today:
         if (4 * 60) <= ny_mins < (9 * 60 + 30):
             extended_markets.append("US-PRE")
         elif (16 * 60) <= ny_mins < (20 * 60):
@@ -286,6 +321,32 @@ class TerminalDataBus:
         self._stop = threading.Event()
         self._started = False
         self._cal_next_high_ts: int = 0
+        self._wl_5m_last: dict[str, float] = {}
+        self._wl_5m_warmed: set[str] = set()
+        self._active_chart_secid: str = ""
+        self._active_chart_symbol: str = ""
+        self._cal_lock = threading.Lock()
+        self._cal_inflight: set[str] = set()
+        self.bar_agg = LocalBarAggregator() if LocalBarAggregator is not None else None
+        self.crypto_ws = (
+            CryptoKlineWSClient(
+                on_bar=self._on_crypto_ws_bar,
+                proxy_fn=lambda: self.market.resolve_proxy() if hasattr(self.market, "resolve_proxy") else "",
+                has_clients_fn=lambda: self.subscriber_count() > 0,
+                aggregator=self.bar_agg,
+            )
+            if CryptoKlineWSClient is not None
+            else None
+        )
+        self.em_sse = (
+            EastMoneyActiveSSEClient(
+                on_tick=self._on_em_sse_tick,
+                has_clients_fn=lambda: self.subscriber_count() > 0,
+                is_active_fn=lambda sid: self._is_symbol_session_active(sid, global_market_session_state()),
+            )
+            if EastMoneyActiveSSEClient is not None
+            else None
+        )
 
     def subscribe(self) -> tuple[int, queue.Queue]:
         q: queue.Queue = queue.Queue(maxsize=64)
@@ -328,9 +389,162 @@ class TerminalDataBus:
             "ok": True,
             "subscribers": self.subscriber_count(),
             "session": sess,
+            "calendar_engine": "exchange_calendars" if _cal_available() else "fallback",
+            "streams": {
+                "crypto_ws": self.crypto_ws.status() if self.crypto_ws else {"available": False},
+                "em_sse": self.em_sse.status() if self.em_sse else {"available": False},
+                "active_chart_secid": self._active_chart_secid,
+            },
             "topics": dict(self._topic_ts),
             "ts": int(time.time()),
         }
+
+    def set_active_chart_symbol(self, secid: str, symbol: str = "") -> None:
+        """Track the currently open SuperChart symbol to drive the single-symbol EastMoney SSE & Crypto WS."""
+        sid = str(secid or "").strip()
+        sym = str(symbol or sid).strip()
+        self._active_chart_secid = sid
+        self._active_chart_symbol = sym
+        if self.em_sse is not None:
+            is_crypto = bool(resolve_crypto_stream_spec(sid)) if resolve_crypto_stream_spec else sid.startswith("CG.")
+            self.em_sse.set_active_symbol("" if is_crypto else sid, sym)
+        self._sync_crypto_ws_watchlist()
+
+    def _sync_crypto_ws_watchlist(self) -> None:
+        if self.crypto_ws is None:
+            return
+        try:
+            wl = self.market.store.list_watchlist() or []
+        except Exception:
+            wl = []
+        sids = [str(it.get("secid") or "").strip() for it in wl if it.get("secid")]
+        if self._active_chart_secid and self._active_chart_secid not in sids:
+            sids.append(self._active_chart_secid)
+        self.crypto_ws.sync_symbols(sids)
+
+    def _schedule_5m_rest_calibration(self, secid: str, bucket_time: str, *, delay_sec: float = 3.5) -> None:
+        """After a 5m bar rollover, trigger a single lightweight REST fetch to lock exact exchange volume/OHLCV."""
+        sid = str(secid or "").strip()
+        if not sid or sid.startswith("CBR."):
+            return
+        key = f"{sid}|{bucket_time}"
+        with self._cal_lock:
+            if key in self._cal_inflight:
+                return
+            self._cal_inflight.add(key)
+
+        def _calibrate() -> None:
+            try:
+                if self._stop.wait(max(0.5, float(delay_sec))):
+                    return
+                fresh = self.market.kline(
+                    sid,
+                    interval="5m",
+                    limit=1000,
+                    force=True,
+                    include_news=False,
+                    adj="qfq",
+                )
+                if isinstance(fresh, dict) and fresh.get("ok") and fresh.get("bars"):
+                    if hasattr(self.market, "_publish_kline_updated"):
+                        self.market._publish_kline_updated(fresh, "qfq")
+            except Exception:
+                pass
+            finally:
+                with self._cal_lock:
+                    self._cal_inflight.discard(key)
+
+        threading.Thread(target=_calibrate, daemon=True, name=f"o2-5m-cal-{sid[:10]}").start()
+
+    def _on_crypto_ws_bar(self, bar: dict[str, Any], rolled: bool) -> None:
+        """Handle live 5m kline frames pushed from Binance/OKX WebSocket."""
+        sid = str(bar.get("secid") or "")
+        if not sid:
+            return
+        self.publish("live_bars", {sid: bar})
+        self.publish("bar_ticks", {
+            sid: {
+                "secid": sid,
+                "symbol": bar.get("symbol") or sid,
+                "price": bar.get("close"),
+                "ts": bar.get("ts") or int(time.time()),
+                "source": bar.get("source") or "crypto_ws",
+            }
+        })
+        if rolled:
+            self._schedule_5m_rest_calibration(sid, str(bar.get("time") or ""), delay_sec=2.0)
+
+    def _on_em_sse_tick(
+        self,
+        secid: str,
+        symbol: str,
+        price: float,
+        volume_cum: float | None,
+        chg: float | None,
+        pct: float | None,
+    ) -> None:
+        """Handle 1~3s live ticks pushed from the single-symbol EastMoney SSE stream."""
+        now_ts = int(time.time())
+        self.publish("bar_ticks", {
+            secid: {
+                "secid": secid,
+                "symbol": symbol,
+                "price": price,
+                "chg": chg,
+                "pct": pct,
+                "ts": now_ts,
+                "source": "eastmoney_sse",
+            }
+        })
+        if self.bar_agg is not None:
+            bar, rolled = self.bar_agg.ingest_tick(
+                secid,
+                symbol,
+                price,
+                volume_cum=volume_cum,
+                ts=now_ts,
+                source="eastmoney_sse",
+                is_crypto=False,
+            )
+            if bar:
+                self.publish("live_bars", {secid: bar})
+                if rolled:
+                    self._schedule_5m_rest_calibration(secid, str(bar.get("time") or ""), delay_sec=3.5)
+
+    def _is_symbol_session_active(self, secid: str, sess: dict[str, Any]) -> bool:
+        open_mkts = set(sess.get("open_markets") or [])
+        ext_mkts = set(sess.get("extended_markets") or [])
+        lunch_mkts = set(sess.get("lunch_markets") or [])
+        mkt = ""
+        ac = ""
+        try:
+            from data_hub.symbols import canonicalize
+            _, mkt, ac = canonicalize(secid)
+        except Exception:
+            pass
+        if ac == "CRYPTO" or secid.startswith("CG."):
+            return True
+        if mkt.startswith("CN") or secid.startswith(("0.", "1.")):
+            if "SSE" in open_mkts or "SSE" in lunch_mkts:
+                return True
+            if _cal_post_close_buf is not None:
+                return _cal_post_close_buf("SSE", buffer_minutes=10)
+            return False
+        if mkt.startswith("HK") or secid.startswith(("116.", "100.HSI", "124.HSTECH")):
+            if "HKEX" in open_mkts or "HKEX" in lunch_mkts:
+                return True
+            if _cal_post_close_buf is not None:
+                return _cal_post_close_buf("HKEX", buffer_minutes=10)
+            return False
+        if mkt.startswith("US") or secid.startswith(("105.", "106.", "107.", "YF.", "100.SPX", "100.NDX")):
+            if ("NYSE" in open_mkts) or bool(ext_mkts):
+                return True
+            if _cal_post_close_buf is not None:
+                return _cal_post_close_buf("NYSE", buffer_minutes=10)
+            return False
+        if ac in ("FX", "COMMODITY") or secid.startswith(("101.", "102.", "112.", "133.")):
+            return bool(sess.get("fx_open"))
+        return bool(open_mkts) or bool(sess.get("fx_open"))
 
     def _extract_bar_ticks(self, ov: dict) -> dict[str, dict]:
         """Build a lightweight { secid: { price, pct, chg, ts } } map for live K-line ticks."""
@@ -501,7 +715,202 @@ class TerminalDataBus:
 
                 self._stop.wait(4.0)
 
+        def _watchlist_fast_quote_loop() -> None:
+            """3-second batch snapshot poller for all active watchlist symbols + local 5m Bar aggregation."""
+            if self._stop.wait(4.0):
+                return
+            while not self._stop.is_set():
+                try:
+                    self._sync_crypto_ws_watchlist()
+                except Exception:
+                    pass
+                has_clients = self.subscriber_count() > 0
+                if not has_clients:
+                    if self._stop.wait(10.0):
+                        return
+                    continue
+
+                try:
+                    wl = self.market.store.list_watchlist() or []
+                except Exception:
+                    wl = []
+                if not wl:
+                    if self._stop.wait(5.0):
+                        return
+                    continue
+
+                sess = global_market_session_state()
+                active_items: list[dict[str, Any]] = []
+                seen_sids: set[str] = set()
+                for it in wl:
+                    sid = str(it.get("secid") or "").strip()
+                    if not sid or sid.startswith(("CBR.", "CG.")) or sid in seen_sids:
+                        continue
+                    if self._is_symbol_session_active(sid, sess):
+                        seen_sids.add(sid)
+                        active_items.append(it)
+
+                # Always include the currently open SuperChart symbol (even if not in watchlist, e.g. 100.FTSE)
+                act_sid = str(self._active_chart_secid or "").strip()
+                if (
+                    act_sid
+                    and act_sid not in seen_sids
+                    and not act_sid.startswith(("CBR.", "CG."))
+                    and self._is_symbol_session_active(act_sid, sess)
+                ):
+                    seen_sids.add(act_sid)
+                    active_items.append({
+                        "secid": act_sid,
+                        "symbol": self._active_chart_symbol or act_sid,
+                    })
+
+                if not active_items:
+                    if self._stop.wait(12.0):
+                        return
+                    continue
+
+                try:
+                    secids = [str(it["secid"]).strip() for it in active_items]
+                    mode = str(self.market.cfg.data.get("market_source_mode") or "auto").strip().lower()
+                    self.market.hub_mgr.set_proxy(self.market.resolve_proxy())
+                    hub_quotes = self.market.hub_mgr.fetch_realtime_quotes(secids, mode=mode)
+                    if hub_quotes:
+                        from data_hub.symbols import canonicalize
+                        now_ts = int(time.time())
+                        ticks: dict[str, dict[str, Any]] = {}
+                        live_bars: dict[str, dict[str, Any]] = {}
+                        wl_patch: dict[str, dict[str, Any]] = {}
+                        for it in active_items:
+                            sid = str(it["secid"]).strip()
+                            csym, _, _ = canonicalize(sid)
+                            uq = hub_quotes.get(csym) or hub_quotes.get(sid)
+                            if uq is None or uq.price is None or uq.price <= 0:
+                                continue
+                            px = float(uq.price)
+                            sym_out = str(it.get("symbol") or uq.symbol or sid)
+                            ticks[sid] = {
+                                "secid": sid,
+                                "symbol": sym_out,
+                                "price": px,
+                                "pct": uq.pct,
+                                "chg": uq.chg,
+                                "ts": now_ts,
+                                "source": uq.source or "batch_3s",
+                            }
+                            wl_patch[sid] = {
+                                "price": px,
+                                "chg": uq.chg,
+                                "pct": uq.pct,
+                                "source": uq.source or "batch_3s",
+                            }
+                            if self.bar_agg is not None:
+                                bar, rolled = self.bar_agg.ingest_tick(
+                                    sid,
+                                    sym_out,
+                                    px,
+                                    volume_cum=uq.volume,
+                                    ts=now_ts,
+                                    source=uq.source or "batch_3s",
+                                    is_crypto=False,
+                                )
+                                if bar:
+                                    live_bars[sid] = bar
+                                    if rolled:
+                                        self._schedule_5m_rest_calibration(sid, str(bar.get("time") or ""), delay_sec=3.5)
+                        if ticks:
+                            self.publish("bar_ticks", ticks)
+                        if live_bars:
+                            self.publish("live_bars", live_bars)
+                        if wl_patch:
+                            self.publish("watchlist_quotes_batch", wl_patch)
+                except Exception:
+                    pass
+
+                if self._stop.wait(3.0):
+                    return
+
+        def _watchlist_5m_loop() -> None:
+            # Dedicated lightweight scheduler keeping all watchlist symbols' 5m K-lines hot
+            if self._stop.wait(9.0):
+                return
+            while not self._stop.is_set():
+                try:
+                    wl = self.market.store.list_watchlist() or []
+                except Exception:
+                    wl = []
+                if not wl:
+                    self._stop.wait(10.0)
+                    continue
+
+                sess = global_market_session_state()
+                has_clients = self.subscriber_count() > 0
+                now = time.time()
+
+                active_count = 0
+                candidates: list[tuple[float, dict[str, Any], bool]] = []
+                for item in wl:
+                    sid = str(item.get("secid") or "").strip()
+                    if not sid or sid.startswith("CBR."):
+                        continue
+                    is_active = self._is_symbol_session_active(sid, sess)
+                    if is_active:
+                        active_count += 1
+                    candidates.append((self._wl_5m_last.get(sid, 0.0), item, is_active))
+
+                active_cadence = (60.0 if active_count <= 12 else 90.0) if has_clients else 180.0
+                closed_cadence = 900.0
+
+                due: list[tuple[float, dict[str, Any]]] = []
+                for last_ts, item, is_active in candidates:
+                    sid = str(item.get("secid") or "").strip()
+                    warmed = sid in self._wl_5m_warmed
+                    if not warmed:
+                        due.append((0.0, item))
+                    else:
+                        cadence = active_cadence if is_active else closed_cadence
+                        if (now - last_ts) >= cadence:
+                            due.append((last_ts, item))
+
+                # Oldest-first round-robin so every watchlist symbol stays fresh without bursts
+                due.sort(key=lambda x: x[0])
+                for _, item in due[:8]:
+                    if self._stop.is_set():
+                        break
+                    sid = str(item.get("secid") or "").strip()
+                    nm = str(item.get("name") or "")
+                    self._wl_5m_last[sid] = time.time()
+                    try:
+                        fresh = self.market.kline(
+                            sid,
+                            interval="5m",
+                            limit=1000,
+                            name=nm,
+                            force=True,
+                            include_news=False,
+                            adj="qfq",
+                        )
+                        self._wl_5m_warmed.add(sid)
+                        if isinstance(fresh, dict) and fresh.get("ok") and fresh.get("bars"):
+                            self.market._publish_kline_updated(fresh, "qfq")
+                    except Exception:
+                        pass
+                    if self._stop.wait(0.35):
+                        break
+
+                self._stop.wait(6.0)
+
         threading.Thread(target=_loop, daemon=True, name="o2-terminal-bus").start()
+        threading.Thread(target=_watchlist_fast_quote_loop, daemon=True, name="o2-watchlist-fast").start()
+        threading.Thread(target=_watchlist_5m_loop, daemon=True, name="o2-watchlist-5m").start()
+        if self.crypto_ws is not None:
+            self._sync_crypto_ws_watchlist()
+            self.crypto_ws.start()
+        if self.em_sse is not None:
+            self.em_sse.start()
 
     def stop(self) -> None:
         self._stop.set()
+        if self.crypto_ws is not None:
+            self.crypto_ws.stop()
+        if self.em_sse is not None:
+            self.em_sse.stop()

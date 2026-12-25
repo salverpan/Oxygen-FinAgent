@@ -146,7 +146,7 @@ export const WarehouseView = {
                     {{ syncForm.cnEnabled ? (syncForm.cnTier === 'all' ? L('All ~5500', '全A ~5500只') : syncForm.cnTier === 'hs300' ? L('CSI 300', '沪深300') : syncForm.cnTier === 'zz500' ? L('CSI 500', '中证500') : L('ETF Only', '仅ETF')) : L('Off', '已关闭') }}
                   </span>
                 </div>
-                <input type="checkbox" class="bt-chk" v-model="syncForm.cnEnabled" @click.stop />
+                <ui-checkbox v-model:checked="syncForm.cnEnabled" @click.stop />
               </div>
               <div v-if="syncForm.cnEnabled" class="bt-mkt-body">
                 <div class="bt-seg" style="width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))">
@@ -189,7 +189,7 @@ export const WarehouseView = {
                   <span class="bt-mkt-title">{{ L('HK Market', '港股市场') }}</span>
                   <span class="bt-mkt-sub">{{ syncForm.hkEnabled ? L('Core Leaders ~60', '核心龙头 ~60只') : L('Off', '已关闭') }}</span>
                 </div>
-                <input type="checkbox" class="bt-chk" v-model="syncForm.hkEnabled" @click.stop />
+                <ui-checkbox v-model:checked="syncForm.hkEnabled" @click.stop />
               </div>
               <div v-if="syncForm.hkEnabled" class="bt-mkt-body">
                 <div class="bt-pill-row">
@@ -208,7 +208,7 @@ export const WarehouseView = {
                   <span class="bt-mkt-title">{{ L('US Market', '美股市场') }}</span>
                   <span class="bt-mkt-sub">{{ syncForm.usEnabled ? L('Core + ETF ~126', '核心股 + ETF ~126只') : L('Off', '已关闭') }}</span>
                 </div>
-                <input type="checkbox" class="bt-chk" v-model="syncForm.usEnabled" @click.stop />
+                <ui-checkbox v-model:checked="syncForm.usEnabled" @click.stop />
               </div>
               <div v-if="syncForm.usEnabled" class="bt-mkt-body">
                 <div class="bt-pill-row">
@@ -235,7 +235,7 @@ export const WarehouseView = {
                   <span class="bt-mkt-title">{{ L('Global Macro', '全球宏观') }}</span>
                   <span class="bt-mkt-sub">{{ syncForm.globalEnabled ? L('Indices / Cmdty / FX / Crypto · 1D', '指数/商品/汇率/加密 · 日线') : L('Off', '已关闭') }}</span>
                 </div>
-                <input type="checkbox" class="bt-chk" v-model="syncForm.globalEnabled" @click.stop />
+                <ui-checkbox v-model:checked="syncForm.globalEnabled" @click.stop />
               </div>
             </div>
           </div>
@@ -268,7 +268,7 @@ export const WarehouseView = {
                           :class="['bt-seg-btn', Number(syncForm.years) === y ? 'on' : '']"
                           @click="syncForm.years = y">{{ y }}{{ L('Y', '年') }}</button>
                 </div>
-                <a-input-number v-model:value="syncForm.years" :min="0.5" :max="20" :step="1" size="small" style="width:62px" />
+                <ui-input-number v-model:value="syncForm.years" :min="0.5" :max="20" :step="1" size="small" style="width:62px" />
               </div>
             </div>
             <template v-else>
@@ -287,7 +287,7 @@ export const WarehouseView = {
                 <span class="bt-row-lbl">{{ L('Extra Symbols', '追加代码') }}</span>
                 <button type="button" class="bt-text-btn" @click="$emit('import-watchlist')">{{ L('Import Watchlist', '导入自选') }}</button>
               </div>
-              <a-textarea v-model:value="syncForm.custom_symbols_text" :rows="2" size="small"
+              <ui-textarea v-model:value="syncForm.custom_symbols_text" :rows="2" size="small"
                           placeholder="TSLA, NVDA, 600519.SH, 0700.HK" />
             </div>
           </div>
@@ -302,7 +302,7 @@ export const WarehouseView = {
             <div class="bt-form-row clickable" @click="autoSync.enabled = !autoSync.enabled; $emit('save-auto-sync')">
               <span class="bt-row-lbl">{{ L('Auto incremental sync after close', '交易日盘后自动补拉') }}</span>
               <div class="bt-row-ctrl" @click.stop>
-                <input type="checkbox" class="bt-chk" v-model="autoSync.enabled" @change="$emit('save-auto-sync')" />
+                <ui-checkbox v-model:checked="autoSync.enabled" @change="$emit('save-auto-sync')" />
               </div>
             </div>
             <div v-if="autoSync.enabled" class="bt-autosync-cards">

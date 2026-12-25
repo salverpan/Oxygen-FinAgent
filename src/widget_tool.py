@@ -41,19 +41,12 @@ BUILTIN_WIDGET_TYPES = {
     "desk_note",
 }
 
-PROMPT = """## SuperChart Control Bridge & Visualization (`chart_control` / `render_visual` / `kline_draw` / `manage_widget`)
-- **Single Chart Source — SuperChart**: The main "超级图表" (TradingView workbench), dashboard `pro_kline` widgets and chat `cite_widget(pro_kline)` cards all use the same SuperChart engine.
-  - **Chat-first K-line citation**: Whenever the conversation touches K-line charts, a specific stock/index/crypto, or a chart would help explain the answer, render the complete K-line directly INSIDE the chat reply via `render_visual(mode="cite_widget", widget_type="pro_kline", config={"secid": ..., "name": ..., "interval": ...})`. NEVER auto-switch to or auto-open the main SuperChart tab for ordinary discussion; do NOT call `chart_control(action="open")` unless the user explicitly asks to open the SuperChart page.
-  - When the user explicitly asks about the chart they are currently looking at / their active indicators or Pine strategies / strategy backtest results / drawings / visible range, call `chart_control(action="state")` to read the live chart state. It returns the active instance's symbol, interval, adjustment, style/scale, visible range, all indicators with params + computed latest values, all Pine indicators/strategies with code/inputs/plot values/backtest stats/trades, and drawings/compares. Do not switch tabs as a side effect.
-  - You can fully operate the active chart instance via `chart_control`: `set_symbol`, `set_interval`, `set_adj`, `set_chart_style`, `set_scale_mode`, `add_indicator`, `update_indicator`, `remove_indicator`, `set_indicator_visibility`, `clear_indicators`, `set_indicators`, `set_pine` (add/update a Pine indicator or strategy script), `update_pine_params`, `remove_pine`, `set_range`, `focus_time`, `set_markers_visible`, `set_drawings_visible`, `add_compare`, `remove_compare`. Use `target="active"` by default; the user's last-touched chart instance is active (which may be a chat card or dashboard widget). After acting, report the resulting state/values from the tool result.
-  - `render_visual(mode="cite_widget", widget_type="pro_kline", config={"secid":..., "name":..., "interval":...})` now embeds a complete read/write SuperChart card in chat (never hand-code ECharts `candlestick`). For custom indicators/signals/external bars use `mode="live_chart", engine="lightweight"` only when SuperChart built-ins/Pine cannot express it.
-  - *Multi-asset, macro, thematic & custom data*: Follow **L1 `cite_widget` (built-in) -> L2 `live_chart` (dynamic/auto-refresh) -> L3 `echarts` (static JSON only; horizontal bars if >8 items)**.
-  - *Dashboards & updates*: Use `mode="topic_board"` (3-6 `board_widgets`) for thematic boards; edit/refresh existing widgets via `manage_widget(action="list"|"get")` then `update`/`refresh` instead of duplicating. Dashboard users can also add the built-in complete SuperChart K-line module (`widget_type="pro_kline"`).
-- **Minimalist Guardrails**:
-  - Use concise noun-only `title`s (2-8 Chinese chars / 2-5 English words; no colons, conclusions, or subtitles). Never repeat card title in `option.title`, never hardcode loud/rainbow colors (use terminal palette), avoid `graphic` text overlays or unnecessary `dataZoom`; keep <=4 lines or <=12 bars. Put rationale in prose, never dump raw JSON/code.
-  - K-line drawings (`kline_draw`): fetch exact `{time, price}` pivots via `market_query(action="kline")` first; keep <=4 shapes (2-3 recommended). For trade setups, draw 1 `long-position`/`short-position` + <=1 structural line (NEVER add duplicate entry/target/stop horizontal lines). Drawing `text` must be short noun labels only (no prices, sentences, or parentheses). Drawings are stored per symbol with absolute time anchors and are shared across ALL timeframes (5m/15m/30m/60m/1d/1w/1M) — use full `YYYY-MM-DD HH:MM:SS` timestamps for intraday anchors so they stay aligned on other intervals. Drawings persist in the shared store and sync live to the active SuperChart and any open `pro_kline` card.
-  - **Chart self-check workflow (required)**: For any chart inspection/analysis/drawing task, run `chart_control(action="state")` -> `kline_draw(action="list")` -> `kline_draw(add|replace|update)` -> `chart_control(action="state")` in order. `state` returns `visible_bars` (full OHLCV + `closed` for every visible bar), `recent_bars` (full OHLCV), `data_quality` (source/fallback attempts/gaps/adjustment/volume unit/last_bar_closed), and authoritative `drawings` merged from the `kline_draw` store with `rendered` / `drawing_receipt` / `user_modified` flags. Only quote price levels that exist in the current retrieved bars/visible_bars; never invent data or tool limits; say uncertain when data is insufficient.
-  - `kline_draw` validates anchor dates/prices against retrieved bars: dates must exist in the data range, anchor prices must be inside that day's [low, high] unless `points[].projected=true` is explicitly set, and horizontal lines may omit date. Use `kline_draw(action="update", id=..., patch={...})` to change one drawing without replacing the whole set."""
+PROMPT = """## Visualization & SuperChart Routing (`render_visual` / `chart_control` / `kline_draw` / `manage_widget`)
+- **3-Tier Chart Ownership**:
+  1. **SuperChart (`cite_widget`, `pro_kline`)**: Sole engine for asset price/K-line charts, multi-symbol trend overlays (`config={"secid": ..., "compares": [{"secid": ...}], "scale_mode": "pct", "chart_style": "line", "range": "3M"}`), Pine indicators (`chart_control(set_pine)`), and `kline_draw`. Never plot K-lines or multi-symbol price trends with ECharts or `rebased_compare`; merge primary + peer comparisons into one `pro_kline` card.
+  2. **Built-in Analytics (`cite_widget`)**: Non-trend structured views (`formula_spread`, `corr_matrix`, `sector_heatmap`, `macro_curve`, `rotation_quadrant`, `risk_drawdown`, `event_study`, `market_breadth`, `style_factor`).
+  3. **Custom Curves & Charts (`live_chart` / `echarts`)**: ECharts for derived curves and non-market data (financials, macro, synthetic formulas, rolling correlations, backtest equity, external API or user data; `live_chart` if auto-refreshing, `echarts` for static JSON).
+- **Guardrails**: Concise noun-only `title` (2-8 ZH / 2-5 EN), no duplicate `option.title`, `<=4` lines or `<=12` bars (horizontal bars if `>8` items). Never auto-open the main SuperChart tab; update existing widgets via `manage_widget`. Before/after operating or drawing on a chart, inspect `chart_control(action="state")`, quote only retrieved bar prices, and keep `kline_draw` to `<=4` shapes with short noun labels and exact bar timestamps."""
 
 PROMPT_EN = PROMPT
 
@@ -66,18 +59,13 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "render_visual",
-            "description": "Render interactive chart or dashboard: live_chart=dynamic Python script (ECharts/Lightweight); echarts=static JSON; cite_widget=built-in terminal widget; topic_board=multi-widget workspace.",
+            "description": "Render interactive chart or dashboard: live_chart=dynamic Python script (ECharts); echarts=static JSON; cite_widget=built-in terminal widget; topic_board=multi-widget workspace.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "mode": {
                         "type": "string",
                         "enum": ["live_chart", "echarts", "cite_widget", "topic_board"],
-                    },
-                    "engine": {
-                        "type": "string",
-                        "enum": ["auto", "echarts", "lightweight"],
-                        "description": "Engine for live_chart (default auto)",
                     },
                     "widget_id": {
                         "type": "string",
@@ -100,7 +88,6 @@ TOOLS = [
                         "description": (
                             "Required for live_chart: Python defining `def build(ctx, params) -> dict`. "
                             "ECharts returns option dict (`grid={containLabel:true,left:12,right:16,top:20,bottom:16}`; optional `'_card':{'kpi','delta','note'}`). "
-                            "Lightweight returns `{engine:'lightweight',secid,interval,bars,overlays:[{name,color,lineStyle,data:[{time,value}]}],markers:[{time,position,shape,color,text}],subpanes:[{name,kind,color,levels,data}],priceLines:[{price,color,label}]}`. "
                             "Stdlib: math,statistics,datetime,collections,itertools,functools,json,re. "
                             "ctx: ctx.market.kline(secid,interval='1d',limit=120)/sectors(limit=40)/overview()/macro(), "
                             "ctx.api.call(connector,path='',method='GET',query=None,body=None,headers=None,extract_path='',url='')/list()/describe(connector), "
@@ -121,7 +108,7 @@ TOOLS = [
                         "type": "string",
                         "description": (
                             "Built-in cite_widget type: "
-                            "pro_kline | rebased_compare | formula_spread | percentile_barcode | "
+                            "pro_kline (K-line & multi-symbol overlay compare) | formula_spread | percentile_barcode | "
                             "macro_clock | macro_curve | rate_spread_watch | corr_matrix | risk_drawdown | "
                             "market_breadth | style_factor | commodity_dashboard | chokepoint_watch | "
                             "sector_heatmap | capital_flow | rotation_quadrant | analog_finder | "
@@ -130,7 +117,11 @@ TOOLS = [
                     },
                     "config": {
                         "type": "object",
-                        "description": "cite_widget config, e.g. {\"secid\":\"0.399300\",\"name\":\"CSI 300\",\"interval\":\"1d\"} or {\"preset\":\"gold_oil\"}",
+                        "description": (
+                            "cite_widget config, e.g. pro_kline single: {\"secid\":\"0.399300\",\"name\":\"沪深300\",\"interval\":\"1d\"} "
+                            "or overlay compare: {\"secid\":\"0.159100\",\"compares\":[{\"secid\":\"1.520870\"},{\"secid\":\"105.EWZ\"}],\"scale_mode\":\"pct\",\"chart_style\":\"line\",\"range\":\"3M\"}; "
+                            "formula_spread: {\"preset\":\"gold_oil\"}"
+                        ),
                     },
                     "save_to_library": {"type": "boolean", "description": "Save to widget library (default false)"},
                     "pin_to_dashboard": {"type": "boolean", "description": "Pin to active dashboard (default false)"},
@@ -172,7 +163,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "chart_control",
-            "description": "Read and operate the active SuperChart instance (single K-line source for 超级图表, dashboard pro_kline widgets and chat pro_kline cards). action='state' observes everything the user sees: symbol/interval/adj/style/scale/visible range, active indicators with computed values, Pine indicators/strategies with code+backtest results, drawings and compares. Other actions control the exact same chart instance: set_symbol, set_interval, set_adj, set_chart_style, set_scale_mode, add_indicator, update_indicator, remove_indicator, set_indicator_visibility, clear_indicators, set_indicators, set_pine, update_pine_params, remove_pine, set_range, focus_time, set_markers_visible, set_drawings_visible, add_compare, remove_compare. This tool never switches the app tab. For ordinary K-line/stock discussion always render the chart directly in chat with render_visual(mode='cite_widget', widget_type='pro_kline', config={...}) instead of opening the SuperChart page. Use kline_draw for AI drawings/positions (synced to this chart).",
+            "description": "Read and operate the active SuperChart instance (shared across 超级图表, dashboard pro_kline widgets and chat pro_kline cards). action='state' reads live symbol/interval/adj/style/scale/visible bars, indicators, Pine scripts/backtest stats, drawings and compares. Other actions modify that chart in place without switching app tabs. To embed a K-line or multi-symbol overlay chart in chat, use render_visual(mode='cite_widget', widget_type='pro_kline', config={...}). Use kline_draw for synced annotations.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -305,8 +296,6 @@ def _strip_unsafe(obj, depth: int = 0):
 def infer_chart_kind(option: dict | None) -> str:
     if not isinstance(option, dict):
         return "bar"
-    if option.get("__engine") == "lightweight":
-        return "kline"
     series = option.get("series")
     if isinstance(series, dict):
         return str(series.get("type") or "bar").lower()
@@ -316,10 +305,8 @@ def infer_chart_kind(option: dict | None) -> str:
 
 
 def _validate_echarts_option(option: dict | None) -> str | None:
-    """Backend anti-pattern guardrails enforcing clean Lightweight Charts vs ECharts routing."""
+    """Backend anti-pattern guardrails for ECharts option output."""
     if not isinstance(option, dict):
-        return None
-    if option.get("__engine") == "lightweight":
         return None
     raw_series = option.get("series")
     slist = [raw_series] if isinstance(raw_series, dict) else (raw_series if isinstance(raw_series, list) else [])
@@ -329,10 +316,9 @@ def _validate_echarts_option(option: dict | None) -> str | None:
         stype = str(s.get("type") or "").strip().lower()
         if stype == "candlestick":
             return (
-                "K 线图请统一走 Lightweight Charts 引擎："
-                "标准标的 K 线请调用 render_visual(mode='cite_widget', widget_type='pro_kline', config={'secid': ..., 'name': ...}) 配合 kline_draw；"
-                "如需自研量化指标、策略买卖点或外部 API 合成活 K 线，请调用 render_visual(mode='live_chart', engine='lightweight', code=...) "
-                "返回 {'engine':'lightweight','bars':[...],'overlays':[...],'markers':[...],'subpanes':[...]}；不要在 ECharts 中手写 candlestick。"
+                "K 线图请统一走 SuperChart："
+                "请调用 render_visual(mode='cite_widget', widget_type='pro_kline', config={'secid': ..., 'name': ...}) 配合 chart_control / kline_draw；"
+                "自定义指标与信号请使用 SuperChart 内置指标或 Pine 脚本；不要在 ECharts 中手写 candlestick。"
             )
         if stype == "pie":
             data = s.get("data")
@@ -491,9 +477,7 @@ class WidgetStore:
             if "lastError" in raw_spec:
                 spec["lastError"] = str(raw_spec.get("lastError") or "")[:400]
 
-            kind = infer_chart_kind(spec.get("option")) if renderer in ("echarts", "lightweight") else str(spec.get("widgetType") or renderer)
-            if isinstance(spec.get("option"), dict) and spec["option"].get("__engine") == "lightweight":
-                renderer = "lightweight"
+            kind = infer_chart_kind(spec.get("option")) if renderer == "echarts" else str(spec.get("widgetType") or renderer)
             thumb = str(raw.get("thumbnail") or "").strip()
             if not thumb:
                 thumb = generate_svg_thumbnail(title, kind)
@@ -536,10 +520,8 @@ class WidgetStore:
                 return None
             rec = dict(items[idx])
             spec = dict(rec.get("spec") if isinstance(rec.get("spec"), dict) else {})
-            if isinstance(option, dict) and (option.get("series") or option.get("__engine") == "lightweight"):
+            if isinstance(option, dict) and option.get("series"):
                 spec["option"] = _strip_unsafe(option)
-                if option.get("__engine") == "lightweight":
-                    rec["renderer"] = "lightweight"
             if ran_at:
                 spec["lastRunAt"] = int(ran_at)
             spec["lastError"] = str(error or "")[:400]
@@ -692,6 +674,8 @@ def materialize_topic_board(cfg, workspace_name: str, raw_widgets: list[dict], w
                 cfg_obj = {"option": clean_opt}
         elif not wtype:
             wtype = "pro_kline"
+        if wtype in ("pro_kline", "rebased_compare"):
+            wtype, cfg_obj = _normalize_pro_kline_config(wtype, cfg_obj)
 
         if cur_x + gw > 24:
             cur_x = 0
@@ -749,6 +733,102 @@ def _clean_visual_title(raw: str) -> str:
     return t[:40]
 
 
+_REBASED_PRESET_SECIDS: dict[str, list[str]] = {
+    "cn_bluechip": ["0.399300", "1.600519", "0.300750", "1.601318"],
+    "global_idx": ["0.399300", "100.HSI", "100.SPX", "100.NDX"],
+    "macro_asset": ["101.GC00Y", "112.B00Y", "105.TLT", "100.UDI"],
+    "tech_leaders": ["105.NVDA", "105.MSFT", "116.00700", "0.300750"],
+}
+
+
+def _parse_compare_entries(raw) -> list[dict]:
+    items: list[dict] = []
+    if isinstance(raw, str):
+        for tok in re.split(r"[,;\s]+", raw.strip()):
+            if tok:
+                items.append({"secid": tok})
+    elif isinstance(raw, list):
+        for el in raw:
+            if isinstance(el, str) and el.strip():
+                items.append({"secid": el.strip()})
+            elif isinstance(el, dict):
+                sid = str(el.get("secid") or el.get("id") or el.get("symbol") or "").strip()
+                if sid:
+                    entry = {"secid": sid}
+                    if el.get("symbol"):
+                        entry["symbol"] = str(el["symbol"]).strip()
+                    if el.get("name"):
+                        entry["name"] = str(el["name"]).strip()
+                    sm = str(el.get("scale_mode") or el.get("scaleMode") or "").strip().lower()
+                    if sm in ("pct", "left", "pane"):
+                        entry["scale_mode"] = sm
+                    items.append(entry)
+    return items
+
+
+def _normalize_pro_kline_config(wtype: str, wcfg: dict) -> tuple[str, dict]:
+    """Unify legacy rebased_compare onto SuperChart (pro_kline + compares) and normalize overlay fields."""
+    cfg = dict(wcfg) if isinstance(wcfg, dict) else {}
+    if wtype == "rebased_compare":
+        entries = (
+            _parse_compare_entries(cfg.get("customSymbols"))
+            or _parse_compare_entries(cfg.get("secids"))
+            or _parse_compare_entries(cfg.get("symbols"))
+            or _parse_compare_entries(cfg.get("compares"))
+        )
+        if not entries:
+            grp = str(cfg.get("group") or cfg.get("preset") or "global_idx").strip()
+            entries = [{"secid": s} for s in _REBASED_PRESET_SECIDS.get(grp, _REBASED_PRESET_SECIDS["global_idx"])]
+        primary = entries[0]
+        rest = []
+        seen = {primary["secid"]}
+        for e in entries[1:]:
+            if e["secid"] in seen:
+                continue
+            seen.add(e["secid"])
+            rest.append({**e, "scale_mode": e.get("scale_mode") or "pct"})
+        out = {
+            "secid": primary["secid"],
+            "interval": str(cfg.get("interval") or "1d"),
+            "scale_mode": str(cfg.get("scale_mode") or cfg.get("scaleMode") or "pct"),
+            "chart_style": str(cfg.get("chart_style") or cfg.get("chartStyle") or "line"),
+        }
+        if primary.get("name") and primary["name"] != primary["secid"]:
+            out["name"] = primary["name"]
+        if primary.get("symbol"):
+            out["symbol"] = primary["symbol"]
+        if rest:
+            out["compares"] = rest
+        rng = cfg.get("range") or cfg.get("rebasedLimit") or cfg.get("limit")
+        if rng:
+            out["range"] = rng
+        return "pro_kline", out
+
+    if wtype == "pro_kline":
+        raw_cmps = cfg.get("compares") or cfg.get("compare") or cfg.get("overlays_secids")
+        if raw_cmps:
+            p_sid = str(cfg.get("secid") or "").strip()
+            parsed = _parse_compare_entries(raw_cmps)
+            seen = {p_sid} if p_sid else set()
+            clean_cmps = []
+            for e in parsed:
+                if e["secid"] in seen:
+                    continue
+                seen.add(e["secid"])
+                clean_cmps.append(e)
+            if clean_cmps:
+                cfg["compares"] = clean_cmps
+                cfg.pop("compare", None)
+                cfg.pop("overlays_secids", None)
+                if not cfg.get("scale_mode") and not cfg.get("scaleMode"):
+                    cfg["scale_mode"] = "pct"
+                if not cfg.get("chart_style") and not cfg.get("chartStyle"):
+                    cfg["chart_style"] = "line"
+        return "pro_kline", cfg
+
+    return wtype, cfg
+
+
 def run_render_visual(args: dict, cfg, widget_store: WidgetStore | None = None, ctx=None) -> tuple[str, bool, str, dict | None]:
     mode = str(args.get("mode") or "echarts").strip().lower()
     title = _clean_visual_title(args.get("title") or args.get("workspace_name") or "数据可视化")
@@ -781,6 +861,7 @@ def run_render_visual(args: dict, cfg, widget_store: WidgetStore | None = None, 
         wcfg = _strip_unsafe(args.get("config") or {}) if isinstance(args.get("config"), dict) else {}
         if wtype not in BUILTIN_WIDGET_TYPES:
             return f"未知的内置模块类型 {wtype}。", False, "参数错误", None
+        wtype, wcfg = _normalize_pro_kline_config(wtype, wcfg)
         visual = {
             "id": vid,
             "mode": "cite_widget",
@@ -822,10 +903,7 @@ def run_render_visual(args: dict, cfg, widget_store: WidgetStore | None = None, 
         rp_src = args.get("refresh_policy") or (existing_spec.get("refreshPolicy") if existing_rec else None) or "daily"
         refresh_policy = wr_mod.normalize_refresh_policy(rp_src)
         run_ctx = ctx if ctx is not None else wr_mod.WidgetContext(cfg=cfg)
-        req_engine = str(args.get("engine") or "").strip().lower()
-        if req_engine == "auto":
-            req_engine = ""
-        exec_res = wr_mod.execute_widget_code(code_str, params_obj, run_ctx, timeout=18.0, engine=req_engine)
+        exec_res = wr_mod.execute_widget_code(code_str, params_obj, run_ctx, timeout=18.0)
         if not exec_res.get("ok"):
             return f"活数据图表脚本执行失败：{exec_res.get('error')}。请修正 build(ctx, params) 代码后重试。", False, "脚本错误", None
         clean_opt = exec_res["option"]
@@ -853,7 +931,6 @@ def run_render_visual(args: dict, cfg, widget_store: WidgetStore | None = None, 
         spec_obj["lastRunAt"] = last_run_at
         spec_obj["lastError"] = ""
 
-    is_lw = isinstance(clean_opt, dict) and clean_opt.get("__engine") == "lightweight"
     saved_item = None
     should_save = bool(args.get("save_to_library") or args.get("pin_to_dashboard") or existing_rec)
     if should_save and widget_store is not None:
@@ -863,8 +940,8 @@ def run_render_visual(args: dict, cfg, widget_store: WidgetStore | None = None, 
                 (existing_rec.get("description") if existing_rec else "")
                 or (f"{title}（活数据定时更新模块）" if code_str else f"{title}（AI 生成可视化模块）")
             ),
-            "category": category or (existing_rec.get("category") if existing_rec else ("kline" if is_lw else "ai")),
-            "renderer": "lightweight" if is_lw else "echarts",
+            "category": category or (existing_rec.get("category") if existing_rec else "ai"),
+            "renderer": "echarts",
             "spec": spec_obj,
             "defaultW": int(existing_rec.get("defaultW") or 12) if existing_rec else 12,
             "defaultH": int(existing_rec.get("defaultH") or 10) if existing_rec else 10,
@@ -914,7 +991,7 @@ def run_render_visual(args: dict, cfg, widget_store: WidgetStore | None = None, 
         visual["params"] = _strip_unsafe(params_obj)
         visual["refreshPolicy"] = refresh_policy
         visual["lastRunAt"] = last_run_at
-    engine_label = "Lightweight Charts 活数据 K 线" if is_lw else (f"{'活数据' if code_str else '交互式'} ECharts 图表")
+    engine_label = f"{'活数据' if code_str else '交互式'} ECharts 图表"
     action_word = "已原地更新" if existing_rec else "已在回答中渲染"
     msg = f"{action_word}{engine_label}「{title}」"
     if code_str:
@@ -988,21 +1065,11 @@ def run_manage_widget(args: dict, cfg, widget_store: WidgetStore | None = None, 
         spec = rec.get("spec") if isinstance(rec.get("spec"), dict) else {}
         opt = spec.get("option") if isinstance(spec.get("option"), dict) else {}
         series_preview = []
-        if opt.get("__engine") == "lightweight":
-            series_preview.append({
-                "engine": "lightweight",
-                "secid": opt.get("secid") or "",
-                "bars": len(opt.get("bars") or []),
-                "overlays": [o.get("name") for o in (opt.get("overlays") or [])[:6]],
-                "markers": len(opt.get("markers") or []),
-                "subpanes": [sp.get("name") for sp in (opt.get("subpanes") or [])[:3]],
-            })
-        else:
-            raw_series = opt.get("series")
-            if isinstance(raw_series, list):
-                for s in raw_series[:8]:
-                    if isinstance(s, dict):
-                        series_preview.append({"name": s.get("name"), "type": s.get("type"), "points": len(s.get("data") or []) if isinstance(s.get("data"), list) else 0})
+        raw_series = opt.get("series")
+        if isinstance(raw_series, list):
+            for s in raw_series[:8]:
+                if isinstance(s, dict):
+                    series_preview.append({"name": s.get("name"), "type": s.get("type"), "points": len(s.get("data") or []) if isinstance(s.get("data"), list) else 0})
         detail = {
             "id": rec.get("id"),
             "title": rec.get("title"),

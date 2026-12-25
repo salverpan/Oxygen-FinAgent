@@ -29,6 +29,15 @@ export function useChat(ctx) {
       content: m.content || '',
       packed: m.packed || '',
       reasoning: m.reasoning || '',
+      reasoningSteps: Array.isArray(m.reasoningSteps)
+        ? m.reasoningSteps.map((rs) => ({
+            id: rs.id || '',
+            text: rs.text || '',
+            state: rs.state === 'running' ? 'done' : (rs.state || 'done'),
+            startedAt: Number(rs.startedAt) || 0,
+            durationMs: Number(rs.durationMs) || 0,
+          }))
+        : [],
       files: (m.files || []).map((f) => ({ name: f.name, source: f.source || '' })),
       sources: m.sources || [],
       webSources: Array.isArray(m.webSources) ? m.webSources : [],
@@ -37,11 +46,16 @@ export function useChat(ctx) {
       tools: (m.tools || []).map((t) => ({
         kind: t.kind || 'search',
         callId: t.callId || '',
+        action: t.action || '',
         query: t.query || '',
         state: t.state === 'running' ? 'done' : (t.state || 'done'),
+        status: t.status || '',
         count: t.count || 0,
         exit: t.exit,
         note: t.note || '',
+        durationMs: Number(t.durationMs) || 0,
+        input: t.input && typeof t.input === 'object' ? t.input : null,
+        outputPreview: t.outputPreview || '',
       })),
       showSrc: !!m.showSrc,
       showWebSrc: !!m.showWebSrc,
@@ -184,14 +198,12 @@ export function useChat(ctx) {
     return 'older'
   }
 
-  let seeded = loadStoredChats()
+  let legacyChats = loadStoredChats()
 
-  let migrated = false
-
-  if (!seeded.length) {
+  if (!legacyChats.length) {
     const legacy = loadChat()
     if (legacy.some((m) => m.role === 'user' && ((m.content || '').trim() || (m.files || []).length))) {
-      seeded = [{
+      legacyChats = [{
         id: newChatId(),
         title: fallbackTitle(firstUserText(legacy)),
         titleReady: false,
@@ -201,24 +213,56 @@ export function useChat(ctx) {
         pinned: false,
         pinnedAt: 0,
         messages: legacy,
+        _hasBody: true,
       }]
-      migrated = true
     }
   }
 
-  const conversations = ref(seeded)
+  // 后端 %LOCALAPPDATA%\O2\chats.json 是唯一真相源，不再把全量对话塞进 Chromium localStorage
+  const conversations = ref([])
 
   let storedId = ''
 
   try { storedId = localStorage.getItem(CHAT_ID_KEY) || localStorage.getItem('zdk-chat-id') || '' } catch (e) { storedId = '' }
 
-  let opened = conversations.value.find((c) => c.id === storedId)
+  const chatId = ref('')
 
-  if (!opened && conversations.value.length) opened = conversations.value[0]
+  const messages = ref([])
 
-  const chatId = ref(opened ? opened.id : '')
+  const pendingDeleteIds = new Set()
 
-  const messages = ref(opened ? liveOf(opened) : [])
+  function clearLegacyLocalChats() {
+    legacyChats = []
+    try {
+      localStorage.removeItem(CHATS_KEY)
+      localStorage.removeItem('zdk-chats')
+    } catch (e) { /* ignore */ }
+  }
+
+  function clearSaveTimer(id) {
+    if (id && saveTimers[id]) {
+      clearTimeout(saveTimers[id])
+      delete saveTimers[id]
+    }
+  }
+
+  function commitDeleteIds(ids, useKeepalive = false) {
+    const clean = (ids || []).map((x) => String(x || '').trim()).filter(Boolean)
+    if (!clean.length) return
+    clean.forEach((id) => pendingDeleteIds.add(id))
+    const payload = {
+      ids: clean,
+      active_id: chatId.value || '',
+    }
+    const done = () => {
+      clean.forEach((id) => pendingDeleteIds.delete(id))
+    }
+    if (useKeepalive) {
+      postKeepalive('/api/chats/delete', payload, true).finally(done)
+    } else {
+      api.post('/api/chats/delete', payload).catch(() => ({ ok: false })).finally(done)
+    }
+  }
 
   const histMode = ref('')
 
@@ -232,9 +276,9 @@ export function useChat(ctx) {
 
   let persistPending = false
 
-  function serializeAllConversations(replaceFlag) {
+  function serializeAllConversations() {
     return conversations.value
-      .filter((c) => c && c.id && (computeHasBody(c._live) || computeHasBody(c.messages)))
+      .filter((c) => c && c.id && !pendingDeleteIds.has(c.id) && (computeHasBody(c._live) || computeHasBody(c.messages)))
       .map((c) => {
         const liveMsgs = (c._live && c._live.length) ? dumpChat(c._live) : (c.messages || [])
         c.messages = liveMsgs
@@ -252,7 +296,7 @@ export function useChat(ctx) {
       })
   }
 
-  function flushPersistConversations(replaceBackend = false, useKeepalive = false) {
+  function flushPersistConversations(replaceBackend = false, useKeepalive = false, restoreIds = null) {
     if (persistTimer) {
       clearTimeout(persistTimer)
       persistTimer = 0
@@ -262,33 +306,36 @@ export function useChat(ctx) {
       persistIdleId = 0
     }
     persistPending = false
-    if (conversations.value.length > 80) {
+    if (conversations.value.length > 500) {
       const pinned = conversations.value.filter((c) => c.pinned)
       const rest = conversations.value.filter((c) => !c.pinned)
         .sort((a, b) => (b.activeAt || b.createdAt || 0) - (a.activeAt || a.createdAt || 0))
-      const keep = new Set(pinned.concat(rest).slice(0, 80).map((c) => c.id))
+      const keep = new Set(pinned.concat(rest).slice(0, 500).map((c) => c.id))
       conversations.value = conversations.value.filter((c) => keep.has(c.id))
     }
     const data = serializeAllConversations()
-    try {
-      localStorage.setItem(CHATS_KEY, JSON.stringify(data))
-    } catch (e) {
-      const slim = data.map((c) => ({
-        ...c,
-        messages: (c.messages || []).map((m) => ({
-          id: m.id || '', role: m.role, content: m.content || '', files: m.files || [],
-          sources: [], webSources: m.webSources || [], tools: m.tools || [], showSrc: false, showWebSrc: false, stopped: !!m.stopped,
-          error: m.error || '', ask: m.ask || null,
-        })),
-      }))
-      try { localStorage.setItem(CHATS_KEY, JSON.stringify(slim)) } catch (e2) { /* 配额满则忽略 */ }
-    }
     const payload = {
       chats: data,
       active_id: chatId.value || '',
       replace: !!replaceBackend,
     }
+    if (Array.isArray(restoreIds) && restoreIds.length) {
+      payload.restore_ids = restoreIds
+    }
+    // Chromium fetch keepalive 有 64 KiB 硬上限：仅在体积安全时使用 keepalive，避免静默丢包
+    let canKeepalive = false
     if (useKeepalive) {
+      try {
+        const encoded = JSON.stringify(payload)
+        const bytes = typeof TextEncoder === 'function'
+          ? new TextEncoder().encode(encoded).length
+          : encoded.length * 3
+        canKeepalive = bytes <= 60000
+      } catch (e) {
+        canKeepalive = false
+      }
+    }
+    if (canKeepalive) {
       postKeepalive('/api/chats', payload, true)
     } else {
       api.post('/api/chats', payload).catch(() => {})
@@ -298,22 +345,59 @@ export function useChat(ctx) {
   async function syncBackendChats() {
     try {
       const res = await api.get('/api/chats')
-      const remote = (res && Array.isArray(res.chats)) ? res.chats : []
+      if (!res || res.ok === false) return
+      const remote = Array.isArray(res.chats) ? res.chats : []
+      const deletedSet = new Set(Array.isArray(res.deleted_ids) ? res.deleted_ids.map(String) : [])
+      for (const id of pendingDeleteIds) deletedSet.add(String(id))
+
       if (!remote.length) {
-        if (conversations.value.length) flushPersistConversations(false)
+        if (!deletedSet.size && legacyChats.length) {
+          const validLegacy = legacyChats.filter((c) => c && c.id && !deletedSet.has(String(c.id)))
+          if (validLegacy.length) {
+            const existingIds = new Set(conversations.value.map((c) => c && c.id).filter(Boolean))
+            for (const lc of validLegacy) {
+              if (!existingIds.has(lc.id)) conversations.value.push(lc)
+            }
+            conversations.value.sort((a, b) => (b.activeAt || b.createdAt || 0) - (a.activeAt || a.createdAt || 0))
+            if (!chatId.value && conversations.value.length) {
+              const target = conversations.value.find((c) => c.id === storedId) || conversations.value[0]
+              chatId.value = target.id
+              messages.value = liveOf(target)
+            }
+            flushPersistConversations(false)
+          }
+        } else if (conversations.value.some(chatHasBody)) {
+          flushPersistConversations(false)
+        }
+        clearLegacyLocalChats()
         return
       }
-      const byId = new Map()
+
+      const localById = new Map()
       for (const c of conversations.value) {
-        if (c && c.id) byId.set(c.id, c)
+        if (c && c.id) localById.set(String(c.id), c)
       }
-      let changed = false
+
+      const nextList = []
+      const seen = new Set()
       for (const rc of remote) {
         if (!rc || !rc.id || !Array.isArray(rc.messages)) continue
-        const existing = byId.get(rc.id)
-        if (!existing) {
-          const norm = {
-            id: rc.id,
+        const cid = String(rc.id)
+        if (deletedSet.has(cid) || seen.has(cid)) continue
+        seen.add(cid)
+        const existing = localById.get(cid)
+        if (existing) {
+          const curMsgs = (existing._live && existing._live.length) ? existing._live : (existing.messages || [])
+          if (rc.messages.length > curMsgs.length && !runs.has(cid)) {
+            existing.messages = rc.messages
+            existing._live = null
+            existing._hasBody = computeHasBody(rc.messages)
+            if (chatId.value === cid) messages.value = liveOf(existing)
+          }
+          nextList.push(existing)
+        } else {
+          nextList.push({
+            id: cid,
             title: rc.title || '新对话',
             titleReady: !!rc.titleReady,
             createdAt: rc.createdAt || Date.now(),
@@ -323,33 +407,41 @@ export function useChat(ctx) {
             pinnedAt: rc.pinnedAt || 0,
             messages: rc.messages,
             _hasBody: computeHasBody(rc.messages),
-          }
-          conversations.value.push(norm)
-          byId.set(norm.id, norm)
-          changed = true
-        } else {
-          const curMsgs = (existing._live && existing._live.length) ? existing._live : (existing.messages || [])
-          if (rc.messages.length > curMsgs.length && !runs.has(rc.id)) {
-            existing.messages = rc.messages
-            existing._live = null
-            if (chatId.value === existing.id) {
-              messages.value = liveOf(existing)
-            }
-            changed = true
-          }
+          })
         }
       }
-      if (changed) {
-        conversations.value.sort((a, b) => (b.activeAt || b.createdAt || 0) - (a.activeAt || a.createdAt || 0))
-        if (!chatId.value && conversations.value.length) {
-          const first = conversations.value[0]
-          chatId.value = first.id
-          messages.value = liveOf(first)
+
+      // 保留启动瞬间用户在本地新建、尚未同步到后端且未被删除的会话
+      for (const c of conversations.value) {
+        if (!c || !c.id) continue
+        const cid = String(c.id)
+        if (seen.has(cid) || deletedSet.has(cid)) continue
+        if (runs.has(cid) || c._isDraft || chatHasBody(c)) {
+          seen.add(cid)
+          nextList.push(c)
         }
-        try {
-          localStorage.setItem(CHATS_KEY, JSON.stringify(serializeAllConversations()))
-        } catch (e) { /* ignore */ }
       }
+
+      nextList.sort((a, b) => (b.activeAt || b.createdAt || 0) - (a.activeAt || a.createdAt || 0))
+      conversations.value = nextList
+
+      const preferredId = chatId.value || storedId || (res.active_id ? String(res.active_id) : '')
+      let active = preferredId ? nextList.find((c) => c.id === preferredId) : null
+      if (!active && nextList.length) active = nextList[0]
+      if (active) {
+        if (chatId.value !== active.id) {
+          chatId.value = active.id
+          messages.value = liveOf(active)
+          asking.value = runs.has(active.id)
+        } else if (!messages.value.length && (active.messages || []).length) {
+          messages.value = liveOf(active)
+        }
+      } else {
+        chatId.value = ''
+        messages.value = []
+        asking.value = false
+      }
+      clearLegacyLocalChats()
     } catch (e) { /* ignore */ }
   }
 
@@ -371,7 +463,7 @@ export function useChat(ctx) {
   }
 
   window.addEventListener('beforeunload', () => {
-    if (persistPending) flushPersistConversations()
+    if (persistPending) flushPersistConversations(false, true)
   })
 
   function convStamp(list) {
@@ -431,8 +523,6 @@ export function useChat(ctx) {
   function saveChat() {
     saveConv(chatId.value)
   }
-
-  if (migrated) persistConversations()
 
   const question = ref((() => {
     try { return sessionStorage.getItem(CHAT_DRAFT_KEY) || '' } catch (e) { return '' }
@@ -851,6 +941,10 @@ export function useChat(ctx) {
       const q = _locToolTxt(t.query).replace(/\s+/g, ' ')
       return L('News · ', '新闻情报 · ') + (q.length > 72 ? q.slice(0, 72) + '…' : (q || L('Query', '检索')))
     }
+    if (t.kind === 'market' || t.kind === 'visual') {
+      const q = _locToolTxt(t.query).replace(/\s+/g, ' ')
+      return q.length > 72 ? q.slice(0, 72) + '…' : (q || (t.kind === 'market' ? L('Market Data', '行情与量化') : L('Chart', '图表')))
+    }
     return L('Search "' + _locToolTxt(t.query) + '"', '检索「' + (t.query || '') + '」')
   }
 
@@ -864,7 +958,7 @@ export function useChat(ctx) {
       if (t.state !== 'done') return L('Reading…', '读取中…')
       return _locToolTxt(t.note) || L('Read', '已读取')
     }
-    if (t.kind === 'api' || t.kind === 'news') {
+    if (t.kind === 'api' || t.kind === 'news' || t.kind === 'market' || t.kind === 'visual') {
       if (t.state !== 'done') return L('Querying…', '检索中…')
       return _locToolTxt(t.note) || L((Number(t.count) || 0) + ' items', (Number(t.count) || 0) + ' 条')
     }
@@ -919,6 +1013,16 @@ export function useChat(ctx) {
     for (let i = list.length - 1; i >= 0; i--) {
       if (list[i].kind === 'think' && list[i].state === 'running') {
         list[i].state = 'done'
+        break
+      }
+    }
+    const rSteps = (cur && cur.reasoningSteps) || []
+    for (let i = rSteps.length - 1; i >= 0; i--) {
+      if (rSteps[i].state === 'running') {
+        rSteps[i].state = 'done'
+        if (!rSteps[i].durationMs && rSteps[i].startedAt) {
+          rSteps[i].durationMs = Math.max(0, Date.now() - rSteps[i].startedAt)
+        }
         break
       }
     }
@@ -1855,6 +1959,99 @@ export function useChat(ctx) {
     return { animationDelay: ((i - start) * 35) + 'ms' }
   }
 
+  const hoveredCitation = ref(null)
+  let _citeHideTimer = null
+
+  function keepCitationOpen() {
+    if (_citeHideTimer) {
+      clearTimeout(_citeHideTimer)
+      _citeHideTimer = null
+    }
+  }
+
+  function closeCitationSoon() {
+    keepCitationOpen()
+    _citeHideTimer = setTimeout(() => {
+      hoveredCitation.value = null
+    }, 180)
+  }
+
+  function onAnswerMouseover(e, m) {
+    const t = e.target && e.target.closest ? e.target.closest('.cite') : null
+    if (!t) return
+    keepCitationOpen()
+    const numStr = t.getAttribute('data-n')
+    const rect = t.getBoundingClientRect()
+    const cardW = 320
+    const x = Math.max(12, Math.min(rect.left, (window.innerWidth || 1280) - cardW - 12))
+    const placeAbove = rect.bottom + 180 > (window.innerHeight || 800)
+    const y = placeAbove ? Math.max(12, rect.top - 148) : (rect.bottom + 6)
+
+    const s = findSource(numStr, m)
+    if (s && s.doc_id) {
+      const loc = [s.doc_no, s.article, s.page ? `P.${s.page}` : ''].filter(Boolean).join(' · ')
+      hoveredCitation.value = {
+        kind: 'doc',
+        title: s.title || s.doc_no || `〔${numStr}〕`,
+        meta: loc,
+        snippet: s.text || '',
+        raw: s,
+        x,
+        y,
+      }
+      return
+    }
+    const idx = Number(numStr) - 1
+    const webs = sortedWebSources(m)
+    const ws = (idx >= 0 && (webs[idx] || ((m && m.webSources) || [])[idx])) || null
+    if (ws && ws.url) {
+      hoveredCitation.value = {
+        kind: 'web',
+        title: ws.title || ws.url,
+        meta: [ws.site || webSourceHost(ws.url), ws.date].filter(Boolean).join(' · '),
+        snippet: ws.snippet || '',
+        raw: ws,
+        x,
+        y,
+      }
+    }
+  }
+
+  function onAnswerMouseout(e) {
+    const t = e.target && e.target.closest ? e.target.closest('.cite') : null
+    if (t) closeCitationSoon()
+  }
+
+  function openHoveredCitation(cit) {
+    if (!cit) return
+    hoveredCitation.value = null
+    if (cit.kind === 'doc' && cit.raw && cit.raw.doc_id) {
+      ctx.openDoc(cit.raw.doc_id, cit.raw.chunk_id)
+    } else if (cit.kind === 'web' && cit.raw && cit.raw.url) {
+      openWebSource(cit.raw.url)
+    }
+  }
+
+  function regenerateAssistantMsg(msgIndex) {
+    if (asking.value) return
+    const list = messages.value
+    if (!Array.isArray(list) || msgIndex < 0 || msgIndex >= list.length) return
+    let userIdx = -1
+    for (let i = msgIndex - 1; i >= 0; i--) {
+      if (list[i] && list[i].role === 'user') {
+        userIdx = i
+        break
+      }
+    }
+    if (userIdx < 0) return
+    const userMsg = list[userIdx]
+    const promptText = String(userMsg.content || '').trim()
+    if (!promptText) return
+    list.splice(userIdx)
+    question.value = promptText
+    nextTick(() => send())
+  }
+
   function onAnswerClick(e, m) {
     const t = e.target.closest('.cite')
     if (!t) return
@@ -1929,8 +2126,11 @@ export function useChat(ctx) {
   function restoreConversationsSnapshot(entries, prevChatId, extraRestore) {
     const sorted = (entries || []).slice().sort((a, b) => a.index - b.index)
     const next = conversations.value.slice()
+    const restoredIds = []
     for (const { conv, index } of sorted) {
       if (!conv || !conv.id) continue
+      pendingDeleteIds.delete(conv.id)
+      restoredIds.push(conv.id)
       if (next.some((x) => x.id === conv.id)) continue
       next.splice(Math.min(index, next.length), 0, conv)
     }
@@ -1947,7 +2147,7 @@ export function useChat(ctx) {
       }
     }
     if (typeof extraRestore === 'function') extraRestore()
-    flushPersistConversations(false)
+    flushPersistConversations(false, false, restoredIds)
   }
 
   function closeSessionTab(c) {
@@ -1974,7 +2174,9 @@ export function useChat(ctx) {
       return
     }
     stopRun(c.id)
+    clearSaveTimer(c.id)
     delete runningIds[c.id]
+    pendingDeleteIds.add(c.id)
     conversations.value = conversations.value.filter((x) => x.id !== c.id)
     delete histPicked[c.id]
     if (chatId.value === c.id) {
@@ -1991,7 +2193,7 @@ export function useChat(ctx) {
         restoreConversationsSnapshot([{ conv: c, index: idx }], prevChatId)
       },
       onCommit({ flush }) {
-        flushPersistConversations(true, flush)
+        commitDeleteIds([c.id], flush)
       },
     })
   }
@@ -2004,7 +2206,9 @@ export function useChat(ctx) {
     const prevAttachments = attachments.value.slice()
     if (!target && !prevQuestion && !prevAttachments.length) return
     stopRun(id)
+    clearSaveTimer(id)
     delete runningIds[id]
+    if (target && target.id) pendingDeleteIds.add(target.id)
     chatId.value = ''
     if (id) {
       conversations.value = conversations.value.filter((c) => c.id !== id)
@@ -2038,7 +2242,7 @@ export function useChat(ctx) {
         )
       },
       onCommit({ flush }) {
-        if (target) flushPersistConversations(true, flush)
+        if (target && target.id) commitDeleteIds([target.id], flush)
       },
     })
   }
@@ -2083,8 +2287,10 @@ export function useChat(ctx) {
     const target = conversations.value[idx]
     const prevChatId = chatId.value
     stopRun(id)
+    clearSaveTimer(id)
     delete runningIds[id]
     delete histPicked[id]
+    pendingDeleteIds.add(id)
     conversations.value = conversations.value.filter((c) => c.id !== id)
     if (chatId.value === id) {
       const next = conversations.value[0]
@@ -2103,7 +2309,7 @@ export function useChat(ctx) {
         restoreConversationsSnapshot([{ conv: target, index: idx }], prevChatId)
       },
       onCommit({ flush }) {
-        flushPersistConversations(true, flush)
+        commitDeleteIds([id], flush)
       },
     })
   }
@@ -2248,7 +2454,11 @@ export function useChat(ctx) {
     if (!entries.length) return
     const prevChatId = chatId.value
     const prevQuestion = question.value
-    ids.forEach((id) => stopRun(id))
+    ids.forEach((id) => {
+      stopRun(id)
+      clearSaveTimer(id)
+      pendingDeleteIds.add(id)
+    })
     const killing = drop.has(chatId.value)
     conversations.value = conversations.value.filter((c) => !drop.has(c.id))
     ids.forEach((id) => {
@@ -2267,6 +2477,7 @@ export function useChat(ctx) {
       } catch (e) { /* ignore */ }
     }
     if (!conversations.value.some(chatHasBody)) closeHistManage()
+    const delIds = entries.map((e) => e.conv.id).filter(Boolean)
     const msgText = entries.length === 1
       ? `对话「${clipUndoLabel(entries[0].conv.title || '新对话')}」已被删除`
       : `${entries.length} 个对话已被删除`
@@ -2278,7 +2489,7 @@ export function useChat(ctx) {
         })
       },
       onCommit({ flush }) {
-        flushPersistConversations(true, flush)
+        commitDeleteIds(delIds, flush)
       },
     })
   }
@@ -2743,6 +2954,7 @@ export function useChat(ctx) {
           web_search: !!ctx.cfg.web_search,
           browser_context: browserContext,
           chat_surface: activeChatHostId === 'rail' ? 'rail' : 'main',
+          session_id: convId,
         }),
         signal: ctrl.signal,
       })
@@ -2857,13 +3069,58 @@ export function useChat(ctx) {
       scheduleAnswer(cur)
       noteStream(cur)
     } else if (ev.type === 'thinking') {
+      if (!Array.isArray(cur.reasoningSteps)) cur.reasoningSteps = []
+      const sid = ev.step_id || `think-${cur.reasoningSteps.length}`
+      const existing = cur.reasoningSteps.find((x) => x.id === sid)
+      if (!existing) {
+        cur.reasoningSteps.push({ id: sid, text: '', state: 'running', startedAt: Date.now(), durationMs: 0 })
+      } else {
+        existing.state = 'running'
+      }
       const last = cur.tools[cur.tools.length - 1]
       if (!last || last.kind !== 'think' || last.state !== 'running') {
         cur.tools.push({ kind: 'think', query: '', state: 'running', count: 0 })
       }
       noteStream(cur)
+    } else if (ev.type === 'reasoning_delta') {
+      if (!Array.isArray(cur.reasoningSteps)) cur.reasoningSteps = []
+      const sid = ev.step_id || (cur.reasoningSteps[cur.reasoningSteps.length - 1]?.id) || 'think-0'
+      let step = cur.reasoningSteps.find((x) => x.id === sid)
+      if (!step) {
+        step = { id: sid, text: '', state: 'running', startedAt: Date.now(), durationMs: 0 }
+        cur.reasoningSteps.push(step)
+      }
+      const chunk = ev.text || ''
+      if (chunk) {
+        step.text += chunk
+        cur.reasoning = (cur.reasoning || '') + chunk
+      }
+      noteStream(cur)
+    } else if (ev.type === 'reasoning_done') {
+      if (Array.isArray(cur.reasoningSteps)) {
+        const sid = ev.step_id
+        const step = (sid && cur.reasoningSteps.find((x) => x.id === sid)) || cur.reasoningSteps[cur.reasoningSteps.length - 1]
+        if (step) {
+          step.state = 'done'
+          if (ev.duration_ms != null) step.durationMs = Number(ev.duration_ms) || 0
+          else if (!step.durationMs && step.startedAt) step.durationMs = Math.max(0, Date.now() - step.startedAt)
+        }
+      }
+      finishThink(cur)
+      noteStream(cur)
     } else if (ev.type === 'reasoning') {
-      if (ev.text) cur.reasoning = ev.text
+      if (ev.text) {
+        cur.reasoning = ev.text
+        if (!Array.isArray(cur.reasoningSteps)) cur.reasoningSteps = []
+        const sid = ev.step_id || 'think-0'
+        const step = cur.reasoningSteps.find((x) => x.id === sid)
+        if (step) {
+          if (!step.text) step.text = ev.text
+          step.state = 'done'
+        } else {
+          cur.reasoningSteps.push({ id: sid, text: ev.text, state: 'done', startedAt: 0, durationMs: 0 })
+        }
+      }
       finishThink(cur)
     } else if (ev.type === 'reset') {
       if (cur._resumePrefix) {
@@ -2893,16 +3150,24 @@ export function useChat(ctx) {
                   ? 'api'
                   : ['search_news', 'entity_brief', 'news_digest'].includes(ev.name)
                     ? 'news'
-                    : 'search'
+                    : ['market_query', 'macro_query', 'quant_backtest', 'quant_factor_eval'].includes(ev.name)
+                      ? 'market'
+                      : ['render_visual', 'manage_widget', 'chart_control', 'kline_draw'].includes(ev.name)
+                        ? 'visual'
+                        : 'search'
       cur.tools.push({
         kind,
         callId: ev.call_id || '',
         action: a.action || '',
-        query: (kind === 'shell' || kind === 'browser' || kind === 'api' || kind === 'web_search' || kind === 'web_fetch')
+        query: (kind === 'shell' || kind === 'browser' || kind === 'api' || kind === 'web_search' || kind === 'web_fetch' || kind === 'market' || kind === 'visual')
           ? (a.command || a.query || '')
           : (a.title || a.query || (kind === 'read' ? '文件' : '')),
         state: 'running',
+        status: 'running',
         count: 0,
+        durationMs: 0,
+        input: ev.input && typeof ev.input === 'object' ? ev.input : null,
+        outputPreview: '',
       })
       noteStream(cur)
     } else if (ev.type === 'tool_result') {
@@ -2927,9 +3192,12 @@ export function useChat(ctx) {
       if (targetIdx >= 0) {
         const item = list[targetIdx]
         item.state = 'done'
+        item.status = ev.status || ((ev.exit != null && ev.exit !== 0) ? 'error' : 'done')
         item.count = ev.count
         if (ev.exit != null) item.exit = ev.exit
         if (ev.note) item.note = ev.note
+        if (ev.duration_ms != null) item.durationMs = Number(ev.duration_ms) || 0
+        if (ev.output_preview) item.outputPreview = String(ev.output_preview)
         if (item.kind === 'api' && ['save', 'delete', 'discover'].includes(item.action)) {
           ctx.loadConfig()
         }
@@ -3380,22 +3648,34 @@ export function useChat(ctx) {
     const seen = new Set()
     const push = (file) => {
       if (!file) return
-      const key = [file.name, file.size, file.type, file.lastModified].join('|')
+      // 同一次粘贴中 clipboardData.files 与 items[].getAsFile() 可能返回同一张图片，
+      // 且 lastModified / 临时文件名可能不同，导致按完整字段去重失效；这里按稳定特征去重。
+      const fname = String(file.name || '')
+      const genericName = !fname || fname === 'image.png' || fname === 'blob' || /^clipboard/i.test(fname)
+      const key = [file.size, (file.type || '').toLowerCase(), genericName ? '' : fname].join('|')
       if (seen.has(key)) return
       seen.add(key)
       raw.push(file)
     }
-    if (cd.files && cd.files.length) {
-      for (const file of cd.files) push(file)
-    }
+    let fromItems = 0
     if (cd.items && cd.items.length) {
       for (const item of cd.items) {
         if (item.kind !== 'file') continue
-        try { push(item.getAsFile()) } catch (_err) {}
+        try {
+          const f = item.getAsFile()
+          if (f) {
+            fromItems += 1
+            push(f)
+          }
+        } catch (_err) {}
       }
+    }
+    if (!fromItems && cd.files && cd.files.length) {
+      for (const file of cd.files) push(file)
     }
     if (!raw.length) return
     e.preventDefault()
+    e.stopPropagation()
     const named = raw.map((file, i) => {
       const name = clipboardFileName(file, i)
       if (!name || name === file.name) return file
@@ -3569,6 +3849,13 @@ export function useChat(ctx) {
     deletePicked,
     renderAnswer,
     onAnswerClick,
+    hoveredCitation,
+    onAnswerMouseover,
+    onAnswerMouseout,
+    keepCitationOpen,
+    closeCitationSoon,
+    openHoveredCitation,
+    regenerateAssistantMsg,
     displaySources,
     toggleSrc,
     toggleWebSrc,

@@ -10,38 +10,38 @@ export const SearchView = {
           <h2>全文检索</h2>
           <p class="lead">跨项目检索制度条文、财报指标、合同要素、表格与图纸索引</p>
           <div class="search-row">
-            <a-input
+            <ui-input
               ref="searchInputEl"
               v-model:value="q"
               size="large"
               allow-clear
               placeholder="输入关键词、标题、文号、主体或表头字段"
               @keydown="onSearchKeydown" />
-            <a-button type="primary" size="large" :loading="loading" @click="doSearch">搜索</a-button>
+            <ui-button type="primary" size="large" :loading="loading" @click="doSearch">搜索</ui-button>
           </div>
           <div class="filters">
-            <a-select v-model:value="filters.project" placeholder="全部项目" allow-clear
+            <ui-select v-model:value="filters.project" placeholder="全部项目" allow-clear
                       size="large" class="w-dept" @change="doSearch">
-              <a-select-option v-for="p in facets.projects" :key="p" :value="p">{{ p }}</a-select-option>
-            </a-select>
-            <a-select v-model:value="filters.doc_type" placeholder="全部文件性质" allow-clear
+              <ui-select-option v-for="p in facets.projects" :key="p" :value="p">{{ p }}</ui-select-option>
+            </ui-select>
+            <ui-select v-model:value="filters.doc_type" placeholder="全部文件性质" allow-clear
                       size="large" class="w-type" @change="doSearch">
-              <a-select-option v-for="t in DOC_TYPE_SPECS" :key="t.id" :value="t.id">{{ t.label }}</a-select-option>
-            </a-select>
-            <a-select v-model:value="filters.chunk_type" placeholder="全部内容块" allow-clear
+              <ui-select-option v-for="t in DOC_TYPE_SPECS" :key="t.id" :value="t.id">{{ t.label }}</ui-select-option>
+            </ui-select>
+            <ui-select v-model:value="filters.chunk_type" placeholder="全部内容块" allow-clear
                       size="large" class="w-type" @change="doSearch">
-              <a-select-option value="text">正文条文</a-select-option>
-              <a-select-option value="table">数据表格</a-select-option>
-              <a-select-option value="image">图表索引</a-select-option>
-            </a-select>
-            <a-select v-model:value="filters.dept" placeholder="全部部门" allow-clear
+              <ui-select-option value="text">正文条文</ui-select-option>
+              <ui-select-option value="table">数据表格</ui-select-option>
+              <ui-select-option value="image">图表索引</ui-select-option>
+            </ui-select>
+            <ui-select v-model:value="filters.dept" placeholder="全部部门" allow-clear
                       size="large" class="w-dept" @change="doSearch">
-              <a-select-option v-for="d in facets.depts" :key="d" :value="d">{{ d }}</a-select-option>
-            </a-select>
-            <a-select v-model:value="filters.status" placeholder="效力状态" allow-clear
+              <ui-select-option v-for="d in facets.depts" :key="d" :value="d">{{ d }}</ui-select-option>
+            </ui-select>
+            <ui-select v-model:value="filters.status" placeholder="效力状态" allow-clear
                       size="large" class="w-status" @change="doSearch">
-              <a-select-option v-for="s in facets.statuses" :key="s" :value="s">{{ s }}</a-select-option>
-            </a-select>
+              <ui-select-option v-for="s in facets.statuses" :key="s" :value="s">{{ s }}</ui-select-option>
+            </ui-select>
             <span class="spacer"></span>
             <span class="hint" v-if="results.length">{{ results.length }} 条匹配片段</span>
             <span class="hint" v-else-if="searched && !loading">无匹配结果</span>
@@ -51,18 +51,18 @@ export const SearchView = {
           </div>
         </div>
 
-        <a-spin :spinning="loading">
+        <ui-spin :spinning="loading">
           <div class="results">
             <div v-for="(r, i) in results" :key="r.chunk_id" class="hit" role="button" tabindex="0"
                  :style="blockDelay(i)" @click="openDoc(r.doc_id, r.chunk_id)" @keydown.enter.prevent="openDoc(r.doc_id, r.chunk_id)">
               <div class="hit-head">
                 <div class="hit-tags">
-                  <a-tag :color="docTypeColor(r.doc_type)">{{ docTypeLabel(r.doc_type) }}</a-tag>
-                  <a-tag>{{ r.project }}{{ r.folder ? ' / ' + r.folder : (r.dept ? ' / ' + r.dept : '') }}</a-tag>
+                  <ui-badge :color="docTypeColor(r.doc_type)">{{ docTypeLabel(r.doc_type) }}</ui-badge>
+                  <ui-badge>{{ r.project }}{{ r.folder ? ' / ' + r.folder : (r.dept ? ' / ' + r.dept : '') }}</ui-badge>
                   <span v-if="r.chunk_type === 'table'" class="chunk-type-badge table">表格切片</span>
                   <span v-else-if="r.chunk_type === 'image'" class="chunk-type-badge image">视觉索引</span>
                   <span class="docno" v-if="r.doc_no">{{ r.doc_no }}</span>
-                  <a-tag v-if="r.status && r.status !== '现行'" color="orange">{{ r.status }}</a-tag>
+                  <ui-badge v-if="r.status && r.status !== '现行'" color="orange">{{ r.status }}</ui-badge>
                 </div>
                 <span class="loc">
                   <span v-if="r.article">{{ r.article }}</span>
@@ -81,6 +81,6 @@ export const SearchView = {
             </div>
             <o2-empty v-if="!loading && searched && !results.length" description="没有找到匹配内容" />
           </div>
-        </a-spin>
+        </ui-spin>
 `,
 }

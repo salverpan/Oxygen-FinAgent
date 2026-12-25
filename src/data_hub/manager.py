@@ -17,10 +17,17 @@ import datetime
 import os
 import threading
 import time
+from dataclasses import replace as dc_replace
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from .adjust import apply_adjustment, normalize_adj
 from .base import BaseDataProvider
+from .calendars import (
+    expected_latest_session as _cal_expected_latest_session,
+    has_session_closed_today as _cal_has_session_closed_today,
+    latest_session_on_or_before as _cal_latest_session,
+)
 from .circuit_breaker import CircuitBreaker
 from .providers import (
     BaostockProvider,
@@ -97,6 +104,67 @@ def _market_group(market: str) -> str:
     if m.startswith("US"):
         return "US"
     return "GLOBAL"
+
+
+def _expected_latest_date(
+    end_date: datetime.date | None,
+    market: str,
+    asset_class: str,
+) -> datetime.date:
+    """Official exchange-calendar-aware latest trading date up to `end_date`."""
+    return _cal_expected_latest_session(end_date, market, asset_class)
+
+
+def _bars_last_date(rows: list[UnifiedBar]) -> str:
+    if not rows:
+        return ""
+    return str(rows[-1].trade_time or "")[:10]
+
+
+def _splice_newer_tail(
+    base: list[UnifiedBar],
+    tail: list[UnifiedBar],
+    *,
+    max_jump_ratio: float = 0.22,
+) -> list[UnifiedBar] | None:
+    """Safely splice strictly newer bars from `tail` onto deeper `base` history after continuity validation."""
+    if not base or not tail:
+        return None
+    base_last = base[-1]
+    base_last_t = str(base_last.trade_time or "")
+    base_last_c = float(base_last.close or 0.0)
+    if not base_last_t or base_last_c <= 0.0:
+        return None
+
+    newer = [b for b in tail if str(b.trade_time or "") > base_last_t]
+    if not newer:
+        return None
+
+    # Prefer exact timestamp (or same-day for daily) overlap check to verify same price basis
+    overlap = next((b for b in reversed(tail) if str(b.trade_time or "") == base_last_t), None)
+    if overlap is not None and float(overlap.close or 0.0) > 0.0:
+        if abs(float(overlap.close) / base_last_c - 1.0) > 0.05:
+            return None
+    else:
+        first_c = float(newer[0].close or 0.0)
+        if first_c <= 0.0:
+            return None
+        ratio = first_c / base_last_c
+        if ratio < (1.0 - max_jump_ratio) or ratio > (1.0 + max_jump_ratio):
+            return None
+
+    # Keep is_raw + adj_factor consistent with `base` on spliced non-dividend tail bars
+    base_is_raw = bool(base_last.is_raw)
+    base_af = float(base_last.adj_factor or 1.0)
+    aligned: list[UnifiedBar] = []
+    for b in newer:
+        if base_is_raw and (not b.is_raw or (base_af > 1.0 + 1e-6 and float(b.adj_factor or 1.0) <= 1.0 + 1e-9)):
+            aligned.append(dc_replace(b, is_raw=True, adj_factor=base_af))
+        elif (not base_is_raw) and b.is_raw and abs(float(b.adj_factor or 1.0) - 1.0) <= 1e-9:
+            aligned.append(dc_replace(b, is_raw=False, adj_factor=1.0))
+        else:
+            aligned.append(b)
+    return list(base) + aligned
 
 
 def resample_bars_list(bars: list[dict[str, Any]], target_interval: str) -> list[dict[str, Any]]:
@@ -342,8 +410,12 @@ class DataProviderManager:
     ) -> tuple[list[UnifiedBar], str]:
         sym, mkt, ac = canonicalize(symbol)
         cands = self._ordered_candidates("bars_1d", mkt, mode=mode, exclude=exclude)
+        target_min = max(1, int(min_bars or 1))
+        exp_iso = _expected_latest_date(end_date, mkt, ac).isoformat()
         best: list[UnifiedBar] = []
         best_src = ""
+        best_last = ""
+        extra_fresh_probes = 0
         attempts: list[dict[str, Any]] = []
         for p in cands:
             kw = {"adj": adj} if (adj and getattr(p, "native_adj", False)) else {}
@@ -351,12 +423,42 @@ class DataProviderManager:
                 p, p.fetch_daily_bars, sym, start_date, end_date, limit=limit, **kw
             )
             got = len(rows) if isinstance(rows, list) else 0
-            attempts.append({"provider": p.name, "ok": got > 0, "bars": got, "error": (err or "")[:160]})
-            if isinstance(rows, list) and len(rows) > len(best):
-                best = rows
-                best_src = p.name
-                if len(best) >= max(1, min_bars):
-                    break
+            r_last = _bars_last_date(rows) if got > 0 else ""
+            attempts.append({
+                "provider": p.name,
+                "ok": got > 0,
+                "bars": got,
+                "last_date": r_last,
+                "error": (err or "")[:160],
+            })
+            if isinstance(rows, list) and got > 0:
+                if not best:
+                    best, best_src, best_last = rows, p.name, r_last
+                elif len(best) >= target_min and best_last < exp_iso:
+                    extra_fresh_probes += 1
+                    if r_last > best_last:
+                        if got >= target_min and got >= int(len(best) * 0.85):
+                            best, best_src, best_last = rows, p.name, r_last
+                        else:
+                            spliced = _splice_newer_tail(best, rows)
+                            if spliced:
+                                best = spliced[-limit:] if (limit and len(spliced) > limit) else spliced
+                                best_src = f"{best_src}+{p.name}"
+                                best_last = _bars_last_date(best)
+                else:
+                    if (r_last > best_last and got >= target_min) or (got > len(best) and r_last >= best_last):
+                        best, best_src, best_last = rows, p.name, r_last
+                    elif r_last > best_last:
+                        spliced = _splice_newer_tail(best, rows)
+                        if spliced:
+                            best = spliced[-limit:] if (limit and len(spliced) > limit) else spliced
+                            best_src = f"{best_src}+{p.name}"
+                            best_last = _bars_last_date(best)
+            elif len(best) >= target_min and best_last < exp_iso:
+                extra_fresh_probes += 1
+
+            if len(best) >= target_min and (best_last >= exp_iso or extra_fresh_probes >= 2):
+                break
         self._last_daily_attempts = attempts
         return best, best_src
 
@@ -376,8 +478,12 @@ class DataProviderManager:
         span_days = (end_date - start_date).days if (start_date and end_date) else 30
         rkey = "bars_5m_deep" if span_days > 45 else "bars_5m_recent"
         cands = self._ordered_candidates("bars_5m", mkt, mode=mode, route_key_override=rkey, exclude=exclude)
+        exp_iso = _expected_latest_date(end_date, mkt, ac).isoformat()
+        target_min = 20
         best: list[UnifiedBar] = []
         best_src = ""
+        best_last = ""
+        extra_fresh_probes = 0
         for p in cands:
             kw = {"adj": adj} if (adj and getattr(p, "native_adj", False)) else {}
             if interval:
@@ -385,11 +491,36 @@ class DataProviderManager:
             rows, _err = self._exec_with_breaker(
                 p, p.fetch_5m_bars, sym, start_date, end_date, limit=limit, **kw
             )
-            if isinstance(rows, list) and len(rows) > len(best):
-                best = rows
-                best_src = p.name
-                if len(best) >= 20:
-                    break
+            got = len(rows) if isinstance(rows, list) else 0
+            r_last = _bars_last_date(rows) if got > 0 else ""
+            if isinstance(rows, list) and got > 0:
+                if not best:
+                    best, best_src, best_last = rows, p.name, r_last
+                elif len(best) >= target_min and best_last < exp_iso:
+                    extra_fresh_probes += 1
+                    if r_last > best_last:
+                        if got >= target_min and got >= int(len(best) * 0.85):
+                            best, best_src, best_last = rows, p.name, r_last
+                        else:
+                            spliced = _splice_newer_tail(best, rows)
+                            if spliced:
+                                best = spliced[-limit:] if (limit and len(spliced) > limit) else spliced
+                                best_src = f"{best_src}+{p.name}"
+                                best_last = _bars_last_date(best)
+                else:
+                    if (r_last > best_last and got >= target_min) or (got > len(best) and r_last >= best_last):
+                        best, best_src, best_last = rows, p.name, r_last
+                    elif r_last > best_last:
+                        spliced = _splice_newer_tail(best, rows)
+                        if spliced:
+                            best = spliced[-limit:] if (limit and len(spliced) > limit) else spliced
+                            best_src = f"{best_src}+{p.name}"
+                            best_last = _bars_last_date(best)
+            elif len(best) >= target_min and best_last < exp_iso:
+                extra_fresh_probes += 1
+
+            if len(best) >= target_min and (best_last >= exp_iso or extra_fresh_probes >= 2):
+                break
         return best, best_src
 
     def fetch_realtime_quotes(
@@ -778,18 +909,24 @@ class DataHub:
                                     if len(iso) == 16:
                                         iso += ":00"
                                     last_dt = datetime.datetime.fromisoformat(iso).replace(tzinfo=now_loc.tzinfo)
-                                    fresh = (now_loc - last_dt).total_seconds() <= 900.0
+                                    max_age_sec = {"5m": 60.0, "15m": 120.0, "30m": 180.0, "60m": 240.0}.get(iv, 120.0)
+                                    fresh = (now_loc - last_dt).total_seconds() <= max_age_sec
                                 else:
                                     last_date = datetime.date.fromisoformat(last_d)
-                                    wd = today_loc.weekday()
                                     if ac == "CRYPTO":
-                                        fresh = last_date >= today_loc
-                                    elif wd == 5:  # Saturday
-                                        fresh = last_date >= (today_loc - datetime.timedelta(days=1))
-                                    elif wd == 6 and ac not in ("COMMODITY", "FX"):  # Sunday (non-24h)
-                                        fresh = last_date >= (today_loc - datetime.timedelta(days=2))
+                                        fresh = False
+                                    elif mkt.startswith(("CN", "HK", "US")):
+                                        exp_s = _cal_expected_latest_session(today_loc, mkt, ac)
+                                        closed_today = _cal_has_session_closed_today(mkt, buffer_minutes=5)
+                                        fresh = (last_date >= exp_s) and closed_today
                                     else:
-                                        fresh = last_date >= today_loc
+                                        wd = today_loc.weekday()
+                                        if wd == 5:
+                                            fresh = last_date >= (today_loc - datetime.timedelta(days=1))
+                                        elif wd == 6 and ac not in ("COMMODITY", "FX"):
+                                            fresh = last_date >= (today_loc - datetime.timedelta(days=2))
+                                        else:
+                                            fresh = False
                             except ValueError:
                                 fresh = False
                         # Only short-circuit when local history is deep enough for the requested window.

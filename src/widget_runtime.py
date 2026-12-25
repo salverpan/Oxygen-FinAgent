@@ -474,7 +474,7 @@ def _validate_ast(code: str) -> None:
             if node.id in FORBIDDEN_NAMES:
                 raise ValueError(f"安全限制：禁止调用 {node.id}")
     if not has_build:
-        raise ValueError("活数据脚本必须定义 def build(ctx, params): 并返回 ECharts option 或 Lightweight Charts 金融数据字典")
+        raise ValueError("活数据脚本必须定义 def build(ctx, params): 并返回 ECharts option 字典")
 
 
 _SAFE_BUILTINS = {
@@ -536,215 +536,12 @@ def get_widget_run_lock(widget_id: str) -> threading.Lock:
         return lk
 
 
-def _is_lightweight_payload(raw: dict, engine_hint: str = "") -> bool:
-    if not isinstance(raw, dict):
-        return False
-    hint = str(engine_hint or "").strip().lower()
-    declared = str(raw.get("__engine") or raw.get("engine") or "").strip().lower()
-    if declared in ("lightweight", "lwc", "kline"):
-        return True
-    if hint in ("lightweight", "lwc", "kline") and not raw.get("series"):
-        return True
-    if isinstance(raw.get("bars"), list) and not raw.get("series"):
-        return True
-    return False
-
-
-def _norm_lw_time(t_raw):
-    if isinstance(t_raw, (int, float)) and not isinstance(t_raw, bool):
-        return int(t_raw)
-    s = str(t_raw or "").strip()
-    if len(s) >= 10 and s[4:5] == "-" and s[7:8] == "-":
-        return s[:10]
-    return ""
-
-
-def _norm_lw_num(v):
-    if v is None or isinstance(v, bool):
-        return None
-    try:
-        f = float(v)
-        if math.isfinite(f):
-            return round(f, 6)
-    except (TypeError, ValueError):
-        pass
-    return None
-
-
-def _normalize_lightweight_spec(raw: dict) -> dict:
-    raw_bars = raw.get("bars")
-    if not isinstance(raw_bars, list) or not raw_bars:
-        raise ValueError("Lightweight 活图必须返回非空的 bars 数组（每项含 time 与 open/high/low/close 或 value）")
-
-    bars: list[dict] = []
-    has_ohlc = False
-    has_vol = False
-    for b in raw_bars[:2000]:
-        if not isinstance(b, dict):
-            continue
-        t = _norm_lw_time(b.get("time") or b.get("date") or b.get("trade_date"))
-        if not t:
-            continue
-        cl = _norm_lw_num(b.get("close") if b.get("close") is not None else b.get("value"))
-        if cl is None:
-            continue
-        op = _norm_lw_num(b.get("open"))
-        hi = _norm_lw_num(b.get("high"))
-        lo = _norm_lw_num(b.get("low"))
-        vol = _norm_lw_num(b.get("volume"))
-        if op is not None and hi is not None and lo is not None:
-            has_ohlc = True
-            item = {"time": t, "open": op, "high": hi, "low": lo, "close": cl}
-        else:
-            item = {"time": t, "open": cl, "high": cl, "low": cl, "close": cl, "value": cl}
-        if vol is not None and vol > 0:
-            has_vol = True
-            item["volume"] = vol
-        else:
-            item["volume"] = 0.0
-        bars.append(item)
-
-    if not bars:
-        raise ValueError("Lightweight 活图 bars 中没有有效的时序数据（需含 time: YYYY-MM-DD 与数值）")
-
-    chart_type = str(raw.get("chartType") or raw.get("chart_type") or ("candlestick" if has_ohlc else "area")).strip().lower()
-    if chart_type not in ("candlestick", "area", "line", "baseline"):
-        chart_type = "candlestick" if has_ohlc else "area"
-
-    def _clean_pts(pts_raw):
-        out_p: list[dict] = []
-        if not isinstance(pts_raw, list):
-            return out_p
-        for p in pts_raw[:2000]:
-            if not isinstance(p, dict):
-                continue
-            t = _norm_lw_time(p.get("time") or p.get("date"))
-            v = _norm_lw_num(p.get("value"))
-            if not t or v is None:
-                continue
-            row = {"time": t, "value": v}
-            if isinstance(p.get("color"), str) and p["color"].strip():
-                row["color"] = p["color"].strip()[:32]
-            out_p.append(row)
-        return out_p
-
-    overlays: list[dict] = []
-    for ov in (raw.get("overlays") or [])[:8]:
-        if not isinstance(ov, dict):
-            continue
-        pts = _clean_pts(ov.get("data"))
-        if not pts:
-            continue
-        overlays.append({
-            "name": str(ov.get("name") or f"指标{len(overlays)+1}").strip()[:24],
-            "kind": str(ov.get("kind") or "line").strip().lower() if str(ov.get("kind") or "line").strip().lower() in ("line", "area") else "line",
-            "color": str(ov.get("color") or "#007aff").strip()[:32],
-            "lineWidth": max(1.0, min(4.0, _norm_lw_num(ov.get("lineWidth") or ov.get("width")) or 1.4)),
-            "lineStyle": str(ov.get("lineStyle") or "solid").strip().lower() if str(ov.get("lineStyle") or "solid").strip().lower() in ("solid", "dashed", "dotted") else "solid",
-            "data": pts,
-        })
-
-    markers: list[dict] = []
-    for mk in (raw.get("markers") or [])[:120]:
-        if not isinstance(mk, dict):
-            continue
-        t = _norm_lw_time(mk.get("time") or mk.get("date"))
-        if not t:
-            continue
-        pos = str(mk.get("position") or "belowBar").strip()
-        if pos not in ("aboveBar", "belowBar", "inBar"):
-            pos = "belowBar"
-        shape = str(mk.get("shape") or ("arrowUp" if pos == "belowBar" else "arrowDown")).strip()
-        if shape not in ("arrowUp", "arrowDown", "circle", "square"):
-            shape = "circle"
-        markers.append({
-            "time": t,
-            "position": pos,
-            "shape": shape,
-            "color": str(mk.get("color") or ("#10b981" if shape == "arrowUp" else "#ef4444")).strip()[:32],
-            "text": str(mk.get("text") or "").strip()[:16],
-        })
-
-    subpanes: list[dict] = []
-    for sp in (raw.get("subpanes") or [])[:3]:
-        if not isinstance(sp, dict):
-            continue
-        sp_series: list[dict] = []
-        if isinstance(sp.get("series"), list) and sp["series"]:
-            for ss in sp["series"][:4]:
-                if not isinstance(ss, dict):
-                    continue
-                pts = _clean_pts(ss.get("data"))
-                if not pts:
-                    continue
-                sk = str(ss.get("kind") or "line").strip().lower()
-                sp_series.append({
-                    "name": str(ss.get("name") or "").strip()[:20],
-                    "kind": "bar" if sk in ("bar", "histogram") else "line",
-                    "color": str(ss.get("color") or "#8b5cf6").strip()[:32],
-                    "data": pts,
-                })
-        else:
-            pts = _clean_pts(sp.get("data"))
-            if pts:
-                sk = str(sp.get("kind") or "line").strip().lower()
-                sp_series.append({
-                    "name": str(sp.get("name") or "").strip()[:20],
-                    "kind": "bar" if sk in ("bar", "histogram") else "line",
-                    "color": str(sp.get("color") or "#8b5cf6").strip()[:32],
-                    "data": pts,
-                })
-        if not sp_series:
-            continue
-        levels = [v for v in (_norm_lw_num(x) for x in (sp.get("levels") or [])[:4]) if v is not None]
-        subpanes.append({
-            "name": str(sp.get("name") or f"副图{len(subpanes)+1}").strip()[:24],
-            "series": sp_series,
-            "levels": levels,
-        })
-
-    price_lines: list[dict] = []
-    for pl in (raw.get("priceLines") or raw.get("price_lines") or [])[:8]:
-        if not isinstance(pl, dict):
-            continue
-        pr = _norm_lw_num(pl.get("price"))
-        if pr is None:
-            continue
-        price_lines.append({
-            "price": pr,
-            "color": str(pl.get("color") or "#f43f5e").strip()[:32],
-            "label": str(pl.get("label") or pl.get("title") or "").strip()[:16],
-            "lineStyle": str(pl.get("lineStyle") or "dashed").strip().lower() if str(pl.get("lineStyle") or "dashed").strip().lower() in ("solid", "dashed", "dotted") else "dashed",
-        })
-
-    show_vol = raw.get("showVolume")
-    if show_vol is None:
-        show_vol = raw.get("volume")
-    if show_vol is None:
-        show_vol = bool(has_vol and len(subpanes) == 0)
-
-    return {
-        "__engine": "lightweight",
-        "chartType": chart_type,
-        "secid": str(raw.get("secid") or "").strip()[:40],
-        "interval": str(raw.get("interval") or "1d").strip()[:10] or "1d",
-        "name": str(raw.get("name") or raw.get("symbol") or "").strip()[:40],
-        "showVolume": bool(show_vol and has_vol),
-        "bars": bars,
-        "overlays": overlays,
-        "markers": markers,
-        "subpanes": subpanes,
-        "priceLines": price_lines,
-    }
-
-
 def execute_widget_code(
     code: str,
     params: dict | None,
     ctx: WidgetContext,
     *,
     timeout: float = 18.0,
-    engine: str = "",
 ) -> dict:
     src = str(code or "").strip()
     if not src:
@@ -786,27 +583,12 @@ def execute_widget_code(
         return {"ok": False, "error": f"脚本执行失败：{type(e).__name__}: {e}"}
 
     if not isinstance(raw_opt, dict):
-        return {"ok": False, "error": "build(ctx, params) 必须返回字典（ECharts option 或 Lightweight Charts 金融数据）"}
-
-    if _is_lightweight_payload(raw_opt, engine_hint=engine):
-        try:
-            clean_opt = _normalize_lightweight_spec(raw_opt)
-        except ValueError as e:
-            return {"ok": False, "error": str(e)}
-        elapsed_ms = int((time.time() - t0) * 1000)
-        return {
-            "ok": True,
-            "engine": "lightweight",
-            "option": clean_opt,
-            "ran_at": int(time.time()),
-            "elapsed_ms": elapsed_ms,
-            "error": "",
-        }
+        return {"ok": False, "error": "build(ctx, params) 必须返回字典（ECharts option）"}
 
     if not raw_opt.get("series"):
         return {
             "ok": False,
-            "error": "build(ctx, params) 必须返回包含 series 的 ECharts option，或包含 bars 的 Lightweight Charts 数据字典",
+            "error": "build(ctx, params) 必须返回包含 series 的 ECharts option",
         }
 
     import widget_tool as widget_mod

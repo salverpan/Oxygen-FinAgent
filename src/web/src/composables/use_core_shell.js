@@ -1,9 +1,6 @@
 import { ref, watch, computed, nextTick, reactive, onMounted, onBeforeUnmount } from 'vue/dist/vue.esm-bundler.js'
 import { clampTempo, syncMotionCssVars } from '../motion_kit.js'
 import { i18nStore, L, isEn, newsTitle, newsSummary, newsContent, entityName, geoTitle, geoOutcome, geoTopOutcome, translateTextToEn } from '../i18n.js'
-import zhCN from 'ant-design-vue/es/locale/zh_CN'
-import enUS from 'ant-design-vue/es/locale/en_US'
-import { theme as antdTheme } from 'ant-design-vue'
 import { ICO, EFFORTS, CHAT_ASCII, DOC_TYPE_SPECS, INGEST_ACCEPT } from '../core/constants.js'
 import { api } from '../core/api.js'
 import { auiMessage as message } from '../aui_components.js'
@@ -56,8 +53,6 @@ export function useCoreShell(ctx) {
   const tradingViewAlive = ref(true)
 
   const catalogViewMode = ref('files') // 'files' | 'search'
-
-  const antdLocale = computed(() => (i18nStore.lang === 'zh' ? zhCN : enUS))
 
   function openDashboardMarketsPage() {
     dashMarketsMode.value = true
@@ -179,35 +174,7 @@ export function useCoreShell(ctx) {
 
   const stats = reactive({ docs: 0, chunks: 0, built_at: '', llm: false, rebuilding: false })
 
-  const theme = computed(() => {
-    const dark = ctx.cfg.ui_theme === 'dark'
-    return {
-      algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
-      token: dark ? {
-        colorPrimary: '#5a89d1',
-        colorText: '#ededed',
-        colorTextSecondary: '#8f8f96',
-        colorBorder: '#2a2a2e',
-        colorBgContainer: '#19191b',
-        colorBgLayout: '#141415',
-        borderRadius: 8,
-        fontFamily: '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", Inter, sans-serif',
-        controlHeight: 36,
-        controlHeightLG: 40,
-      } : {
-        colorPrimary: '#4273bd',
-        colorText: '#171717',
-        colorTextSecondary: '#66666d',
-        colorBorder: '#e5e5e7',
-        colorBgContainer: '#ffffff',
-        colorBgLayout: '#fafafa',
-        borderRadius: 8,
-        fontFamily: '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", Inter, sans-serif',
-        controlHeight: 36,
-        controlHeightLG: 40,
-      },
-    }
-  })
+  const theme = computed(() => ({ dark: ctx.cfg.ui_theme === 'dark' }))
 
   const navs = computed(() => {
     const list = [
@@ -605,11 +572,9 @@ export function useCoreShell(ctx) {
     resetAllShortcuts,
     onAskKeydown,
     onSearchKeydown,
-    antdLocale,
     openDashboardMarketsPage,
     uiTempo,
     quantSyncStore,
-    zhCN,
     ICO,
     EFFORTS,
     chatAscii: CHAT_ASCII,

@@ -1,8 +1,6 @@
 import { createApp, provide, defineAsyncComponent } from 'vue/dist/vue.esm-bundler.js'
-import {
-  Alert, AutoComplete, Button, Checkbox, ConfigProvider, Dropdown, Form,
-  Input, InputNumber, Modal, Progress, Radio, Select, Spin, Switch, Table, Tag, Upload,
-} from 'ant-design-vue'
+import { registerShadcnUi } from './components/ui/index.js'
+import { registerAiElements } from './components/ai-elements/index.js'
 import {
   SymbolPicker, O2Echarts, QuantWidget, WidgetConfigDrawer, LazyChatVisual, WidgetGalleryModal,
 } from './widgets_hub.js'
@@ -66,8 +64,7 @@ const App = {
   template: `
 <animate-ui-provider :tempo="uiTempo">
 <reduced-motion-config>
-<aui-tooltip-provider :open-delay="220" :close-delay="260">
-<a-config-provider :theme="theme" :locale="antdLocale">
+<ui-tooltip-provider :delay-duration="220" :skip-delay-duration="200">
 <div class="shell" :class="cfg.ui_density ? ('density-' + cfg.ui_density) : 'density-default'">
   <app-shell-nav />
   <div class="main">
@@ -93,10 +90,10 @@ const App = {
   <docs-modals />
   <dashboard-modals />
 </div>
-</a-config-provider>
 <aui-toaster />
 <aui-undo-toaster />
-</aui-tooltip-provider>
+<ui-confirm-host />
+</ui-tooltip-provider>
 </reduced-motion-config>
 </animate-ui-provider>
 `,
@@ -126,11 +123,9 @@ if (typeof window !== 'undefined') {
   })
 }
 
-// Tree-shaken Ant Design Vue registration (only the 18 component modules actually used)
-;[
-  Alert, AutoComplete, Button, Checkbox, ConfigProvider, Dropdown, Form,
-  Input, InputNumber, Modal, Progress, Radio, Select, Spin, Switch, Table, Tag, Upload,
-].forEach((comp) => app.use(comp))
+// Register shadcn-vue UI & AI Elements components
+registerShadcnUi(app)
+registerAiElements(app)
 
 // Animate UI primitives & native components
 app.component('animate-ui-provider', AnimateUIProvider)

@@ -284,9 +284,10 @@ export const FactorLabView = {
                 :class="['clickable', !useCustomExpr && selectedFactorId === row.id ? 'on' : '']"
                 @click="$emit('select-factor', row)">
               <td @click.stop>
-                <input type="checkbox" class="bt-chk"
-                       :checked="factorBasket.includes(row.id)"
-                       @change="$emit('toggle-basket', row.id)" />
+                <ui-checkbox
+                  :checked="factorBasket.includes(row.id)"
+                  @change="$emit('toggle-basket', row.id)"
+                />
               </td>
               <td>
                 <div style="font-weight:500">{{ row.name }}</div>
@@ -370,9 +371,9 @@ export const FactorLabView = {
           </div>
 
           <div class="bt-th-actions">
-            <a-select v-model:value="evalForm.universe" size="small" style="width:138px" @change="$emit('run-eval')">
-              <a-select-option v-for="u in universeOptions" :key="u.value" :value="u.value">{{ u.label }}</a-select-option>
-            </a-select>
+            <ui-select v-model:value="evalForm.universe" size="small" style="width:138px" @change="$emit('run-eval')">
+              <ui-select-option v-for="u in universeOptions" :key="u.value" :value="u.value">{{ u.label }}</ui-select-option>
+            </ui-select>
             <div class="bt-seg">
               <button type="button" :class="['bt-seg-btn', evalForm.quantiles === 5 ? 'on' : '']"
                       @click="evalForm.quantiles = 5; $emit('run-eval')">{{ L('5-Quantile', '5层') }}</button>

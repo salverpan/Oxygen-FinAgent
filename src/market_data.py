@@ -4,6 +4,7 @@ import concurrent.futures
 import contextlib
 import datetime
 import json
+import math
 import os
 import re
 import sqlite3
@@ -17,6 +18,7 @@ from collections import OrderedDict
 
 import providers as prov_mod
 import unified_db as udb_mod
+import news_attribution as attr_mod
 from data_hub import (
     DataHub,
     DataProviderManager,
@@ -425,6 +427,354 @@ _MACRO_KEYWORDS_BY_SECID: dict[str, list[str]] = {
     "1.511090": ["国债", "债市", "收益率", "央行", "降准", "降息"],
 }
 _MACRO_KEYWORDS_BY_SECID_LOWER = {k.lower(): v for k, v in _MACRO_KEYWORDS_BY_SECID.items()}
+
+# Canonical macro asset bucket per exact secid (mirrors news.ASSET_BUCKETS; FX pairs encode BASE/QUOTE polarity).
+_MACRO_BUCKET_BY_SECID: dict[str, str] = {
+    "1.000001": "CN_EQ", "0.399001": "CN_EQ", "0.399300": "CN_EQ", "0.399006": "CN_EQ", "1.510300": "CN_EQ",
+    "100.hsi": "HK_EQ", "124.hstech": "HK_EQ",
+    "100.spx": "US_EQ", "100.ndx": "US_EQ", "100.djia": "US_EQ", "107.spy": "US_EQ", "105.qqq": "US_EQ",
+    "100.n225": "JP_EQ",
+    "100.ftse": "EU_EQ", "100.gdaxi": "EU_EQ",
+    "100.udi": "USD",
+    "133.usdcnh": "FX:USD/CNH",
+    "cbr.usdrub": "FX:USD/RUB", "cbr.cnyrub": "FX:CNH/RUB", "cbr.eurrub": "FX:EUR/RUB",
+    "119.eurusd": "FX:EUR/USD", "119.usdjpy": "FX:USD/JPY", "119.gbpusd": "FX:GBP/USD",
+    "101.gc00y": "GOLD", "107.gld": "GOLD",
+    "101.si00y": "SILVER",
+    "102.cl00y": "OIL", "112.b00y": "OIL",
+    "101.hg00y": "COPPER",
+    "102.ng00y": "NATGAS",
+    "105.tlt": "US_BOND", "1.511090": "CN_BOND",
+    "cg.bitcoin": "CRYPTO", "cg.ethereum": "CRYPTO", "cg.solana": "CRYPTO",
+    "cg.binancecoin": "CRYPTO", "cg.ripple": "CRYPTO", "cg.dogecoin": "CRYPTO",
+    "cg.chainlink": "CRYPTO", "cg.cardano": "CRYPTO",
+}
+
+_IMPACT_WEIGHTS: dict[int, float] = {0: 0.2, 1: 0.25, 2: 0.5, 3: 1.0, 4: 2.5, 5: 5.0}
+_TIER_WEIGHTS: dict[int, float] = {1: 1.0, 2: 0.8, 3: 0.6}
+_HORIZON_HOURS_BY_EVENT: dict[str, int] = {
+    "geopolitics": 180,
+    "central_bank": 240,
+    "tariffs": 192,
+    "sanctions": 192,
+    "earnings": 96,
+    "guidance": 96,
+    "ma": 96,
+    "regulation": 96,
+    "capital": 72,
+    "product": 72,
+    "partnership": 72,
+    "management": 72,
+    "legal": 72,
+    "macro": 36,
+    "rating": 24,
+    "accident": 24,
+    "other": 24,
+}
+
+_RE_DEESCALATE = re.compile(
+    r"(?:停火|和谈|和平协议|达成协议|局势缓和|撤军|恢复通航|解除封锁|ceasefire|truce|peace\s+deal|de-?escalat|reopen\s+strait)",
+    re.IGNORECASE,
+)
+
+_RE_REVERSAL_HINT = re.compile(
+    r"(?:停火|和谈|和平协议|恢复通航|解除封锁|解除制裁|撤销关税|关税豁免|意外降息|意外加息|转鸽|转鹰|突然|逆转|由盈转亏|大幅下修|大幅上调|"
+    r"ceasefire|truce|peace\s+deal|reopen\s+strait|lift\s+sanctions?|tariff\s+exempt|unexpected(?:ly)?|pivot|reversal)",
+    re.IGNORECASE,
+)
+
+# Economic-mechanism fallback patterns for historical macro items without LLM `asset_impacts_json`.
+_MACRO_MECH_RULES: dict[str, tuple[re.Pattern, re.Pattern]] = {
+    "OIL": (
+        re.compile(
+            r"(?:触雷|遇袭|袭击|爆炸|封锁|停航|断供|减产|限产|制裁|伊朗战争|中东战争|空袭|导弹|霍尔木兹|红海|"
+            r"油轮.{0,12}(?:袭|雷|炸|扣|火|沉)|失去.{0,12}石油.{0,6}掌控|库存.{0,8}(?:下降|骤降|减少|低于预期)|"
+            r"油价.{0,6}(?:大涨|暴涨|飙升|拉升|走强|涨超)|"
+            r"supply\s+disruption|naval\s+mines?|tanker.{0,20}(?:hit|mine|attack|seiz|fire)|blockade|"
+            r"output\s+cut|production\s+cut|inventory\s+draw|iran\s+war|loses\s+its\s+grip\s+on\s+oil|"
+            r"oil.{0,16}(?:surges?|jumps?|rallies|spikes?))",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:增产|扩产|恢复出口|复产|库存.{0,8}(?:大增|飙升|累库|高于预期|超预期)|供应过剩|需求疲软|需求放缓|"
+            r"油价.{0,6}(?:大跌|暴跌|重挫|跳水|跌超)|"
+            r"output\s+hike|increase\s+output|raise\s+output|boost\s+production|oversupply|glut|"
+            r"inventory\s+build|demand\s+slump|oil.{0,16}(?:plunges?|tumbles?|slumps?|drops?))",
+            re.IGNORECASE,
+        ),
+    ),
+    "NATGAS": (
+        re.compile(
+            r"(?:断供|停气|停产|封锁|袭击|爆炸|寒潮|库存.{0,8}(?:下降|骤降|减少)|大涨|暴涨|飙升|"
+            r"supply\s+disruption|pipeline.{0,16}(?:attack|outage|halt)|storage\s+draw|surges?|spikes?)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:复产|增产|暖冬|库存.{0,8}(?:大增|累库|超预期)|需求疲软|大跌|暴跌|重挫|"
+            r"oversupply|storage\s+build|mild\s+weather|plunges?|slumps?)",
+            re.IGNORECASE,
+        ),
+    ),
+    "GOLD": (
+        re.compile(
+            r"(?:战争|空袭|袭击|触雷|导弹|冲突升级|避险|降息|鸽派|宽松|央行购金|增持黄金|滞胀|"
+            r"金价.{0,6}(?:大涨|暴涨|飙升|创新高|拉升)|"
+            r"safe[- ]?haven|rate\s+cut|dovish|central\s+bank.{0,16}gold|iran\s+war|missile|naval\s+mines?|"
+            r"gold.{0,16}(?:surges?|rallies|record\s+high))",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:加息|鹰派|缩表|实际利率.{0,8}(?:飙升|上升|走高)|金价.{0,6}(?:大跌|暴跌|重挫|跳水)|"
+            r"rate\s+hike|hawkish|higher\s+for\s+longer|gold.{0,16}(?:plunges?|tumbles?|slumps?))",
+            re.IGNORECASE,
+        ),
+    ),
+    "SILVER": (
+        re.compile(
+            r"(?:避险|降息|鸽派|宽松|战争|冲突升级|白银.{0,6}(?:大涨|暴涨|飙升)|safe[- ]?haven|rate\s+cut|dovish|surges?|rallies)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:加息|鹰派|缩表|衰退|白银.{0,6}(?:大跌|暴跌|重挫)|rate\s+hike|hawkish|recession|plunges?|tumbles?)",
+            re.IGNORECASE,
+        ),
+    ),
+    "COPPER": (
+        re.compile(
+            r"(?:刺激|降准|降息|复苏|超预期|矿山罢工|停产|供应短缺|铜价.{0,6}(?:大涨|暴涨|飙升)|"
+            r"stimulus|rate\s+cut|mine\s+strike|supply\s+deficit|surges?|rallies)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:衰退|关税|需求疲软|累库|库存大增|铜价.{0,6}(?:大跌|暴跌|重挫)|"
+            r"recession|tariff|demand\s+slump|inventory\s+build|plunges?|tumbles?)",
+            re.IGNORECASE,
+        ),
+    ),
+    "US_BOND": (
+        re.compile(
+            r"(?:降息|鸽派|宽松|避险|买债|收益率.{0,8}(?:下行|下跌|回落|走低)|"
+            r"rate\s+cut|dovish|safe[- ]?haven|yields?\s+(?:fall|drop|slip|slide))",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:加息|鹰派|缩表|通胀.{0,8}(?:超预期|反弹|升温|顽固)|收益率.{0,8}(?:飙升|跳升|大涨|走高)|"
+            r"rate\s+hike|hawkish|hot\s+(?:cpi|inflation)|yields?\s+(?:surge|jump|rise|climb))",
+            re.IGNORECASE,
+        ),
+    ),
+    "CN_BOND": (
+        re.compile(
+            r"(?:降息|降准|宽松|鸽派|MLF.{0,6}下调|LPR.{0,6}下调|收益率.{0,8}(?:下行|下跌|走低)|rate\s+cut|rrr\s+cut)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:加息|收紧|鹰派|通胀.{0,8}(?:超预期|升温)|收益率.{0,8}(?:飙升|跳升|走高)|rate\s+hike|tightening)",
+            re.IGNORECASE,
+        ),
+    ),
+    "USD": (
+        re.compile(
+            r"(?:美联储.{0,12}(?:加息|鹰派|维持高利率|推迟降息)|非农.{0,8}超预期|通胀.{0,8}(?:超预期|反弹)|"
+            r"美元.{0,6}(?:走强|飙升|大涨)|fed.{0,16}(?:hike|hawkish)|hot\s+(?:cpi|payroll)|dollar\s+(?:surges?|rallies))",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:美联储.{0,12}(?:降息|鸽派|宽松)|非农.{0,8}不及预期|美元.{0,6}(?:走弱|大跌|暴跌|承压)|"
+            r"fed.{0,16}(?:cut|dovish)|weak\s+payroll|dollar\s+(?:falls?|drops?|slumps?))",
+            re.IGNORECASE,
+        ),
+    ),
+    "CNH": (
+        re.compile(
+            r"(?:人民币.{0,6}(?:升值|走强|大涨|拉升)|中间价.{0,8}调升|外汇.{0,6}干预支撑|yuan\s+(?:rallies|strengthens))",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:人民币.{0,6}(?:贬值|走弱|大跌|承压)|关税.{0,10}中国|降息|降准|yuan\s+(?:falls?|weakens)|china\s+tariff)",
+            re.IGNORECASE,
+        ),
+    ),
+    "EUR": (
+        re.compile(r"(?:欧央行|欧洲央行|ECB).{0,12}(?:加息|鹰派|hike|hawkish)|欧元.{0,6}(?:走强|大涨)", re.IGNORECASE),
+        re.compile(r"(?:欧央行|欧洲央行|ECB).{0,12}(?:降息|鸽派|cut|dovish)|欧元.{0,6}(?:走弱|大跌)", re.IGNORECASE),
+    ),
+    "JPY": (
+        re.compile(r"(?:日本央行|日央行|BOJ).{0,12}(?:加息|鹰派|收紧|hike|hawkish)|日元.{0,6}(?:升值|走强|大涨)|外汇干预", re.IGNORECASE),
+        re.compile(r"(?:日本央行|日央行|BOJ).{0,12}(?:鸽派|宽松|维持超低|dovish)|日元.{0,6}(?:贬值|走弱|大跌)", re.IGNORECASE),
+    ),
+    "GBP": (
+        re.compile(r"(?:英国央行|BOE).{0,12}(?:加息|鹰派|hike|hawkish)|英镑.{0,6}(?:走强|大涨)", re.IGNORECASE),
+        re.compile(r"(?:英国央行|BOE).{0,12}(?:降息|鸽派|cut|dovish)|英镑.{0,6}(?:走弱|大跌)", re.IGNORECASE),
+    ),
+    "RUB": (
+        re.compile(r"(?:俄央行.{0,12}(?:加息|鹰派)|卢布.{0,6}(?:升值|走强|大涨))", re.IGNORECASE),
+        re.compile(r"(?:制裁.{0,12}俄|俄央行.{0,12}(?:降息|鸽派)|卢布.{0,6}(?:贬值|走弱|大跌)|sanction.{0,16}russia)", re.IGNORECASE),
+    ),
+    "US_EQ": (
+        re.compile(
+            r"(?:降息|鸽派|宽松|超预期|回购|美股.{0,6}(?:大涨|暴涨|飙升|收涨|创新高)|"
+            r"rate\s+cut|dovish|beats?\s+estimates|buyback|s&p.{0,12}(?:rallies|surges?|record))",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:关税|制裁|加息|鹰派|战争升级|触雷|导弹|衰退|违约|美股.{0,6}(?:大跌|暴跌|重挫|跳水)|"
+            r"tariff|rate\s+hike|hawkish|recession|sell[- ]?off|plunges?|tumbles?)",
+            re.IGNORECASE,
+        ),
+    ),
+    "CN_EQ": (
+        re.compile(
+            r"(?:降准|降息|刺激|稳增长|利好|回购|增持|北向.{0,6}净流入|A股.{0,6}(?:大涨|拉升|走强|翻红)|"
+            r"stimulus|rrr\s+cut|rate\s+cut|buyback)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:关税|制裁|战争升级|北向.{0,6}净流出|A股.{0,6}(?:大跌|暴跌|重挫|跳水)|衰退|"
+            r"tariff|sanction|recession|sell[- ]?off|plunges?)",
+            re.IGNORECASE,
+        ),
+    ),
+    "HK_EQ": (
+        re.compile(
+            r"(?:降准|降息|刺激|南向.{0,6}净流入|回购|超预期|港股.{0,6}(?:大涨|飙升|拉升)|stimulus|rate\s+cut|buyback)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:关税|制裁|加息|南向.{0,6}净流出|港股.{0,6}(?:大跌|暴跌|重挫)|tariff|sanction|rate\s+hike|sell[- ]?off)",
+            re.IGNORECASE,
+        ),
+    ),
+    "EU_EQ": (
+        re.compile(r"(?:降息|鸽派|刺激|超预期|欧股.{0,6}(?:大涨|走强)|rate\s+cut|stimulus|rallies)", re.IGNORECASE),
+        re.compile(r"(?:关税|制裁|加息|战争|衰退|欧股.{0,6}(?:大跌|重挫)|tariff|sanction|recession|sell[- ]?off)", re.IGNORECASE),
+    ),
+    "JP_EQ": (
+        re.compile(r"(?:宽松|刺激|超预期|日股.{0,6}(?:大涨|飙升|创新高)|stimulus|rallies)", re.IGNORECASE),
+        re.compile(r"(?:日本央行.{0,10}加息|关税|衰退|日股.{0,6}(?:大跌|暴跌|重挫)|boj.{0,10}hike|tariff|sell[- ]?off)", re.IGNORECASE),
+    ),
+    "CRYPTO": (
+        re.compile(
+            r"(?:ETF.{0,10}(?:批|通过|净流入|流入)|降息|宽松|增持|比特币.{0,6}(?:大涨|暴涨|飙升|突破)|"
+            r"etf.{0,14}(?:approv|inflow)|rate\s+cut|surges?|rallies)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:SEC.{0,10}(?:起诉|罚|禁|拒)|黑客|被盗|挤兑|加息|鹰派|比特币.{0,6}(?:大跌|暴跌|重挫|跳水)|"
+            r"sec.{0,14}(?:sue|charge|reject)|hack|exploit|rate\s+hike|crashes?|plunges?)",
+            re.IGNORECASE,
+        ),
+    ),
+}
+
+
+def _parse_asset_impacts(raw) -> dict[str, str]:
+    if isinstance(raw, dict):
+        d = raw
+    elif isinstance(raw, str) and raw.strip().startswith("{"):
+        try:
+            d = json.loads(raw)
+        except Exception:
+            return {}
+    else:
+        return {}
+    out: dict[str, str] = {}
+    for k, v in d.items():
+        ku = str(k or "").strip().upper()
+        vl = str(v or "").strip().lower()
+        if not ku:
+            continue
+        if vl in ("+", "b", "bullish", "up", "1"):
+            out[ku] = "bullish"
+        elif vl in ("-", "s", "bearish", "down", "-1"):
+            out[ku] = "bearish"
+    return out
+
+
+def _dir_sign(sent: str) -> int:
+    if sent == "bullish":
+        return 1
+    if sent == "bearish":
+        return -1
+    return 0
+
+
+def _infer_single_bucket_mech(bucket: str, text: str) -> int:
+    """Return +1 (bullish), -1 (bearish), or 0 (neutral/mixed) from economic-mechanism rules."""
+    rules = _MACRO_MECH_RULES.get(bucket)
+    if not rules:
+        return 0
+    re_bull, re_bear = rules
+    deesc = bool(_RE_DEESCALATE.search(text))
+    # Explicit ceasefire / de-escalation flips conflict-driven commodities & equities cleanly
+    if deesc:
+        if bucket in ("OIL", "NATGAS", "GOLD", "SILVER"):
+            return -1
+        if bucket in ("US_EQ", "CN_EQ", "HK_EQ", "EU_EQ", "JP_EQ"):
+            return 1
+    has_b = bool(re_bull.search(text))
+    has_s = bool(re_bear.search(text))
+    if has_b and not has_s:
+        return 1
+    if has_s and not has_b:
+        return -1
+    return 0
+
+
+def _resolve_macro_asset_sentiment(
+    secid: str,
+    it: dict,
+) -> tuple[str, str]:
+    """Resolve asset-specific sentiment for a macro chart symbol.
+
+    Returns (sentiment, source) where source is one of:
+      'asset_llm' | 'mechanism' | 'legacy_tone' | 'neutral_guard'
+    """
+    bucket = _MACRO_BUCKET_BY_SECID.get(str(secid or "").strip().lower(), "")
+    af = _parse_asset_impacts(it.get("asset_impacts_json"))
+    raw_sent = str(it.get("sentiment") or "neutral").strip().lower()
+    if raw_sent not in ("bullish", "bearish"):
+        raw_sent = "neutral"
+
+    # 1) Primary: explicit LLM per-asset direction (`af`)
+    if bucket and af:
+        if bucket.startswith("FX:"):
+            base_c, quote_c = bucket[3:].split("/", 1)
+            net = _dir_sign(af.get(base_c, "")) - _dir_sign(af.get(quote_c, ""))
+            if net > 0:
+                return "bullish", "asset_llm"
+            if net < 0:
+                return "bearish", "asset_llm"
+        elif bucket in af:
+            return af[bucket], "asset_llm"
+
+    # 2) Secondary: economic-mechanism inference (fixes legacy 90k historical rows immediately)
+    text = f"{it.get('title_zh') or ''} {it.get('title_orig') or ''}"
+    if bucket:
+        if bucket.startswith("FX:"):
+            base_c, quote_c = bucket[3:].split("/", 1)
+            net = _infer_single_bucket_mech(base_c, text) - _infer_single_bucket_mech(quote_c, text)
+            if net > 0:
+                return "bullish", "mechanism"
+            if net < 0:
+                return "bearish", "mechanism"
+        else:
+            mech = _infer_single_bucket_mech(bucket, text)
+            if mech > 0:
+                return "bullish", "mechanism"
+            if mech < 0:
+                return "bearish", "mechanism"
+
+    # 3) Neutral guard: never leak biased legacy moral-tone 'bearish' onto commodities/FX/bonds or geopolitics
+    et = str(it.get("event_type") or "").strip().lower()
+    cl = int(it.get("conflict_level") if it.get("conflict_level") is not None else -1)
+    if bucket in ("OIL", "NATGAS", "GOLD", "SILVER", "COPPER", "US_BOND", "CN_BOND", "USD") or bucket.startswith("FX:"):
+        return "neutral", "neutral_guard"
+    if et in ("geopolitics", "accident", "sanctions", "tariffs", "macro", "central_bank") or cl >= 2:
+        return "neutral", "neutral_guard"
+    if raw_sent != "neutral":
+        return raw_sent, "legacy_tone"
+    return "neutral", "neutral_guard"
 
 # Strong company-entity aliases for auto-linking secid -> news entity.
 _SECID_ENTITY_ALIASES: dict[str, tuple[str, list[str]]] = {
@@ -1260,6 +1610,7 @@ class MarketManager:
         self.store = MarketStore(db_path)
         self.cfg = cfg
         self.news_mgr = news_mgr
+        self.bus = None
         self._meta_map: dict[str, dict] = {}
         self._cal_cache: dict[str, float] = {}
         self._cal_cache_at = 0.0
@@ -2560,6 +2911,11 @@ class MarketManager:
             with _EVENT_CAL_CACHE_LOCK:
                 self._cal_cache = {}
                 self._cal_cache_at = 0.0
+            try:
+                if self.news_mgr and getattr(self.news_mgr, "store", None):
+                    attr_mod.refresh_source_ic_calibration(self.store, self.news_mgr.store, days=days)
+            except Exception:
+                pass
             return {"ok": True, "benchmark": bench, "types": n_ins}
         except Exception as e:
             return {"ok": False, "error": str(e)}
@@ -2699,78 +3055,52 @@ class MarketManager:
         except Exception:
             irrelevant = set()
 
+        # Build rich security profile (handles STAR 50, sector ETFs, indices, stocks, commodities, FX)
+        profile = attr_mod.build_security_profile(secid, name)
         macro_kws_raw = _symbol_keywords(secid, name)
-        scope = "macro" if macro_kws_raw else "company"
-        rows: list[dict] = []
-        if scope == "macro":
-            kws = [k.lower() for k in macro_kws_raw if k and len(k.strip()) >= 2]
-            ckey = ("macro", tuple(kws), start_ts // 60, end_ts // 60)
-            now_tick = time.time()
-            rows = None
-            with _NEWS_MARKER_CACHE_LOCK:
-                hit = _NEWS_MARKER_ROWS_CACHE.get(ckey)
-                if hit and now_tick - hit[0] < 300.0:
-                    rows = hit[1]
-                elif hit:
-                    _NEWS_MARKER_ROWS_CACHE.pop(ckey, None)
-            if rows is None:
-                try:
-                    conds: list[str] = []
-                    params: list = [start_ts, end_ts]
-                    for k in kws:
-                        conds.append(
-                            "(instr(lower(IFNULL(title_zh,'')), ?) > 0"
-                            " OR instr(lower(IFNULL(title_orig,'')), ?) > 0"
-                            " OR instr(lower(IFNULL(entities_json,'')), ?) > 0)"
-                        )
-                        params.extend([k, k, k])
-                    where_kw = " OR ".join(conds)
-                    with store.con() as c:
-                        raw_rows = c.execute(
-                            f"""SELECT id, feed_name, lang, title_orig, title_zh, sentiment, impact,
-                                       published_at, event_type, entities_json
-                                FROM news_items
-                                WHERE IFNULL(is_canonical,1)=1 AND published_at >= ? AND published_at <= ?
-                                  AND ({where_kw})
-                                ORDER BY impact DESC, published_at DESC LIMIT 500""",
-                            params,
-                        ).fetchall()
-                    rows = [dict(r) for r in raw_rows]
-                    with _NEWS_MARKER_CACHE_LOCK:
-                        if len(_NEWS_MARKER_ROWS_CACHE) >= 128:
-                            for old_k in list(_NEWS_MARKER_ROWS_CACHE.keys())[:32]:
-                                _NEWS_MARKER_ROWS_CACHE.pop(old_k, None)
-                        _NEWS_MARKER_ROWS_CACHE[ckey] = (now_tick, rows)
-                except Exception:
-                    return [], []
-        else:
-            try:
-                ent_rows = store.get_security_entities(secid)
-            except Exception:
-                ent_rows = []
-            if not ent_rows:
-                ent_rows = self._auto_link_security_entities(secid, name)
-            eids = sorted({int(r["entity_id"]) for r in ent_rows if r.get("entity_id")})
-            if not eids:
-                return [], []
-            try:
-                ph = ",".join("?" for _ in eids)
-                with store.con() as c:
-                    raw_rows = c.execute(
-                        f"""SELECT DISTINCT ni.id, ni.feed_name, ni.lang, ni.title_orig, ni.title_zh,
-                                           ni.sentiment, ni.impact, ni.published_at, ni.event_type, ni.entities_json
-                            FROM news_item_entities nie JOIN news_items ni ON ni.id = nie.item_id
-                            WHERE nie.entity_id IN ({ph}) AND ni.is_canonical = 1
-                              AND ni.published_at >= ? AND ni.published_at <= ?
-                            ORDER BY ni.published_at DESC LIMIT 600""",
-                        [*eids, start_ts, end_ts],
-                    ).fetchall()
-                rows = [dict(r) for r in raw_rows]
-            except Exception:
-                return [], []
+        scope = "macro" if (macro_kws_raw or profile["asset_class"] in ("index", "etf", "commodity", "fx", "crypto")) else "company"
 
-        boost_map = self._event_boost_map() if (macro_kws_raw or rows) else {}
-        kws_match = [k.lower() for k in macro_kws_raw if k and len(k.strip()) >= 2]
+        try:
+            ent_rows = store.get_security_entities(secid)
+        except Exception:
+            ent_rows = []
+        if not ent_rows and profile["asset_class"] in ("stock", "index", "etf"):
+            ent_rows = self._auto_link_security_entities(secid, name)
+
+        # Build timestamp windows for anomaly bars (for Move-Driven attribution fallback)
+        anomaly_ts_windows: list[tuple[int, int]] = []
+        for k, bts in zip(bar_keys, bar_ts_list):
+            if k in anomaly_keys:
+                anomaly_ts_windows.append((bts - 86400, bts + 86400))
+
+        # Four-layer concentric retrieval: L0 Direct -> L1 Constituent -> L2 35-Topic -> CAUSAL -> MOVE
+        rows = attr_mod.fetch_concentric_candidates(
+            store,
+            secid=secid,
+            name=name,
+            profile=profile,
+            start_ts=start_ts,
+            end_ts=end_ts,
+            ent_rows=ent_rows,
+            legacy_macro_kws=macro_kws_raw,
+            anomaly_ts_windows=anomaly_ts_windows,
+        )
+
+        # Non-blocking on-demand ticker wire backfill when direct hits are sparse
+        l0_cnt = sum(1 for r in rows if r.get("_layer") == "L0")
+        if l0_cnt < 3 and profile["asset_class"] in ("stock", "etf", "index"):
+            def _on_wire_done(done_sid: str, added_cnt: int) -> None:
+                with _NEWS_MARKER_CACHE_LOCK:
+                    _NEWS_MARKER_ROWS_CACHE.clear()
+                if self.bus is not None:
+                    try:
+                        self.bus.publish("symbol_news_updated", {"secid": done_sid, "added": added_cnt})
+                    except Exception:
+                        pass
+            attr_mod.trigger_symbol_wire_async(store, secid, name=name, on_done=_on_wire_done, force=False)
+
+        boost_map = self._event_boost_map() if rows else {}
+        ev_ic_map, feed_ic_map = attr_mod.load_ic_weights(self.store.con)
 
         scored: list[tuple[int, dict, object]] = []
         for it in rows:
@@ -2780,17 +3110,14 @@ class MarketManager:
                 continue
             if iid in irrelevant:
                 continue
-            if scope == "macro":
-                blob = f"{it.get('title_zh') or ''} {it.get('title_orig') or ''} {it.get('entities_json') or ''}"
-                hits = _kw_hit_count(kws_match, blob)
-                if hits <= 0:
-                    continue
-                rel = 40 + min(30, (hits - 1) * 10)
-            else:
-                rel = 70
+            layer = str(it.get("_layer") or "L2")
+            layer_w = float(it.get("_layer_weight") or 0.6)
+            rel = int(round(36 + layer_w * 42))
             imp = int(it.get("impact") or 0)
             if imp >= 4:
                 rel += 12
+            elif imp >= 3:
+                rel += 5
             pub_ts = int(it.get("published_at") or 0)
             bk = _snap_bar_key(pub_ts)
             if bk is None:
@@ -2808,57 +3135,171 @@ class MarketManager:
         for rel, it, bk in scored:
             by_bar.setdefault(bk, []).append((rel, it))
 
-        def _ev_dict(rel, it, bk):
+        def _resolve_item_sent(it: dict) -> tuple[str, str]:
+            layer = str(it.get("_layer") or "")
+            # 1) Signed causal graph explicitly flips polarity for inversely exposed assets (e.g. Oil↑ -> Airlines↓)
+            c_sign = int(it.get("_causal_sign") or 0)
+            if layer == "CAUSAL" and c_sign != 0:
+                return ("bullish" if c_sign > 0 else "bearish"), "causal_graph"
+            # 2) Entity-level sentiment on direct match
+            es = str(it.get("entity_sentiment") or "").strip().lower()
+            if es in ("bullish", "bearish"):
+                return es, "entity"
+            # 3) Explicit macro asset bucket rules (existing LLM asset_impacts_json + mechanism)
+            if macro_kws_raw:
+                ms, msrc = _resolve_macro_asset_sentiment(secid, it)
+                if ms in ("bullish", "bearish") or msrc in ("asset_llm", "mechanism"):
+                    return ms, msrc
+            # 4) Item-level sentiment (with geopolitical moral-tone guard)
+            raw_s = str(it.get("sentiment") or "neutral").strip().lower()
+            if raw_s in ("bullish", "bearish"):
+                et_l = str(it.get("event_type") or "").strip().lower()
+                if et_l == "geopolitics" and c_sign == 0:
+                    return "neutral", "neutral_guard"
+                return raw_s, "topic_tone" if layer in ("L1", "L2") else "legacy_tone"
+            return "neutral", "neutral_guard"
+
+        _SRC_REL_MULT = {
+            "entity": 1.0,
+            "asset_llm": 0.95,
+            "causal_graph": 0.88,
+            "mechanism": 0.80,
+            "topic_tone": 0.72,
+            "legacy_tone": 0.50,
+            "neutral_guard": 0.50,
+        }
+
+        def _ev_dict(rel, it, bk, sent_val: str, sent_src: str, eff_w: float, tier_val: int, src_cnt: int, ic_w: float):
             title = (it.get("title_zh") or it.get("title_orig") or "").strip()
+            layer = str(it.get("_layer") or "L2")
+            attr_tag = str(it.get("_attr_tag") or ("直接提及" if layer == "L0" else "主题关联"))
             return {
                 "id": it["id"],
                 "time": bk,
                 "published_at": int(it.get("published_at") or 0),
                 "lang": it.get("lang") or "en",
                 "feed_name": it.get("feed_name") or "",
+                "tier": tier_val,
+                "source_count": src_cnt,
                 "title": title,
-                "sentiment": str(it.get("sentiment") or "neutral"),
+                "sentiment": sent_val,
+                "sentiment_source": sent_src,
                 "impact": int(it.get("impact") or 0),
+                "weight": round(eff_w, 2),
+                "ic_weight": round(ic_w, 2),
                 "relevance": rel,
                 "anomaly": bk in anomaly_keys,
                 "event_type": str(it.get("event_type") or ""),
-                "scope": scope,
-                "strong": scope == "company",
+                "scope": "company" if layer == "L0" else "macro",
+                "strong": layer in ("L0", "L1"),
+                "attribution_layer": layer,
+                "attribution_tag": attr_tag,
                 "matched": True,
             }
 
+        # Pre-count distinct feed sources per cluster across fetched rows (for corroboration bonus)
+        cluster_feeds: dict[str, set[str]] = {}
+        for _rel, it, bk in scored:
+            cid_raw = str(it.get("cluster_id") or "").strip()
+            ck = f"c:{cid_raw}" if (cid_raw and cid_raw != "0") else ""
+            if ck:
+                cluster_feeds.setdefault(ck, set()).add(str(it.get("feed_name") or it["id"]))
+
         markers: list[dict] = []
         all_events: list[tuple[int, dict]] = []
+        cluster_seen: dict[str, int] = {}
         for bk in sorted(by_bar.keys(), key=lambda x: str(x)):
             evs_scored = sorted(
                 by_bar[bk],
                 key=lambda x: (x[0], int(x[1].get("impact") or 0), int(x[1].get("published_at") or 0)),
                 reverse=True,
-            )[:3]
+            )[:6]
             day_evs = []
+            sum_w = 0.0
+            sum_wd = 0.0
+            sum_w_abs = 0.0
+            max_horizon_h = 24
+            rev_hint = False
+            tier_best = 3
             for rel, it in evs_scored:
-                ev = _ev_dict(rel, it, bk)
+                sent_val, sent_src = _resolve_item_sent(it)
+                imp_i = max(0, min(5, int(it.get("impact") or 0)))
+                imp_w = _IMPACT_WEIGHTS.get(imp_i, 0.5)
+                try:
+                    tier_i = max(1, min(3, int(it.get("feed_tier") or 2)))
+                except (TypeError, ValueError):
+                    tier_i = 2
+                tier_w = _TIER_WEIGHTS.get(tier_i, 0.8)
+                if tier_i < tier_best:
+                    tier_best = tier_i
+                cid_raw = str(it.get("cluster_id") or "").strip()
+                if cid_raw and cid_raw != "0":
+                    ck = f"c:{cid_raw}"
+                    src_cnt = max(1, len(cluster_feeds.get(ck) or ()))
+                else:
+                    norm_t = re.sub(r"\W+", "", (it.get("title_zh") or it.get("title_orig") or "").lower())[:16]
+                    ck = f"t:{bk}:{norm_t}" if norm_t else f"id:{it['id']}"
+                    src_cnt = 1
+                corrob = 1.25 if src_cnt >= 3 else (1.12 if src_cnt == 2 else 1.0)
+                occ = cluster_seen.get(ck, 0) + 1
+                cluster_seen[ck] = occ
+                novelty = 1.0 / (occ ** 1.5)
+                et_s = str(it.get("event_type") or "")
+                cal_boost = max(-0.35, min(0.5, float(boost_map.get(et_s, 0.0)))) if et_s else 0.0
+                rel_mult = _SRC_REL_MULT.get(sent_src, 0.5)
+                layer_mult = max(0.35, min(1.0, float(it.get("_layer_weight") or 0.65)))
+                ic_ev = float(ev_ic_map.get(et_s, 1.0)) if et_s else 1.0
+                ic_fd = float(feed_ic_map.get(str(it.get("feed_name") or ""), 1.0))
+                ic_w = max(0.65, min(1.35, (ic_ev + ic_fd) * 0.5))
+                eff_w = imp_w * tier_w * corrob * novelty * rel_mult * layer_mult * ic_w * (1.0 + cal_boost)
+
+                base_hh = _HORIZON_HOURS_BY_EVENT.get(et_s, 24)
+                if imp_i >= 5:
+                    base_hh = int(round(base_hh * 1.25))
+                elif imp_i <= 2:
+                    base_hh = max(12, int(round(base_hh * 0.6)))
+                if base_hh > max_horizon_h:
+                    max_horizon_h = base_hh
+
+                txt_check = f"{it.get('title_zh') or ''} {it.get('title_orig') or ''}"
+                if _RE_REVERSAL_HINT.search(txt_check):
+                    rev_hint = True
+
+                d_sign = _dir_sign(sent_val)
+                sum_w += eff_w
+                sum_wd += eff_w * d_sign
+                sum_w_abs += eff_w * abs(d_sign)
+
+                ev = _ev_dict(rel, it, bk, sent_val, sent_src, eff_w, tier_i, src_cnt, ic_w)
                 day_evs.append(ev)
                 all_events.append((rel, ev))
-            bull = sum(1 for e in day_evs if e["sentiment"] == "bullish")
-            bear = sum(1 for e in day_evs if e["sentiment"] == "bearish")
-            if bull > bear:
+
+            # Bayesian-shrunk net direction score with deadband & disagreement tracking
+            alpha = 1.25
+            sent_score = sum_wd / (sum_w + alpha) if sum_w > 0 else 0.0
+            disagreement = (1.0 - abs(sum_wd) / sum_w_abs) if sum_w_abs > 1e-9 else 0.0
+            strength = round(math.log1p(sum_w), 2)
+            if sent_score >= 0.22:
                 pos, sent_net = "belowBar", "bullish"
-            elif bear > bull:
+            elif sent_score <= -0.22:
                 pos, sent_net = "aboveBar", "bearish"
             else:
                 pos, sent_net = "aboveBar", "neutral"
+            conflicted = bool(sent_net == "neutral" and disagreement >= 0.45 and sum_w_abs >= 1.5)
+
             imp_max = max(int(e.get("impact") or 0) for e in day_evs)
             if imp_max >= 4:
-                importance, color = "important", "#ef4444"
+                importance, color = "important", "#f59e0b"
             elif imp_max >= 2:
-                importance, color = "general", "#f59e0b"
+                importance, color = "general", "#64748b"
             else:
-                importance, color = "normal", "#111827"
+                importance, color = "normal", "#94a3b8"
             ets = []
             for e in day_evs:
                 if e["event_type"] and e["event_type"] not in ets:
                     ets.append(e["event_type"])
+            top_layer = day_evs[0].get("attribution_layer", "L2") if day_evs else "L2"
+            top_tag = day_evs[0].get("attribution_tag", "") if day_evs else ""
             markers.append({
                 "time": bk,
                 "position": pos,
@@ -2871,9 +3312,18 @@ class MarketManager:
                 "impact_max": imp_max,
                 "importance": importance,
                 "anomaly": bk in anomaly_keys,
-                "scope": scope,
-                "strong": scope == "company",
+                "scope": "company" if top_layer == "L0" else "macro",
+                "strong": top_layer in ("L0", "L1"),
+                "attribution_layer": top_layer,
+                "attribution_tag": top_tag,
                 "sentiment": sent_net,
+                "sentiment_score": round(sent_score, 2),
+                "disagreement": round(disagreement, 2),
+                "conflicted": conflicted,
+                "strength": strength,
+                "reversal_hint": rev_hint,
+                "horizon_hours": max_horizon_h,
+                "tier_best": tier_best,
                 "event_types": ets,
                 "events": day_evs[:4],
             })
@@ -2882,6 +3332,25 @@ class MarketManager:
             reverse=True,
         )
         return markers[:400], [e for _rel, e in all_events[:30]]
+
+    def refresh_symbol_wire(self, secid: str, name: str = "", force: bool = True) -> dict:
+        """On-demand symbol ticker wire backfill + profile summary."""
+        if not self.news_mgr or not getattr(self.news_mgr, "store", None):
+            return {"ok": False, "error": "新闻引擎未就绪"}
+        sid = str(secid or "").strip()
+        if not sid:
+            return {"ok": False, "error": "secid 不能为空"}
+        profile = attr_mod.build_security_profile(sid, name)
+        added = attr_mod.fetch_symbol_wire_sync(self.news_mgr.store, sid, name=name, force=force)
+        if added > 0:
+            with _NEWS_MARKER_CACHE_LOCK:
+                _NEWS_MARKER_ROWS_CACHE.clear()
+            if self.bus is not None:
+                try:
+                    self.bus.publish("symbol_news_updated", {"secid": sid, "added": added})
+                except Exception:
+                    pass
+        return {"ok": True, "secid": sid, "added": added, "profile": profile}
 
     def _kline_local_quant_store(self, secid: str, iv: str, limit: int) -> tuple[list[dict], str, str]:
         """Read locally synced daily bars directly from unified data/o2.sqlite (market_bars)."""
@@ -2944,6 +3413,28 @@ class MarketManager:
             bars = _resample_bars(bars, iv)
         nm = str(rows[-1]["name"] or "")
         return bars[-limit:], nm, "本地统一数据库"
+
+    def _publish_kline_updated(self, data: dict, requested_adj: str = "qfq") -> None:
+        bus = getattr(self, "bus", None)
+        if bus is None or not isinstance(data, dict) or not data.get("ok"):
+            return
+        bars = data.get("bars") or []
+        if not bars:
+            return
+        try:
+            bus.publish("kline_updated", {
+                "secid": str(data.get("secid") or ""),
+                "symbol": str(data.get("symbol") or ""),
+                "interval": str(data.get("interval") or "1d"),
+                "adj": str(data.get("adj") or requested_adj or "qfq"),
+                "adj_applicable": bool(data.get("adj_applicable", True)),
+                "source": str(data.get("source") or ""),
+                "last_time": str(bars[-1].get("time") or ""),
+                "price": data.get("price"),
+                "ts": int(time.time()),
+            })
+        except Exception:
+            pass
 
     def kline(
         self,
@@ -3036,7 +3527,9 @@ class MarketManager:
                             _sid=raw_sid, _iv=iv, _lim=lim, _nm=name, _adj=adj_norm, _ck=ck
                         ):
                             try:
-                                self.kline(_sid, interval=_iv, limit=_lim, name=_nm, force=True, include_news=False, adj=_adj)
+                                fresh = self.kline(_sid, interval=_iv, limit=_lim, name=_nm, force=True, include_news=False, adj=_adj)
+                                if isinstance(fresh, dict) and fresh.get("ok") and fresh.get("bars"):
+                                    self._publish_kline_updated(fresh, _adj)
                             except Exception:
                                 pass
                             finally:
@@ -3046,11 +3539,19 @@ class MarketManager:
                         threading.Thread(target=_bg_refresh_kline, daemon=True, name=f"o2-kl-swr-{sid[:12]}").start()
         if not data:
             bars: list[dict] = []
-            resolved_name = (self._meta_map.get(sid) or {}).get("name") or name or csym or sid
+            meta_nm = (self._meta_map.get(sid) or {}).get("name") or ""
+            resolved_name = meta_nm or name or csym or sid
             source = ""
             has_more = True
             mode = str(self.cfg.data.get("market_source_mode") or "auto").strip().lower()
             self.hub_mgr.set_proxy(self.resolve_proxy())
+
+            def _is_meaningful_name(cand: str) -> bool:
+                s = str(cand or "").strip()
+                if not s:
+                    return False
+                up = s.upper()
+                return up not in {sid.upper(), (csym or "").upper(), raw_sid.upper()}
 
             # Primary: Unified DataHub (local Parquet+DuckDB if fresh -> multi-source free + cold/hot merge)
             hub_res = self.data_hub.get_bars(
@@ -3068,8 +3569,9 @@ class MarketManager:
                 source = str(hub_res.get("source") or "data_hub")
                 if "has_more" in hub_res:
                     has_more = bool(hub_res["has_more"])
-                if not name and hub_res.get("name"):
-                    resolved_name = (self._meta_map.get(sid) or {}).get("name") or hub_res["name"]
+                hub_nm = str(hub_res.get("name") or "").strip()
+                if not meta_nm and _is_meaningful_name(hub_nm):
+                    resolved_name = hub_nm
 
             # Safety-net fallback to legacy direct fetchers if DataHub could not resolve an exotic code
             if not bars and iv in ("1d", "1w", "1M"):
@@ -3078,26 +3580,26 @@ class MarketManager:
                     bars = lbars
                     source = lsrc
                     has_more = len(lbars) >= lim
-                    if not name and lnm:
-                        resolved_name = (self._meta_map.get(sid) or {}).get("name") or lnm
+                    if not meta_nm and _is_meaningful_name(lnm):
+                        resolved_name = lnm
             if not bars:
                 if sid.startswith("CBR."):
                     bars, cname, source = self._kline_cbr(sid, lim)
                     has_more = False
-                    if not name and cname:
+                    if not meta_nm and _is_meaningful_name(cname):
                         resolved_name = cname
                 elif sid.startswith("CG."):
                     bars, cname, source = self._kline_coingecko(sid[3:], lim)
                     has_more = False
-                    if not name and cname:
+                    if not meta_nm and _is_meaningful_name(cname):
                         resolved_name = cname
                 else:
                     cand_bars, nm_p, src_p = self._kline_em_fallback(sid, iv, lim)
                     if cand_bars:
                         bars, source = cand_bars, src_p
                         has_more = len(cand_bars) >= lim
-                        if not name and nm_p:
-                            resolved_name = (self._meta_map.get(sid) or {}).get("name") or nm_p
+                        if not meta_nm and _is_meaningful_name(nm_p):
+                            resolved_name = nm_p
 
             if not bars:
                 stale = self.store.cache_get(ck, allow_stale=True)
@@ -3133,8 +3635,12 @@ class MarketManager:
                     data["fallback_used"] = hub_res.get("fallback_used", False)
                 if hub_res.get("has_more") is not None:
                     data["has_more"] = bool(hub_res.get("has_more"))
-                ttl = 45 if iv in ("5m", "15m", "30m", "60m") else 120
+                ttl = 30 if iv == "5m" else (45 if iv in ("15m", "30m", "60m") else 90)
                 self.store.cache_set(ck, data, ttl=ttl)
+                # Mirror cache key between qfq and none for non-adjustable instruments (indices/FX/futures/crypto)
+                if str(data.get("adj_actual") or "").lower() in ("n/a", "not_applicable") and adj_norm in ("qfq", "none"):
+                    alt_adj = "none" if adj_norm == "qfq" else "qfq"
+                    self.store.cache_set(f"kline:{sid}:{iv}:{alt_adj}:{lim}", data, ttl=ttl)
                 if iv == "1d" and source and source not in ("本地统一数据库", "local_warehouse"):
                     sym_store = csym or sid
                     mkt_store = cmkt or ("CN_STOCK" if _is_cn_secid(sid) else "GLOBAL")
@@ -3142,6 +3648,25 @@ class MarketManager:
 
         if "has_more" not in data:
             data = {**data, "has_more": True}
+        # Merge any newer live-aggregated 5m bars from TerminalDataBus (bridges exchange-delayed REST feeds like Yahoo ^FTSE)
+        if iv == "5m" and adj_norm != "hfq" and not before_s:
+            bus = getattr(self, "bus", None)
+            agg = getattr(bus, "bar_agg", None) if bus is not None else None
+            if agg is not None and isinstance(data.get("bars"), list) and data["bars"]:
+                rest_last_t = str(data["bars"][-1].get("time") or "")
+                extra = agg.get_recent_bars(sid, after_time=rest_last_t)
+                if extra:
+                    merged_bars = list(data["bars"])
+                    for eb in extra:
+                        merged_bars.append({
+                            "time": eb["time"],
+                            "open": eb["open"],
+                            "high": eb["high"],
+                            "low": eb["low"],
+                            "close": eb["close"],
+                            "volume": eb.get("volume", 0.0),
+                        })
+                    data = {**data, "bars": merged_bars[-lim:], "price": merged_bars[-1]["close"]}
         data = _enrich_kline_quality(dict(data), adj_norm)
         # Prefer authoritative instrument name over stale caller-provided label
         known_nm = (self._meta_map.get(sid) or {}).get("name")

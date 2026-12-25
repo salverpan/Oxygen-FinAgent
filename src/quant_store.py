@@ -138,6 +138,15 @@ ANNOUNCEMENT_COLUMNS = [
     "symbol", "ann_id", "title", "ann_date", "publish_time", "category", "url", "source",
 ]
 
+CORP_ACTION_COLUMNS = [
+    "symbol", "ex_date", "market", "cash_div", "bonus_share",
+    "rights_issue", "rights_price", "split_ratio", "adj_factor", "source",
+]
+
+CONSTITUENT_COLUMNS = [
+    "index_code", "symbol", "effective_date", "expire_date", "weight", "source",
+]
+
 
 def parquet_available() -> bool:
     return duckdb is not None and pa is not None and pq is not None
@@ -163,6 +172,80 @@ def _bars_5m_glob(store_dir: str, market: str = "") -> str:
 
 def _dataset_glob(store_dir: str, dataset: str) -> str:
     return os.path.join(parquet_root(store_dir), dataset, "year=*.parquet")
+
+
+def _corp_actions_glob(store_dir: str, market: str = "") -> str:
+    root = parquet_root(store_dir)
+    if market:
+        return os.path.join(root, "corporate_actions", f"market={market}.parquet")
+    return os.path.join(root, "corporate_actions", "market=*.parquet")
+
+
+def _constituents_glob(store_dir: str, index_code: str = "") -> str:
+    root = parquet_root(store_dir)
+    if index_code:
+        safe = str(index_code).strip().replace("/", "_").replace("\\", "_").replace("^", "_")
+        return os.path.join(root, "index_constituents", f"index={safe}.parquet")
+    return os.path.join(root, "index_constituents", "index=*.parquet")
+
+
+def _corp_actions_cte_sql(store_dir: str, raw_cte: str, date_expr: str) -> tuple[str, str]:
+    """
+    Build DuckDB CTE SQL that enriches `is_raw=True` bars with dynamic adjustment factors
+    from `parquet/corporate_actions/` via ASOF LEFT JOIN (`ca.ex_date <= bar_date`).
+
+    Returns `(extra_cte_sql, enriched_cte_name)` so callers get zero-overhead passthrough
+    when no `corporate_actions` files exist yet, and authoritative dynamic adjustment
+    whenever corporate action events are present.
+    """
+    ca_pat = _corp_actions_glob(store_dir)
+    if not _has_files(ca_pat):
+        return (
+            f"""latest AS (
+                    SELECT symbol,
+                           COALESCE(MAX(adj_factor) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
+                    FROM {raw_cte}
+                    GROUP BY symbol
+                )""",
+            raw_cte,
+        )
+    ca_src = _source_sql(ca_pat, ("symbol", "ex_date"), union_by_name=True)
+    cte_sql = f"""_ca_raw AS (
+                    SELECT symbol, ex_date,
+                           COALESCE(adj_factor, 1.0) AS ca_af
+                    FROM {ca_src}
+                    WHERE adj_factor IS NOT NULL AND adj_factor > 0
+                ),
+                _ca_latest AS (
+                    SELECT symbol,
+                           MAX(ca_af) AS ca_max_af
+                    FROM _ca_raw
+                    GROUP BY symbol
+                ),
+                {raw_cte}_adj AS (
+                    SELECT b.* EXCLUDE (adj_factor),
+                           CASE
+                             WHEN b.is_raw AND ca.ca_af IS NOT NULL AND ca.ca_af > 0 THEN ca.ca_af
+                             WHEN b.is_raw AND cl.ca_max_af IS NOT NULL AND b.adj_factor <= 1.000001 THEN 1.0
+                             ELSE b.adj_factor
+                           END AS adj_factor
+                    FROM {raw_cte} b
+                    ASOF LEFT JOIN _ca_raw ca
+                      ON b.symbol = ca.symbol AND {date_expr} >= ca.ex_date
+                    LEFT JOIN _ca_latest cl
+                      ON b.symbol = cl.symbol
+                ),
+                latest AS (
+                    SELECT r.symbol,
+                           GREATEST(
+                               COALESCE(MAX(r.adj_factor) FILTER (WHERE r.is_raw AND r.adj_factor > 0), 1.0),
+                               COALESCE(MAX(cl.ca_max_af), 1.0)
+                           ) AS latest_af
+                    FROM {raw_cte}_adj r
+                    LEFT JOIN _ca_latest cl ON r.symbol = cl.symbol
+                    GROUP BY r.symbol
+                )"""
+    return cte_sql, f"{raw_cte}_adj"
 
 
 def _has_files(pattern: str) -> bool:
@@ -512,11 +595,79 @@ def _load_existing_seam_meta(store_dir: str, symbols: list[str]) -> dict[str, di
             meta[str(r[0])] = {
                 "has_raw": bool(r[1]),
                 "last_date": str(r[2] or "")[:10],
+                "last_time": str(r[2] or "")[:10],
                 "last_raw_close": float(r[3] or 0.0),
                 "last_adj_factor": float(r[4] or 1.0),
                 "last_nonraw_close": float(r[5] or 0.0),
             }
         return meta
+    except Exception:
+        return {}
+    finally:
+        con.close()
+
+
+def _load_existing_5m_seam_meta(store_dir: str, symbols: list[str]) -> dict[str, dict[str, Any]]:
+    """Fetch compact per-symbol boundary metadata from existing 5m Parquet bars for Silver seam validation."""
+    if not symbols or not parquet_available():
+        return {}
+    bars_pat = _bars_5m_glob(store_dir)
+    if not _has_files(bars_pat):
+        return {}
+    clean_syms = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+    if not clean_syms:
+        return {}
+    src_sql = _source_sql(bars_pat, ("symbol", "trade_time"), union_by_name=True)
+    con = _duck_con()
+    try:
+        con.register("_seam_syms_5m", pd.DataFrame({"sym": clean_syms}))
+        rows = con.execute(
+            f"""SELECT symbol,
+                       BOOL_OR(COALESCE(is_raw, false)) AS has_raw,
+                       MAX(trade_time) AS last_time,
+                       ARG_MAX(close, trade_time) FILTER (WHERE COALESCE(is_raw, false)) AS last_raw_close,
+                       MAX(COALESCE(adj_factor, 1.0)) FILTER (WHERE COALESCE(is_raw, false) AND adj_factor > 0) AS last_adj_factor,
+                       ARG_MAX(close, trade_time) FILTER (WHERE NOT COALESCE(is_raw, false)) AS last_nonraw_close
+                FROM {src_sql}
+                WHERE symbol IN (SELECT sym FROM _seam_syms_5m)
+                GROUP BY symbol"""
+        ).fetchall()
+        meta: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            if not r[0]:
+                continue
+            lt = str(r[2] or "")[:19]
+            meta[str(r[0])] = {
+                "has_raw": bool(r[1]),
+                "last_date": lt[:10],
+                "last_time": lt,
+                "last_raw_close": float(r[3] or 0.0),
+                "last_adj_factor": float(r[4] or 1.0),
+                "last_nonraw_close": float(r[5] or 0.0),
+            }
+        return meta
+    except Exception:
+        return {}
+    finally:
+        con.close()
+
+
+def get_symbol_raw_flags(store_dir: str, *, interval: str = "1d") -> dict[str, bool]:
+    """Return {symbol: has_raw} from Parquet warehouse so sync preserves each symbol's adjustment basis."""
+    if not parquet_available():
+        return {}
+    is_5m = str(interval or "1d").strip() == "5m"
+    pat = _bars_5m_glob(store_dir) if is_5m else _bars_glob(store_dir)
+    if not _has_files(pat):
+        return {}
+    tcol = "trade_time" if is_5m else "trade_date"
+    src_sql = _source_sql(pat, ("symbol", tcol), union_by_name=True)
+    con = _duck_con()
+    try:
+        rows = con.execute(
+            f"SELECT symbol, BOOL_OR(COALESCE(is_raw, false)) FROM {src_sql} GROUP BY symbol"
+        ).fetchall()
+        return {str(r[0]): bool(r[1]) for r in rows if r[0]}
     except Exception:
         return {}
     finally:
@@ -576,12 +727,12 @@ def upsert_bars(
     if df.empty:
         return 0
 
-    # Cross-source adjustment seam guard when incoming batch contains non-raw bars
+    # Cross-source adjustment seam guard for ALL incoming symbols (guards raw downgrade,
+    # missing-factor cliffs, non-raw split cliffs, and raw-into-nonraw mix-ups).
     if validate_seam and guard_adjustment_seam is not None:
         try:
-            has_nonraw_inc = bool((~df["is_raw"].astype(bool)).any())
-            if has_nonraw_inc:
-                check_syms = df.loc[~df["is_raw"].astype(bool), "symbol"].unique().tolist()
+            check_syms = df["symbol"].unique().tolist()
+            if check_syms:
                 existing_meta = _load_existing_seam_meta(store_dir, check_syms)
                 if existing_meta:
                     df, seam_rep = guard_adjustment_seam(df, existing_meta, time_col="trade_date")
@@ -758,7 +909,12 @@ def _normalize_bars_5m_df(rows_or_df: list[dict] | pd.DataFrame) -> pd.DataFrame
     return df[BARS_5M_COLUMNS]
 
 
-def upsert_bars_5m(store_dir: str, rows_or_df: list[dict] | pd.DataFrame) -> int:
+def upsert_bars_5m(
+    store_dir: str,
+    rows_or_df: list[dict] | pd.DataFrame,
+    *,
+    validate_seam: bool = True,
+) -> int:
     """Upsert 5-minute OHLCV bars into `parquet/bars_5m/market=<M>/year=<Y>/month=<MM>.parquet`."""
     if not parquet_available():
         return 0
@@ -766,11 +922,23 @@ def upsert_bars_5m(store_dir: str, rows_or_df: list[dict] | pd.DataFrame) -> int
     if df.empty:
         return 0
     try:
-        from data_hub.silver_dq import clean_bars_silver
+        from data_hub.silver_dq import clean_bars_silver, guard_adjustment_seam
         df, dq_rep = clean_bars_silver(df, time_col="trade_time")
         _record_dq_stats(dq=dq_rep)
     except Exception:
-        pass
+        guard_adjustment_seam = None  # type: ignore[assignment]
+    if df.empty:
+        return 0
+    if validate_seam and guard_adjustment_seam is not None:
+        try:
+            check_syms = df["symbol"].unique().tolist()
+            if check_syms:
+                existing_meta = _load_existing_5m_seam_meta(store_dir, check_syms)
+                if existing_meta:
+                    df, seam_rep = guard_adjustment_seam(df, existing_meta, time_col="trade_time")
+                    _record_dq_stats(seam=seam_rep)
+        except Exception:
+            pass
     if df.empty:
         return 0
     df["_year"] = df["trade_time"].str.slice(0, 4)
@@ -795,6 +963,289 @@ def upsert_bars_5m(store_dir: str, rows_or_df: list[dict] | pd.DataFrame) -> int
                 normalizer=_normalize_bars_5m_df,
             )
     return written
+
+
+def upsert_corporate_actions(store_dir: str, rows_or_df: list[dict] | pd.DataFrame) -> int:
+    """Upsert corporate action events (dividends, splits, rights issues, cumulative adj_factor) into Parquet."""
+    if not parquet_available():
+        return 0
+    df = rows_or_df.copy() if isinstance(rows_or_df, pd.DataFrame) else pd.DataFrame(rows_or_df)
+    if df.empty:
+        return 0
+    for c in ("symbol", "ex_date", "market", "source"):
+        if c not in df.columns:
+            df[c] = ""
+        df[c] = df[c].fillna("").astype(str)
+    df["ex_date"] = df["ex_date"].str.slice(0, 10)
+    df = df[(df["symbol"] != "") & (df["ex_date"].str.len() == 10)]
+    if df.empty:
+        return 0
+    for c in ("cash_div", "bonus_share", "rights_issue", "rights_price", "split_ratio", "adj_factor"):
+        if c not in df.columns:
+            df[c] = 1.0 if c in ("split_ratio", "adj_factor") else 0.0
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    df["split_ratio"] = df["split_ratio"].fillna(1.0)
+    df.loc[df["split_ratio"] <= 0, "split_ratio"] = 1.0
+    df["adj_factor"] = df["adj_factor"].fillna(1.0)
+    df.loc[df["adj_factor"] <= 0, "adj_factor"] = 1.0
+    for c in ("cash_div", "bonus_share", "rights_issue", "rights_price"):
+        df[c] = df[c].fillna(0.0)
+    df.loc[df["market"] == "", "market"] = "UNKNOWN"
+
+    written = 0
+    with _WRITE_LOCK:
+        for mkt, grp in df.groupby("market", sort=False):
+            safe_mkt = str(mkt or "UNKNOWN").replace("/", "_").replace("\\", "_")
+            part_path = os.path.join(parquet_root(store_dir), "corporate_actions", f"market={safe_mkt}.parquet")
+            chunk = grp[CORP_ACTION_COLUMNS].copy()
+            written += len(chunk)
+            _upsert_partition_smart(
+                part_path,
+                chunk,
+                CORP_ACTION_COLUMNS,
+                ["symbol", "ex_date"],
+                ["symbol", "ex_date"],
+            )
+    return written
+
+
+def query_corporate_actions(
+    store_dir: str,
+    symbol: str,
+    *,
+    start_date: str = "",
+    end_date: str = "",
+) -> list[dict[str, Any]]:
+    """Query stored corporate actions for a single symbol."""
+    if not parquet_available() or not symbol:
+        return []
+    pat = _corp_actions_glob(store_dir)
+    if not _has_files(pat):
+        return []
+    con = _shared_duck_con()
+    try:
+        where = ["symbol = ?"]
+        params: list[Any] = [str(symbol).strip()]
+        if start_date:
+            where.append("ex_date >= ?")
+            params.append(start_date[:10])
+        if end_date:
+            where.append("ex_date <= ?")
+            params.append(end_date[:10])
+        df = con.execute(
+            f"""SELECT {", ".join(CORP_ACTION_COLUMNS)}
+                FROM {_source_sql(pat, ("symbol", "ex_date"), union_by_name=True)}
+                WHERE {" AND ".join(where)}
+                ORDER BY ex_date ASC""",
+            params,
+        ).df()
+        return df.to_dict(orient="records") if not df.empty else []
+    except Exception:
+        return []
+
+
+def upsert_index_constituents(store_dir: str, rows_or_df: list[dict] | pd.DataFrame) -> int:
+    """Upsert Point-in-Time historical index constituent snapshots into `parquet/index_constituents/`."""
+    if not parquet_available():
+        return 0
+    df = rows_or_df.copy() if isinstance(rows_or_df, pd.DataFrame) else pd.DataFrame(rows_or_df)
+    if df.empty:
+        return 0
+    for c in ("index_code", "symbol", "effective_date", "expire_date", "source"):
+        if c not in df.columns:
+            df[c] = ""
+        df[c] = df[c].fillna("").astype(str)
+    df["effective_date"] = df["effective_date"].str.slice(0, 10)
+    df["expire_date"] = df["expire_date"].str.slice(0, 10)
+    df = df[(df["index_code"] != "") & (df["symbol"] != "") & (df["effective_date"].str.len() == 10)]
+    if df.empty:
+        return 0
+    if "weight" not in df.columns:
+        df["weight"] = 0.0
+    df["weight"] = pd.to_numeric(df["weight"], errors="coerce").fillna(0.0)
+
+    written = 0
+    with _WRITE_LOCK:
+        for idx_code, grp in df.groupby("index_code", sort=False):
+            safe_idx = str(idx_code).strip().replace("/", "_").replace("\\", "_").replace("^", "_")
+            part_path = os.path.join(parquet_root(store_dir), "index_constituents", f"index={safe_idx}.parquet")
+            chunk = grp[CONSTITUENT_COLUMNS].copy()
+            written += len(chunk)
+            _upsert_partition_smart(
+                part_path,
+                chunk,
+                CONSTITUENT_COLUMNS,
+                ["index_code", "symbol", "effective_date"],
+                ["effective_date", "symbol"],
+            )
+    return written
+
+
+def _normalize_index_code(index_or_universe: str) -> str:
+    k = str(index_or_universe or "").strip().upper()
+    return {
+        "HS300": "000300.SH",
+        "HS300_FULL": "000300.SH",
+        "000300": "000300.SH",
+        "000300.SH": "000300.SH",
+        "ZZ500": "000905.SH",
+        "000905": "000905.SH",
+        "000905.SH": "000905.SH",
+        "SZ50": "000016.SH",
+        "000016": "000016.SH",
+        "000016.SH": "000016.SH",
+        "SP500": "^GSPC",
+        "NDX100": "^NDX",
+        "HSI": "^HSI",
+    }.get(k, str(index_or_universe or "").strip())
+
+
+def query_index_constituents_as_of(store_dir: str, index_code: str, as_of_date: str) -> list[str]:
+    """Return exact Point-in-Time constituent symbols of `index_code` active on `as_of_date`."""
+    if not parquet_available():
+        return []
+    idx = _normalize_index_code(index_code)
+    pat = _constituents_glob(store_dir, idx)
+    if not _has_files(pat):
+        return []
+    as_of = str(as_of_date or "")[:10]
+    con = _shared_duck_con()
+    try:
+        src = _source_sql(pat, ("index_code", "symbol", "effective_date"), union_by_name=True)
+        row_d = con.execute(
+            f"""SELECT MAX(effective_date) FROM {src}
+                WHERE index_code = ? AND effective_date <= ?""",
+            [idx, as_of],
+        ).fetchone()
+        snap_d = str(row_d[0] or "") if row_d else ""
+        if not snap_d:
+            # Earliest available snapshot if query precedes first rebalance date
+            row_e = con.execute(
+                f"SELECT MIN(effective_date) FROM {src} WHERE index_code = ?",
+                [idx],
+            ).fetchone()
+            snap_d = str(row_e[0] or "") if row_e else ""
+        if not snap_d:
+            return []
+        rows = con.execute(
+            f"""SELECT DISTINCT symbol FROM {src}
+                WHERE index_code = ? AND effective_date = ?
+                  AND (expire_date = '' OR expire_date >= ?)
+                ORDER BY symbol""",
+            [idx, snap_d, as_of],
+        ).fetchall()
+        return [str(r[0]) for r in rows if r[0]]
+    except Exception:
+        return []
+
+
+def query_index_constituents_union(
+    store_dir: str,
+    index_code: str,
+    *,
+    start_date: str = "",
+    end_date: str = "",
+) -> list[str]:
+    """Return union of ALL symbols that were ever constituents of `index_code` over `[start_date, end_date]`."""
+    if not parquet_available():
+        return []
+    idx = _normalize_index_code(index_code)
+    pat = _constituents_glob(store_dir, idx)
+    if not _has_files(pat):
+        return []
+    con = _shared_duck_con()
+    try:
+        src = _source_sql(pat, ("index_code", "symbol", "effective_date"), union_by_name=True)
+        snaps = [
+            str(r[0])
+            for r in con.execute(
+                f"SELECT DISTINCT effective_date FROM {src} WHERE index_code = ? ORDER BY effective_date ASC",
+                [idx],
+            ).fetchall()
+            if r[0]
+        ]
+        if not snaps:
+            return []
+        sd = str(start_date or "")[:10]
+        ed = str(end_date or "")[:10]
+        # Keep the latest snapshot <= start_date plus all snapshots inside [start_date, end_date]
+        chosen: list[str] = []
+        prior = [d for d in snaps if (not sd or d <= sd)]
+        if prior:
+            chosen.append(prior[-1])
+        for d in snaps:
+            if (not sd or d >= sd) and (not ed or d <= ed) and d not in chosen:
+                chosen.append(d)
+        if not chosen:
+            chosen = [snaps[0]]
+        ph = ",".join("?" for _ in chosen)
+        rows = con.execute(
+            f"""SELECT DISTINCT symbol FROM {src}
+                WHERE index_code = ? AND effective_date IN ({ph})
+                ORDER BY symbol""",
+            [idx] + chosen,
+        ).fetchall()
+        return [str(r[0]) for r in rows if r[0]]
+    except Exception:
+        return []
+
+
+def build_pit_constituent_mask(
+    store_dir: str,
+    index_code: str,
+    dates_index: pd.DatetimeIndex,
+    symbols: list[str],
+) -> pd.DataFrame | None:
+    """
+    Build a survivorship-bias-free boolean DataFrame `(dates_index x symbols)` where
+    `mask.loc[dt, sym]` is True iff `sym` belonged to `index_code` on date `dt`.
+    Returns None if no historical snapshots exist for `index_code`.
+    """
+    if not parquet_available() or len(dates_index) == 0 or not symbols:
+        return None
+    idx = _normalize_index_code(index_code)
+    pat = _constituents_glob(store_dir, idx)
+    if not _has_files(pat):
+        return None
+    con = _shared_duck_con()
+    try:
+        src = _source_sql(pat, ("index_code", "symbol", "effective_date"), union_by_name=True)
+        df = con.execute(
+            f"""SELECT effective_date, expire_date, symbol
+                FROM {src}
+                WHERE index_code = ?
+                ORDER BY effective_date ASC""",
+            [idx],
+        ).df()
+    except Exception:
+        return None
+    if df.empty:
+        return None
+
+    # Group snapshot dates -> set of member symbols
+    snap_dates: list[str] = []
+    snap_members: list[set[str]] = []
+    for eff_d, grp in df.groupby("effective_date", sort=True):
+        snap_dates.append(str(eff_d)[:10])
+        snap_members.append(set(grp["symbol"].astype(str).tolist()))
+    if not snap_dates:
+        return None
+
+    sym_to_col = {str(s): i for i, s in enumerate(symbols)}
+    mat = np.zeros((len(dates_index), len(symbols)), dtype=bool)
+    date_strs = [pd.Timestamp(d).strftime("%Y-%m-%d") for d in dates_index]
+
+    import bisect as _bisect
+
+    for r_i, ds in enumerate(date_strs):
+        pos = _bisect.bisect_right(snap_dates, ds) - 1
+        if pos < 0:
+            pos = 0
+        for s in snap_members[pos]:
+            c_i = sym_to_col.get(s)
+            if c_i is not None:
+                mat[r_i, c_i] = True
+    return pd.DataFrame(mat, index=dates_index, columns=symbols)
 
 
 def upsert_moneyflow(store_dir: str, rows_or_df: list[dict] | pd.DataFrame) -> int:
@@ -1499,6 +1950,7 @@ def query_symbol_bars(
                 where_extra.append("AND substr(a.trade_time, 1, 19) < ?")
                 params.append(before_ts)
             try:
+                ca_cte_sql, enriched_cte = _corp_actions_cte_sql(store_dir, "all_sym", "substr(b.trade_time, 1, 10)")
                 df = con.execute(
                     f"""WITH all_sym AS (
                             SELECT symbol, trade_time, name, open, high, low, close, volume, amount,
@@ -1506,19 +1958,14 @@ def query_symbol_bars(
                                    COALESCE(is_raw, false) AS is_raw
                             FROM {src_sql}
                         ),
-                        latest AS (
-                            SELECT symbol,
-                                   COALESCE(MAX(adj_factor) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
-                            FROM all_sym
-                            GROUP BY symbol
-                        )
+                        {ca_cte_sql}
                         SELECT a.symbol, a.trade_time, a.name,
                                {_adj_price_sql('open', adj)} AS open,
                                {_adj_price_sql('high', adj)} AS high,
                                {_adj_price_sql('low', adj)} AS low,
                                {_adj_price_sql('close', adj)} AS close,
                                a.volume, a.amount
-                        FROM all_sym a
+                        FROM {enriched_cte} a
                         JOIN latest l ON a.symbol = l.symbol
                         WHERE 1=1
                           {" ".join(where_extra)}
@@ -1604,6 +2051,7 @@ def query_symbol_bars(
             where_extra.append("AND a.trade_date < ?")
             params.append(before_day)
         try:
+            ca_cte_sql, enriched_cte = _corp_actions_cte_sql(store_dir, "all_sym", "b.trade_date")
             df = con.execute(
                 f"""WITH all_sym AS (
                         SELECT symbol, trade_date, name, open, high, low, close, volume, amount,
@@ -1611,19 +2059,14 @@ def query_symbol_bars(
                                COALESCE(is_raw, false) AS is_raw
                         FROM {src_sql}
                     ),
-                    latest AS (
-                        SELECT symbol,
-                               COALESCE(MAX(adj_factor) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
-                        FROM all_sym
-                        GROUP BY symbol
-                    )
+                    {ca_cte_sql}
                     SELECT a.symbol, a.trade_date, a.name,
                            {_adj_price_sql('open', adj)} AS open,
                            {_adj_price_sql('high', adj)} AS high,
                            {_adj_price_sql('low', adj)} AS low,
                            {_adj_price_sql('close', adj)} AS close,
                            a.volume, a.amount
-                    FROM all_sym a
+                    FROM {enriched_cte} a
                     JOIN latest l ON a.symbol = l.symbol
                     WHERE 1=1
                       {" ".join(where_extra)}
@@ -1721,6 +2164,7 @@ def query_multi_symbol_bars(
     )
     con = _shared_duck_con()
     try:
+        ca_cte_sql, enriched_cte = _corp_actions_cte_sql(store_dir, "all_sym", "b.trade_date")
         df = con.execute(
             f"""WITH all_sym AS (
                     SELECT symbol, secid, trade_date, name, open, high, low, close, volume, amount,
@@ -1728,19 +2172,14 @@ def query_multi_symbol_bars(
                            COALESCE(is_raw, false) AS is_raw
                     FROM {src_sql}
                 ),
-                latest AS (
-                    SELECT symbol,
-                           COALESCE(MAX(adj_factor) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
-                    FROM all_sym
-                    GROUP BY symbol
-                )
+                {ca_cte_sql}
                 SELECT a.symbol, a.secid, a.trade_date, a.name,
                        {_adj_price_sql('open', adj)} AS open,
                        {_adj_price_sql('high', adj)} AS high,
                        {_adj_price_sql('low', adj)} AS low,
                        {_adj_price_sql('close', adj)} AS close,
                        a.volume, a.amount
-                FROM all_sym a
+                FROM {enriched_cte} a
                 JOIN latest l ON a.symbol = l.symbol
                 WHERE 1=1
                   {"AND a.trade_date >= ?" if start_date else ""}
@@ -1852,6 +2291,7 @@ def _load_intraday_panels_duckdb(
             date_parts.append("substr(a.trade_time, 1, 10) <= ?")
             date_params.append(end_date[:10])
         date_where = ("WHERE " + " AND ".join(date_parts)) if date_parts else ""
+        ca_cte_sql, enriched_cte = _corp_actions_cte_sql(store_dir, "scoped", "substr(b.trade_time, 1, 10)")
         df = con.execute(
             f"""WITH scoped AS (
                     SELECT symbol, secid, trade_time, name, market, industry,
@@ -1861,18 +2301,14 @@ def _load_intraday_panels_duckdb(
                     FROM {_source_sql(pat, ('symbol', 'trade_time'), union_by_name=True)}
                     {base_where}
                 ),
-                latest AS (
-                    SELECT symbol,
-                           COALESCE(MAX(adj_factor) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
-                    FROM scoped GROUP BY symbol
-                )
+                {ca_cte_sql}
                 SELECT a.trade_time, a.symbol, a.secid, a.name, a.market, a.industry,
                        {_adj_price_sql('open', adj)} AS open,
                        {_adj_price_sql('high', adj)} AS high,
                        {_adj_price_sql('low', adj)} AS low,
                        {_adj_price_sql('close', adj)} AS close,
                        a.volume, a.amount, a.pct_chg
-                FROM scoped a
+                FROM {enriched_cte} a
                 JOIN latest l ON a.symbol = l.symbol
                 {date_where}
                 ORDER BY a.trade_time, a.symbol""",
@@ -1974,6 +2410,7 @@ def load_panels_duckdb(
             date_params.append(end_date[:10])
         date_where = ("WHERE " + " AND ".join(date_parts)) if date_parts else ""
 
+        ca_cte_sql, enriched_cte = _corp_actions_cte_sql(store_dir, "scoped", "b.trade_date")
         df = con.execute(
             f"""WITH scoped AS (
                     SELECT symbol, secid, trade_date, name, market, industry,
@@ -1983,19 +2420,14 @@ def load_panels_duckdb(
                     FROM {_source_sql(bars_pat, ('symbol', 'trade_date'), union_by_name=True)}
                     {base_where}
                 ),
-                latest AS (
-                    SELECT symbol,
-                           COALESCE(MAX(adj_factor) FILTER (WHERE is_raw AND adj_factor > 0), 1.0) AS latest_af
-                    FROM scoped
-                    GROUP BY symbol
-                )
+                {ca_cte_sql}
                 SELECT a.trade_date, a.symbol, a.secid, a.name, a.market, a.industry,
                        {_adj_price_sql('open', adj)} AS open,
                        {_adj_price_sql('high', adj)} AS high,
                        {_adj_price_sql('low', adj)} AS low,
                        {_adj_price_sql('close', adj)} AS close,
                        a.volume, a.amount, a.pct_chg
-                FROM scoped a
+                FROM {enriched_cte} a
                 JOIN latest l ON a.symbol = l.symbol
                 {date_where}
                 ORDER BY a.trade_date, a.symbol""",

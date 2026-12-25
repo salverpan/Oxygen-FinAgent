@@ -169,6 +169,20 @@ class QuantManager:
         with udb_mod.borrow(self.db_path, readonly=False) as c:
             yield c
 
+    def quant_worker_exe(self) -> str:
+        cands = [
+            os.path.join(self.base_dir, "quant_worker", "quant_worker.exe"),
+            os.path.join(self.base_dir, "quant_worker", "quant_worker"),
+        ]
+        if getattr(sys, "frozen", False):
+            exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+            cands.insert(0, os.path.join(exe_dir, "quant_worker", "quant_worker.exe"))
+            cands.insert(1, os.path.join(exe_dir, "quant_worker", "quant_worker"))
+        for p in cands:
+            if os.path.isfile(p):
+                return p
+        return ""
+
     def quant_python(self) -> str:
         cands = [
             os.path.join(self.base_dir, ".venv_quant", "Scripts", "python.exe"),
@@ -191,10 +205,19 @@ class QuantManager:
                 return p
         return cands[-1]
 
-    def _run_worker_sync(self, cmd: str, params: dict | None = None, timeout: float = 60.0) -> dict:
+    def quant_worker_cmd(self) -> list[str]:
+        exe = self.quant_worker_exe()
+        if exe:
+            return [exe]
         py = self.quant_python()
         script = self.worker_script()
-        if not py or not os.path.isfile(script):
+        if py and os.path.isfile(script):
+            return [py, script]
+        return []
+
+    def _run_worker_sync(self, cmd: str, params: dict | None = None, timeout: float = 60.0) -> dict:
+        base_cmd = self.quant_worker_cmd()
+        if not base_cmd:
             return {
                 "ok": False,
                 "error": "Quant Lab environment (.venv_quant) is not installed yet. Run install_quant.bat in the O2 folder to enable backtesting & factor analysis.",
@@ -210,7 +233,7 @@ class QuantManager:
             env_utf8["PYTHONUTF8"] = "1"
             env_utf8["PYTHONIOENCODING"] = "utf-8"
             proc = subprocess.run(
-                [py, script, "--cmd", cmd, "--db", self.db_path, "--store", self.store_dir, "--in", in_path, "--out", out_path],
+                base_cmd + ["--cmd", cmd, "--db", self.db_path, "--store", self.store_dir, "--in", in_path, "--out", out_path],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -380,6 +403,7 @@ class QuantManager:
             "years": years,
             "incremental_only": True,
             "include_delisted": bool(body.get("include_delisted", True)),
+            "include_watchlist": bool(body.get("include_watchlist", True)),
             "custom_symbols": body.get("custom_symbols") or "",
         }
         title = str(body.get("title") or "增量更新 · 补齐最新交易日")
@@ -400,7 +424,12 @@ class QuantManager:
             return False
 
     def _auto_sync_loop(self) -> None:
-        # Initial warm delay so startup stays snappy
+        """
+        Global Official-Session Watermark Auto-Sync (with app-startup catch-up):
+        - Compares each region's watermark against `latest_closed_session(...)` from `exchange_calendars`.
+        - Automatically handles US/EU DST shifts, official market holidays, and missed runs
+          when the app was closed overnight or over weekends (catches up immediately on next launch).
+        """
         if self._auto_stop.wait(45.0):
             return
         while not self._auto_stop.is_set():
@@ -410,40 +439,63 @@ class QuantManager:
                     now = datetime.datetime.now()
                     today_s = now.strftime("%Y-%m-%d")
                     hhmm = now.strftime("%H:%M")
-                    wd = now.weekday()  # 0=Mon .. 6=Sun
                     scopes_all = set(acfg.get("scopes") or [])
 
-                    # Slot 1: CN + HK post-market incremental update (Mon-Fri >= cn_time)
-                    if wd < 5 and hhmm >= acfg["cn_time"]:
+                    try:
+                        from data_hub.calendars import latest_closed_session
+                        cn_closed = latest_closed_session("SSE", buffer_minutes=30).isoformat()
+                        hk_closed = latest_closed_session("HKEX", buffer_minutes=30).isoformat()
+                        target_apac = max(cn_closed, hk_closed)
+                        target_us = latest_closed_session("NYSE", buffer_minutes=60).isoformat()
+                    except Exception:
+                        wd = now.weekday()
+                        prev_d = (now.date() - datetime.timedelta(days=1)).isoformat()
+                        target_apac = today_s if (wd < 5 and hhmm >= acfg["cn_time"]) else prev_d
+                        target_us = prev_d
+
+                    # Slot 1: CN + HK post-market incremental update (with startup catch-up for prior missed days)
+                    # Wait for configured `cn_time` only when catching today's session; catch up older missed sessions immediately.
+                    apac_ready = (target_apac < today_s) or (hhmm >= acfg["cn_time"])
+                    if apac_ready:
                         last_d, last_ts = self._get_auto_run_mark("cn_hk")
-                        retry_failed = (
-                            last_d == f"{today_s}:retry1"
-                            and (time.time() - last_ts) >= 900.0
-                        )
-                        if last_d != today_s and (not last_d.startswith(today_s) or retry_failed):
-                            cn_scopes = [s for s in ("cn_all", "cn_fundamentals", "etf_pool", "hk_stocks", "cn_5m", "cn_moneyflow") if s in scopes_all]
+                        last_clean = last_d.split(":")[0]
+                        retry_due = last_d.endswith(":retry1") and (time.time() - last_ts) >= 900.0
+                        if (last_clean < target_apac) or (last_d == f"{target_apac}:retry1" and retry_due):
+                            cn_scopes = [
+                                s for s in ("cn_all", "cn_fundamentals", "etf_pool", "hk_stocks", "cn_5m", "cn_moneyflow")
+                                if s in scopes_all
+                            ]
                             if cn_scopes:
                                 j = self.trigger_incremental_sync({
                                     "scopes": cn_scopes,
-                                    "title": f"自动增量更新 · A股/港股 ({today_s})",
+                                    "title": f"自动增量更新 · 亚太/A股/港股 ({target_apac})",
                                 })
-                                self._set_auto_run_mark("cn_hk", today_s if (j and j.get("ok")) else f"{today_s}:retry1")
+                                self._set_auto_run_mark("cn_hk", target_apac if (j and j.get("ok")) else f"{target_apac}:retry1")
 
-                    # Slot 2: US + Global post-market incremental update (Tue-Sat >= us_time)
-                    if (1 <= wd <= 5) and hhmm >= acfg["us_time"] and not self.get_active_sync():
+                    # Slot 2: US + EU + Global post-market incremental update (DST-aware + startup catch-up)
+                    if not self.get_active_sync():
                         last_d, last_ts = self._get_auto_run_mark("us_global")
-                        retry_failed = (
-                            last_d == f"{today_s}:retry1"
-                            and (time.time() - last_ts) >= 900.0
-                        )
-                        if last_d != today_s and (not last_d.startswith(today_s) or retry_failed):
-                            us_scopes = [s for s in ("us_stocks", "us_etf", "us_fundamentals", "global") if s in scopes_all]
+                        last_clean = last_d.split(":")[0]
+                        retry_due = last_d.endswith(":retry1") and (time.time() - last_ts) >= 900.0
+                        # If target_us is yesterday (US closed this morning), respect `us_time` only for today's morning window;
+                        # older missed sessions (e.g. Friday missed on Saturday, now Monday) catch up immediately on startup!
+                        days_behind = 0
+                        try:
+                            days_behind = (now.date() - datetime.date.fromisoformat(target_us)).days
+                        except ValueError:
+                            days_behind = 1
+                        us_ready = (days_behind >= 2) or (hhmm >= acfg["us_time"])
+                        if us_ready and ((last_clean < target_us) or (last_d == f"{target_us}:retry1" and retry_due)):
+                            us_scopes = [
+                                s for s in ("us_stocks", "us_etf", "us_fundamentals", "global")
+                                if s in scopes_all
+                            ]
                             if us_scopes:
                                 j = self.trigger_incremental_sync({
                                     "scopes": us_scopes,
-                                    "title": f"自动增量更新 · 美股/全球 ({today_s})",
+                                    "title": f"自动增量更新 · 美股/欧美/全球 ({target_us})",
                                 })
-                                self._set_auto_run_mark("us_global", today_s if (j and j.get("ok")) else f"{today_s}:retry1")
+                                self._set_auto_run_mark("us_global", target_us if (j and j.get("ok")) else f"{target_us}:retry1")
             except Exception:
                 pass
             if self._auto_stop.wait(60.0):
@@ -459,8 +511,10 @@ class QuantManager:
                 cached["auto_sync"] = self.get_auto_sync_config()
                 return cached
             res = self._run_worker_sync("env_check", {}, timeout=30.0)
-            res["quant_python"] = self.quant_python()
-            res["isolated_venv"] = ".venv_quant" in self.quant_python().replace("\\", "/")
+            built_exe = self.quant_worker_exe()
+            res["quant_python"] = built_exe or self.quant_python()
+            res["isolated_venv"] = bool(built_exe) or (".venv_quant" in self.quant_python().replace("\\", "/"))
+            res["builtin_quant"] = bool(built_exe)
             res["templates"] = STRATEGY_TEMPLATES
             res["active_sync"] = self.get_active_sync()
             res["resumable_sync"] = self._get_resumable_sync()
@@ -801,9 +855,8 @@ class QuantManager:
             self._compute_sem.acquire()
             acquired_sem = True
         self._update_job(job_id, status="running", progress=5, stage="正在启动量化计算引擎...")
-        py = self.quant_python()
-        script = self.worker_script()
-        if not py or not os.path.isfile(script):
+        base_cmd = self.quant_worker_cmd()
+        if not base_cmd:
             if acquired_sem:
                 self._compute_sem.release()
             self._update_job(
@@ -838,7 +891,7 @@ class QuantManager:
             env_utf8["PYTHONIOENCODING"] = "utf-8"
             # Worker communicates via --out JSON + stderr @@PROGRESS@@; discard stdout to prevent Windows 4KB pipe deadlock
             proc = subprocess.Popen(
-                [py, script, "--cmd", job_type, "--db", self.db_path, "--store", self.store_dir, "--in", in_path, "--out", out_path],
+                base_cmd + ["--cmd", job_type, "--db", self.db_path, "--store", self.store_dir, "--in", in_path, "--out", out_path],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,

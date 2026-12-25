@@ -178,7 +178,7 @@ function isEditableTarget(el) {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
   if (el.isContentEditable) return true
   if (typeof el.closest === 'function') {
-    if (el.closest('[contenteditable="true"], .monaco-editor, .cm-editor, .ant-select-open')) {
+    if (el.closest('[contenteditable="true"], .monaco-editor, .cm-editor, [data-shadcn-portal]')) {
       return true
     }
   }

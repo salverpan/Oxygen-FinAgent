@@ -25,6 +25,7 @@ uploads/
 
 # Local scratch scripts
 tmp_ext.py
+_tb.json
 
 # IDE & OS files
 .cursor/

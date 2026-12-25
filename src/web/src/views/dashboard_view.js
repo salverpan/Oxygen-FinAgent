@@ -63,7 +63,7 @@ export const DashboardView = {
               </div>
             </div>
             <div class="ws-strip-actions">
-              <a-dropdown :trigger="['hover', 'click']" placement="bottomRight">
+              <ui-dropdown :trigger="['hover', 'click']" placement="bottomRight">
                 <button type="button" class="ft-icon-btn ws-picker-btn"
                         :title="L('All Pages (' + ((dashboardLayout.workspaces || []).length + (marketLayout.workspaces || []).length) + ')', '全部工作区 (' + ((dashboardLayout.workspaces || []).length + (marketLayout.workspaces || []).length) + ')')"
                         aria-label="切换工作区">
@@ -107,7 +107,7 @@ export const DashboardView = {
                     </div>
                   </div>
                 </template>
-              </a-dropdown>
+              </ui-dropdown>
               <button type="button" class="ft-icon-btn" style="width:24px;height:24px"
                       :title="dashMarketsMode ? L('New Market View', '新建行情视图') : L('New Page', '新建工作区')"
                       :aria-label="dashMarketsMode ? L('New Market View', '新建行情视图') : L('New Page', '新建工作区')"

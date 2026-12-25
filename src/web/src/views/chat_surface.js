@@ -43,7 +43,7 @@ export const ChatSurface = {
       if (!root) return
       const els = {
         chatlog: root.querySelector('.chatlog'),
-        askInput: root.querySelector('.composer-box textarea') || root.querySelector('.composer-box .ant-input'),
+        askInput: root.querySelector('.composer-box textarea'),
         attachInput: root.querySelector('.attach-input'),
         modelWrap: root.querySelector('.model-wrap'),
       }
@@ -90,7 +90,7 @@ export const ChatSurface = {
           <header class="chat-topbar">
             <div class="chat-topbar-left">
               <template v-if="!rail">
-                <aui-tooltip :title="chatSiderOpen ? L('Hide Sessions', '收起会话栏') : L('Show Sessions', '展开会话栏')">
+                <ui-tooltip :title="chatSiderOpen ? L('Hide Sessions', '收起会话栏') : L('Show Sessions', '展开会话栏')">
                   <button type="button"
                           :class="['chat-tb-btn', chatSiderOpen ? 'on' : '']"
                           :aria-label="chatSiderOpen ? '收起会话栏' : '展开会话栏'"
@@ -98,16 +98,16 @@ export const ChatSurface = {
                           @click="toggleChatSider">
                     <span class="icon-svg" v-html="ICO.panelLeft"></span>
                   </button>
-                </aui-tooltip>
-                <aui-tooltip v-if="!chatSiderOpen" title="新建会话">
+                </ui-tooltip>
+                <ui-tooltip v-if="!chatSiderOpen" title="新建会话">
                   <button type="button" class="chat-tb-btn" aria-label="新建会话" @click="newChat">
                     <span class="icon-svg" v-html="ICO.plus"></span>
                   </button>
-                </aui-tooltip>
+                </ui-tooltip>
                 <span class="chat-tb-title" :title="activeChatTitle">{{ activeChatTitle }}</span>
               </template>
               <template v-else>
-                <aui-tooltip :title="railHistOpen ? '返回对话' : '切换会话'">
+                <ui-tooltip :title="railHistOpen ? '返回对话' : '切换会话'">
                   <button type="button"
                           :class="['chat-tb-btn', railHistOpen ? 'on' : '']"
                           aria-label="切换会话"
@@ -115,12 +115,12 @@ export const ChatSurface = {
                           @click="toggleRailHist">
                     <span class="icon-svg" v-html="railHistOpen ? ICO.left : ICO.panelLeft"></span>
                   </button>
-                </aui-tooltip>
-                <aui-tooltip title="新建会话">
+                </ui-tooltip>
+                <ui-tooltip title="新建会话">
                   <button type="button" class="chat-tb-btn" aria-label="新建会话" @click="newChatRail">
                     <span class="icon-svg" v-html="ICO.plus"></span>
                   </button>
-                </aui-tooltip>
+                </ui-tooltip>
                 <button type="button" class="chat-tb-title chat-tb-title-btn" :title="activeChatTitle" @click="toggleRailHist">
                   <span class="chat-tb-title-text">{{ activeChatTitle }}</span>
                   <span class="chat-tb-title-caret" v-html="ICO.caret"></span>
@@ -129,7 +129,7 @@ export const ChatSurface = {
             </div>
             <div class="chat-topbar-right">
               <template v-if="!rail">
-                <aui-tooltip :title="askBrowserBtnTooltip">
+                <ui-tooltip :title="askBrowserBtnTooltip">
                   <button type="button"
                           aria-label="协同浏览器"
                           :aria-pressed="askBrowserOpen"
@@ -142,14 +142,14 @@ export const ChatSurface = {
                           @click="toggleAskBrowserByUser">
                     <span class="icon-svg" v-html="ICO.globe"></span>
                   </button>
-                </aui-tooltip>
+                </ui-tooltip>
               </template>
               <template v-else>
-                <aui-tooltip :title="L('Close', '关闭')">
+                <ui-tooltip :title="L('Close', '关闭')">
                   <button type="button" class="chat-tb-btn" aria-label="关闭 AI 对话" @click="closeRail">
                     <span class="icon-svg" v-html="ICO.close"></span>
                   </button>
-                </aui-tooltip>
+                </ui-tooltip>
               </template>
             </div>
           </header>
@@ -247,30 +247,36 @@ export const ChatSurface = {
                    @touchstart.passive="onChatlogTouchStart"
                    @touchmove.passive="onChatlogTouchMove"
                    @touchend.passive="onChatlogTouchEnd">
-            <div v-for="(m, i) in messages" :key="m.id || ('i' + i)" :class="['msg', m.role, m.streaming ? 'is-streaming' : '']" :style="msgDelay(i, messages.length)">
+            <div v-for="(m, i) in messages" :key="m.id || ('i' + i)" :class="['msg', 'group/msg', m.role, m.streaming ? 'is-streaming' : '']" :style="msgDelay(i, messages.length)">
               <div class="bubble">
                 <div v-if="m.files && m.files.length" class="msg-files">
                   <span v-for="(f, fi) in m.files" :key="fi" class="msg-file">{{ f.name }}</span>
                 </div>
-                <div v-if="m.tools && m.tools.length" class="tools">
-                  <div class="sbf-window" :style="{ height: sbfWindowH(m) + 'px' }">
-                    <div class="sbf-track" :style="{ transform: 'translateY(' + sbfOffset(m) + 'px)' }">
-                      <div v-for="(t, j) in m.tools" :key="j" :class="['sbf-item', sbfItemClass(m, j)]">
-                        <span class="tool-dot" :class="toolDotClass(t)"></span>
-                        <span class="tool-q" :title="toolLabel(t)">{{ toolLabel(t) }}</span>
-                        <span v-if="toolMeta(t)" class="tool-n">{{ toolMeta(t) }}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                <ai-reasoning
+                  v-if="m.role === 'assistant' && ((m.reasoningSteps && m.reasoningSteps.length) || m.reasoning)"
+                  :steps="m.reasoningSteps || []"
+                  :text="m.reasoning || ''"
+                  :streaming="!!m.streaming"
+                />
+                <ai-chain-of-thought
+                  v-if="m.role === 'assistant' && m.tools && m.tools.length"
+                  :tools="m.tools"
+                  :streaming="!!m.streaming"
+                  :tool-label="toolLabel"
+                  :tool-meta="toolMeta"
+                />
                 <div v-if="m.error" class="chat-error">{{ m.error }}</div>
                 <div v-if="m.role === 'assistant' && !m.ask && (m.streaming || m.content)"
                      class="answer-text"
                      :ref="(el) => bindAnswer(m, el, host)"
-                     @click="onAnswerClick($event, m)"></div>
+                     @click="onAnswerClick($event, m)"
+                     @mouseover="onAnswerMouseover($event, m)"
+                     @mouseout="onAnswerMouseout($event)"></div>
                 <div v-else-if="m.content" class="answer-text"
                      v-html="renderAnswer(m.content, m)"
-                     @click="onAnswerClick($event, m)"></div>
+                     @click="onAnswerClick($event, m)"
+                     @mouseover="onAnswerMouseover($event, m)"
+                     @mouseout="onAnswerMouseout($event)"></div>
                 <div v-else-if="m.stopped && !m.streaming && !m.ask" class="hint">已停止</div>
                 <div v-if="railVisuals(m).length" class="chat-vis-list">
                   <lazy-chat-visual v-for="(vis, vi) in railVisuals(m)" :key="vis.id || ('vis-' + vi)"
@@ -290,97 +296,44 @@ export const ChatSurface = {
                                     @pick-symbol="openMarketDetail"
                                     @toggle-watchlist="toggleWatchlistSymbol" />
                 </div>
-                <div v-if="m.ask && m.ask.questions && m.ask.questions.length" class="ask-card">
-                  <div class="ask-card-head">
-                    <span>{{ m.ask.intent === 'recommend' ? L('Recommended', '推荐') : L('Clarification Needed', '请补充关键条件') }}</span>
-                    <span v-if="m.ask.questions.length > 1" class="ask-step">{{ (m.ask.step || 0) + 1 }} / {{ m.ask.questions.length }}</span>
-                  </div>
-                  <aui-step-swap :step-key="m.ask.step || 0" :direction="m.ask._dir || 1">
-                    <div v-for="q in askCurrentQs(m)" :key="q.id" class="ask-q">
-                      <div class="ask-q-prompt" data-i18n-skip>{{ q.prompt }}</div>
-                      <div class="ask-opts">
-                        <button type="button" v-for="o in q.options" :key="o.id"
-                                :class="['ask-opt', askPicked(m, q, o.id) ? 'on' : '']"
-                                :disabled="m.ask.submitted"
-                                @click="toggleAskOpt(m, q, o)">
-                          <span data-i18n-skip>{{ o.label }}</span>
-                          <span v-if="o.recommended" class="ask-rec">{{ L('Suggested', '建议') }}</span>
-                        </button>
-                        <button type="button" v-if="q.allow_other !== false"
-                                :class="['ask-opt', askOtherOn(m, q) ? 'on' : '']"
-                                :disabled="m.ask.submitted"
-                                @click="pickAskOther(m, q)">{{ L('Other', '其他') }}</button>
-                      </div>
-                      <a-input v-if="askOtherOn(m, q)"
-                               v-model:value="m.ask.otherText[q.id]"
-                               class="ask-other-input"
-                               :placeholder="L('Enter details…', '请输入具体情况')"
-                               :disabled="m.ask.submitted"
-                               @pressEnter="nextAsk(m)" />
-                    </div>
-                  </aui-step-swap>
-                  <div v-if="!m.ask.submitted" class="ask-nav">
-                    <a-button v-if="m.ask.questions.length > 1" :disabled="!(m.ask.step > 0)" @click="prevAsk(m)">{{ L('Previous', '上一项') }}</a-button>
-                    <a-button type="primary" :disabled="!askStepDone(m) || asking" @click="nextAsk(m)">{{ askLastStep(m) ? L('Submit', '提交') : L('Next', '下一项') }}</a-button>
-                  </div>
-                  <div v-else class="hint ask-done">{{ L('Submitted', '已提交') }}</div>
-                </div>
-                <div v-if="displaySources(m).length" class="srcs">
-                  <aui-disclosure :open="!!m.showSrc">
-                    <div style="padding-bottom:6px">
-                      <div v-for="s in displaySources(m)" :key="s.n" class="src" role="button" tabindex="0"
-                           @click="openDoc(s.doc_id, s.chunk_id)" @keydown.enter.prevent="openDoc(s.doc_id, s.chunk_id)">
-                        <span class="src-n">〔{{ s.n }}〕</span>
-                        <span class="src-head">
-                          <b>{{ s.title }}</b>
-                          <span v-if="s.doc_no" class="docno"> {{ s.doc_no }}</span>
-                          <span v-if="s.article" class="loc"> {{ s.article }}</span>
-                          <span v-if="s.page" class="loc"> · 第 {{ s.page }} 页</span>
-                        </span>
-                        <div class="src-text">{{ s.text }}</div>
-                      </div>
-                    </div>
-                  </aui-disclosure>
-                  <div class="srcs-head" role="button" tabindex="0" :aria-expanded="!!m.showSrc"
-                       @click="toggleSrc(m)" @keydown.enter.prevent="toggleSrc(m)">
-                    <span :class="['srcs-chev', m.showSrc ? 'open' : '']" v-html="ICO.chevron"></span>
-                    <span>依据 {{ displaySources(m).length }} 条</span>
-                    <span class="hint">{{ m.showSrc ? '收起' : '展开' }}</span>
-                  </div>
-                </div>
-                <div v-if="m.webSources && m.webSources.length" class="srcs web-srcs">
-                  <aui-disclosure :open="!!m.showWebSrc">
-                    <div style="padding-bottom:6px">
-                      <div v-for="(ws, wi) in sortedWebSources(m)" :key="ws.url || ('ws-' + wi)"
-                           :class="['src', 'web-src', ws.cited ? 'is-cited' : '']"
-                           role="button" tabindex="0"
-                           @click="openWebSource(ws.url)" @keydown.enter.prevent="openWebSource(ws.url)">
-                        <div class="web-src-top">
-                          <span class="src-n">{{ wi + 1 }}</span>
-                          <span class="src-head web-src-title"><b>{{ ws.title || ws.url }}</b></span>
-                          <span v-if="ws.cited" class="web-src-badge">已引用</span>
-                        </div>
-                        <div class="web-src-meta">
-                          <span>{{ ws.site || webSourceHost(ws.url) }}</span>
-                          <span v-if="ws.date">· {{ ws.date }}</span>
-                          <span v-if="ws.score != null">· 相关度 {{ ws.score }}</span>
-                        </div>
-                        <div v-if="ws.snippet" class="src-text">{{ ws.snippet }}</div>
-                      </div>
-                    </div>
-                  </aui-disclosure>
-                  <div class="srcs-head" role="button" tabindex="0" :aria-expanded="!!m.showWebSrc"
-                       @click="toggleWebSrc(m)" @keydown.enter.prevent="toggleWebSrc(m)">
-                    <span :class="['srcs-chev', m.showWebSrc ? 'open' : '']" v-html="ICO.chevron"></span>
-                    <span>联网来源 {{ m.webSources.length }} 条</span>
-                    <span v-if="citedWebCount(m)" class="web-src-cited-pill">引用 {{ citedWebCount(m) }}</span>
-                    <span class="hint">{{ m.showWebSrc ? '收起' : '展开' }}</span>
-                  </div>
-                </div>
+                <ai-ask-card
+                  v-if="m.ask && m.ask.questions && m.ask.questions.length"
+                  :message="m"
+                  :asking="asking"
+                  :current-questions="askCurrentQs(m)"
+                  :is-picked="askPicked"
+                  :is-other-on="askOtherOn"
+                  :step-done="askStepDone(m)"
+                  :is-last-step="askLastStep(m)"
+                  @toggle-opt="toggleAskOpt"
+                  @pick-other="pickAskOther"
+                  @prev="prevAsk"
+                  @next="nextAsk"
+                />
+                <ai-sources
+                  v-if="m.role === 'assistant' && (displaySources(m).length || (m.webSources && m.webSources.length))"
+                  :doc-sources="displaySources(m)"
+                  :web-sources="m.webSources || []"
+                  @open-doc="(s) => openDoc(s.doc_id, s.chunk_id)"
+                  @open-web="(url) => openWebSource(url)"
+                />
+                <ai-message-actions
+                  v-if="m.role === 'assistant' && !m.streaming && m.content"
+                  :content="m.content"
+                  :can-regenerate="!asking && i === messages.length - 1"
+                  :always-visible="i === messages.length - 1"
+                  @regenerate="regenerateAssistantMsg(i)"
+                />
               </div>
             </div>
           </div>
           </aui-scroll-fade>
+          <ai-citation-card
+            :citation="hoveredCitation"
+            @enter="keepCitationOpen"
+            @leave="closeCitationSoon"
+            @open="openHoveredCitation"
+          />
           </div>
 
           <div class="composer">
@@ -465,16 +418,16 @@ export const ChatSurface = {
                   <button type="button" class="attach-x" aria-label="移除附件" @click="removeAttach(a.id)">×</button>
                 </div>
               </div>
-              <a-textarea v-model:value="question" :auto-size="{ minRows: rail ? 2 : 3, maxRows: 6 }"
+              <ui-textarea v-model:value="question" :auto-size="{ minRows: rail ? 2 : 3, maxRows: 6 }"
                 placeholder="输入问题，Enter 发送，可直接粘贴文件"
                 @keydown="onAskKeydown" />
               <div class="composer-bar">
-                <aui-tooltip title="添加附件">
+                <ui-tooltip title="添加附件">
                   <button type="button" class="attach-btn" aria-label="添加附件" :disabled="asking" @click="pickAttach">
                     <span class="icon-svg" v-html="ICO.plus"></span>
                   </button>
-                </aui-tooltip>
-                <aui-tooltip :title="webSearchBtnTooltip">
+                </ui-tooltip>
+                <ui-tooltip :title="webSearchBtnTooltip">
                   <button type="button"
                           aria-label="联网搜索"
                           :aria-pressed="!!cfg.web_search"
@@ -482,7 +435,7 @@ export const ChatSurface = {
                           @click="toggleWebSearch">
                     <span class="icon-svg" v-html="ICO.search"></span>
                   </button>
-                </aui-tooltip>
+                </ui-tooltip>
                 <input class="attach-input" type="file" multiple
                        accept=".xlsx,.csv,.pdf,.doc,.docx,.md,.markdown,.json,.txt,.jpg,.jpeg,.png,.tif,.tiff,.svg,.webp,.heif,.heic" @change="onAttachPicked" />
                 <span class="spacer"></span>
@@ -559,15 +512,15 @@ export const ChatSurface = {
                     </aui-menu-pop>
                   </aui-menu-pop>
                 </div>
-                <aui-tooltip :title="asking ? '停止' : '发送'">
-                  <a-button type="primary" class="icon-btn send-btn" :aria-label="asking ? '停止生成' : '发送消息'" @click="asking ? stopAsk() : send()">
+                <ui-tooltip :title="asking ? '停止' : '发送'">
+                  <ui-button type="primary" class="icon-btn send-btn" :aria-label="asking ? '停止生成' : '发送消息'" @click="asking ? stopAsk() : send()">
                     <template #icon>
                       <span class="icon-svg">
                         <aui-icon-swap :icon-key="asking ? 'stop' : 'send'" :html="asking ? ICO.stop : ICO.send" :spin="false" />
                       </span>
                     </template>
-                  </a-button>
-                </aui-tooltip>
+                  </ui-button>
+                </ui-tooltip>
               </div>
             </div>
           </div>
@@ -575,17 +528,17 @@ export const ChatSurface = {
           <transition name="chat-rail-hist">
             <div v-if="rail && railHistOpen" class="chat-rail-hist">
               <div class="chat-rail-hist-head">
-                <aui-tooltip title="返回对话">
+                <ui-tooltip title="返回对话">
                   <button type="button" class="chat-tb-btn" aria-label="返回对话" @click="closeRailHist">
                     <span class="icon-svg" v-html="ICO.left"></span>
                   </button>
-                </aui-tooltip>
+                </ui-tooltip>
                 <span class="chat-rail-hist-title">会话</span>
-                <aui-tooltip title="新建会话">
+                <ui-tooltip title="新建会话">
                   <button type="button" class="chat-tb-btn" aria-label="新建会话" @click="newChatRail">
                     <span class="icon-svg" v-html="ICO.plus"></span>
                   </button>
-                </aui-tooltip>
+                </ui-tooltip>
               </div>
               <div class="chat-rail-hist-body">
                 <div class="chat-sider-inner">

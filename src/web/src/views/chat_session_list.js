@@ -36,11 +36,11 @@ export const ChatSessionList = {
   <div v-if="showHead" class="hist-head">
     <span class="hist-head-label">{{ cfg.ui_density === 'compact' ? '最近' : '会话' }}</span>
     <span class="hist-head-actions">
-      <aui-tooltip title="新建会话">
+      <ui-tooltip title="新建会话">
         <button type="button" class="hist-tool" aria-label="新建会话" @click="createChat">
           <span class="nav-ico" v-html="ICO.plus"></span>
         </button>
-      </aui-tooltip>
+      </ui-tooltip>
     </span>
   </div>
 

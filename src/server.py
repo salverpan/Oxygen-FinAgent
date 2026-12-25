@@ -275,6 +275,7 @@ class State:
             self.terminal_modules,
         )
         self.terminal_modules.bus = self.bus
+        self.market.bus = self.bus
         self.bus.start_background()
         self.quant = quant_mod.QuantManager(
             self.base,
@@ -403,7 +404,10 @@ _STATIC_CACHE: OrderedDict[str, tuple[int, int, str, bytes, bytes | None]] = Ord
 _STATIC_CACHE_LOCK = threading.Lock()
 _STATIC_CACHE_MAX = 64
 _CHATS_LOCK = threading.Lock()
-_CHATS_CACHE: tuple[str, int, int, list, str] | None = None
+_CHART_PREFS_LOCK = threading.Lock()
+_CHATS_CACHE: tuple[str, int, int, list, str, dict[str, int]] | None = None
+_CHATS_MAX_COUNT = 500
+_CHATS_MAX_TOMBSTONES = 1000
 _COMPRESSIBLE_CTYPES = (
     "application/javascript",
     "application/json",
@@ -735,6 +739,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._market_watchlist_get()
         if path == "/api/market/drawings":
             return self._market_drawings_get(qs)
+        if path == "/api/market/chart_prefs":
+            return self._market_chart_prefs_get()
         if path == "/api/chart/state":
             return self._chart_state_get(qs)
         if path == "/api/chart/commands":
@@ -871,6 +877,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._update_cancel()
         if u.path == "/api/chats":
             return self._chats_save()
+        if u.path == "/api/chats/delete":
+            return self._chats_delete()
         if u.path == "/api/news/feeds/save":
             return self._news_feed_save()
         if u.path == "/api/news/feeds/delete":
@@ -901,10 +909,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._market_layout_save()
         if u.path == "/api/market/watchlist":
             return self._market_watchlist_post()
+        if u.path == "/api/market/active_symbol":
+            return self._market_active_symbol_post()
         if u.path == "/api/market/news_feedback":
             return self._market_news_feedback()
+        if u.path == "/api/market/news_wire":
+            return self._market_news_wire()
         if u.path == "/api/market/drawings":
             return self._market_drawings_post()
+        if u.path == "/api/market/chart_prefs":
+            return self._market_chart_prefs_post()
         if u.path == "/api/chart/state":
             return self._chart_state_post()
         if u.path == "/api/chart/command_result":
@@ -1159,6 +1173,7 @@ class Handler(BaseHTTPRequestHandler):
         raw_bw_ctx = body.get("browser_context")
         browser_context = raw_bw_ctx if isinstance(raw_bw_ctx, dict) else None
         chat_surface = str(body.get("chat_surface") or "").strip().lower()
+        session_id = str(body.get("session_id") or "").strip()
         if not isinstance(messages, list) or not messages:
             return self._err("消息为空")
         if not isinstance(prior_sources, list):
@@ -1205,6 +1220,7 @@ class Handler(BaseHTTPRequestHandler):
                     web_search=web_search,
                     browser_context=browser_context,
                     chat_surface=chat_surface,
+                    session_id=session_id or None,
                     news_mgr=STATE.news,
                     market_mgr=STATE.market,
                     quant_mgr=STATE.quant,
@@ -2200,74 +2216,188 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"ok": True, "path": target_dir})
 
     def _chats_path(self) -> str:
-        d = os.path.dirname(STATE.db_path)
-        os.makedirs(d, exist_ok=True)
-        return os.path.join(d, "chats.json")
+        # 统一存放在 %LOCALAPPDATA%\O2\chats.json，bat/exe 与任意回退端口共用同一份数据
+        canonical = os.path.join(user_data_dir(), "chats.json")
+        if not os.path.isfile(canonical):
+            legacy = os.path.join(os.path.dirname(STATE.db_path), "chats.json")
+            if os.path.abspath(legacy) != os.path.abspath(canonical) and os.path.isfile(legacy):
+                try:
+                    with _CHATS_LOCK:
+                        if not os.path.isfile(canonical):
+                            tmp = f"{canonical}.mig.{threading.get_ident()}"
+                            with open(legacy, "rb") as src, open(tmp, "wb") as dst:
+                                dst.write(src.read())
+                            os.replace(tmp, canonical)
+                except OSError:
+                    return legacy
+        return canonical
+
+    @staticmethod
+    def _normalize_deleted_ids(raw: object) -> dict[str, int]:
+        out: dict[str, int] = {}
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                sid = str(k or "").strip()
+                if not sid:
+                    continue
+                try:
+                    ts = int(v or 0)
+                except (TypeError, ValueError):
+                    ts = 0
+                out[sid] = ts
+        elif isinstance(raw, list):
+            now_ms = int(time.time() * 1000)
+            for k in raw:
+                sid = str(k or "").strip()
+                if sid:
+                    out[sid] = now_ms
+        if len(out) > _CHATS_MAX_TOMBSTONES:
+            keep = sorted(out.items(), key=lambda kv: kv[1], reverse=True)[:_CHATS_MAX_TOMBSTONES]
+            out = dict(keep)
+        return out
+
+    def _chats_load_locked(self, p: str) -> tuple[list[dict], str, dict[str, int]]:
+        global _CHATS_CACHE
+        if not os.path.isfile(p):
+            return [], "", {}
+        try:
+            st = os.stat(p)
+            if (
+                _CHATS_CACHE
+                and _CHATS_CACHE[0] == p
+                and _CHATS_CACHE[1] == st.st_mtime_ns
+                and _CHATS_CACHE[2] == st.st_size
+            ):
+                return _CHATS_CACHE[3], _CHATS_CACHE[4], _CHATS_CACHE[5]
+            with open(p, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                chats_list, active_id, deleted_ids = data, "", {}
+            elif isinstance(data, dict):
+                chats_list = data.get("chats") if isinstance(data.get("chats"), list) else []
+                active_id = str(data.get("active_id") or "")
+                deleted_ids = self._normalize_deleted_ids(data.get("deleted_ids"))
+            else:
+                chats_list, active_id, deleted_ids = [], "", {}
+            _CHATS_CACHE = (p, st.st_mtime_ns, st.st_size, chats_list, active_id, deleted_ids)
+            return chats_list, active_id, deleted_ids
+        except Exception:
+            return [], "", {}
+
+    def _chats_write_locked(
+        self,
+        p: str,
+        chats: list[dict],
+        active_id: str,
+        deleted_ids: dict[str, int],
+    ) -> None:
+        global _CHATS_CACHE
+        trimmed_deleted = self._normalize_deleted_ids(deleted_ids)
+        tmp = f"{p}.tmp.{threading.get_ident()}"
+        payload = json.dumps(
+            {"chats": chats, "active_id": active_id, "deleted_ids": trimmed_deleted},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(payload)
+        os.replace(tmp, p)
+        st_new = os.stat(p)
+        _CHATS_CACHE = (p, st_new.st_mtime_ns, st_new.st_size, chats, active_id, trimmed_deleted)
 
     def _chats_get(self) -> None:
-        global _CHATS_CACHE
         p = self._chats_path()
         if not os.path.isfile(p):
-            return self._json({"ok": True, "chats": [], "active_id": ""})
-        chats_list: list = []
-        active_id = ""
+            return self._json({"ok": True, "chats": [], "active_id": "", "deleted_ids": []})
+        with _CHATS_LOCK:
+            chats_list, active_id, deleted_ids = self._chats_load_locked(p)
+            if deleted_ids:
+                chats_list = [c for c in chats_list if isinstance(c, dict) and str(c.get("id") or "") not in deleted_ids]
+        return self._json({
+            "ok": True,
+            "chats": chats_list,
+            "active_id": active_id,
+            "deleted_ids": list(deleted_ids.keys()),
+        })
+
+    def _chats_delete(self) -> None:
+        body = self._body()
+        raw_ids = body.get("ids")
+        active_id = str(body.get("active_id") or "")
+        if not isinstance(raw_ids, list):
+            return self._err("invalid ids")
+        drop = {str(x).strip() for x in raw_ids if str(x or "").strip()}
+        if not drop:
+            return self._json({"ok": True, "deleted": [], "count": 0})
+        p = self._chats_path()
+        now_ms = int(time.time() * 1000)
         try:
             with _CHATS_LOCK:
-                st = os.stat(p)
-                if _CHATS_CACHE and _CHATS_CACHE[0] == p and _CHATS_CACHE[1] == st.st_mtime_ns and _CHATS_CACHE[2] == st.st_size:
-                    chats_list, active_id = _CHATS_CACHE[3], _CHATS_CACHE[4]
-                else:
-                    with open(p, encoding="utf-8") as f:
-                        data = json.load(f)
-                    if isinstance(data, list):
-                        chats_list, active_id = data, ""
-                    elif isinstance(data, dict):
-                        chats_list = data.get("chats") if isinstance(data.get("chats"), list) else []
-                        active_id = str(data.get("active_id") or "")
-                    else:
-                        chats_list, active_id = [], ""
-                    _CHATS_CACHE = (p, st.st_mtime_ns, st.st_size, chats_list, active_id)
-        except Exception:
-            chats_list, active_id = [], ""
-        return self._json({"ok": True, "chats": chats_list, "active_id": active_id})
+                existing_list, cur_active, deleted_ids = self._chats_load_locked(p)
+                kept = [c for c in existing_list if isinstance(c, dict) and str(c.get("id") or "") not in drop]
+                next_deleted = dict(deleted_ids)
+                for cid in drop:
+                    next_deleted[cid] = now_ms
+                next_active = active_id if "active_id" in body else cur_active
+                if next_active in drop:
+                    next_active = str(kept[0].get("id") or "") if kept else ""
+                self._chats_write_locked(p, kept, next_active, next_deleted)
+            return self._json({
+                "ok": True,
+                "deleted": sorted(drop),
+                "count": len(kept),
+                "active_id": next_active,
+            })
+        except Exception as e:
+            return self._err(str(e))
 
     def _chats_save(self) -> None:
-        global _CHATS_CACHE
-        body = self._body()
+        body = self._body(max_bytes=64 * 1024 * 1024)
         incoming = body.get("chats")
         replace_all = bool(body.get("replace"))
         active_id = str(body.get("active_id") or "")
+        raw_restore = body.get("restore_ids")
+        restore_ids = (
+            {str(x).strip() for x in raw_restore if str(x or "").strip()}
+            if isinstance(raw_restore, list)
+            else set()
+        )
         if not isinstance(incoming, list):
             return self._err("invalid chats")
         p = self._chats_path()
+        now_ms = int(time.time() * 1000)
         try:
             with _CHATS_LOCK:
-                existing_list: list[dict] = []
-                if not replace_all and os.path.isfile(p):
-                    try:
-                        st = os.stat(p)
-                        if _CHATS_CACHE and _CHATS_CACHE[0] == p and _CHATS_CACHE[1] == st.st_mtime_ns and _CHATS_CACHE[2] == st.st_size:
-                            existing_list = _CHATS_CACHE[3]
-                        else:
-                            with open(p, encoding="utf-8") as f:
-                                old_raw = json.load(f)
-                            if isinstance(old_raw, list):
-                                existing_list = old_raw
-                            elif isinstance(old_raw, dict) and isinstance(old_raw.get("chats"), list):
-                                existing_list = old_raw["chats"]
-                    except Exception:
-                        existing_list = []
+                existing_list, _cur_active, deleted_ids = self._chats_load_locked(p)
+                next_deleted = dict(deleted_ids)
+                for rid in restore_ids:
+                    next_deleted.pop(rid, None)
                 if replace_all:
-                    merged = [c for c in incoming if isinstance(c, dict) and c.get("id")][:100]
+                    incoming_ids = {
+                        str(c["id"]) for c in incoming if isinstance(c, dict) and c.get("id")
+                    }
+                    for c in existing_list:
+                        if isinstance(c, dict) and c.get("id"):
+                            cid = str(c["id"])
+                            if cid not in incoming_ids:
+                                next_deleted[cid] = now_ms
+                    merged = [
+                        c for c in incoming
+                        if isinstance(c, dict) and c.get("id")
+                    ][:_CHATS_MAX_COUNT]
                 else:
                     by_id: dict[str, dict] = {}
                     for c in existing_list:
                         if isinstance(c, dict) and c.get("id"):
-                            by_id[str(c["id"])] = c
+                            cid = str(c["id"])
+                            if cid not in next_deleted:
+                                by_id[cid] = c
                     for c in incoming:
                         if not isinstance(c, dict) or not c.get("id"):
                             continue
                         cid = str(c["id"])
+                        if cid in next_deleted and cid not in restore_ids:
+                            continue
                         prev = by_id.get(cid)
                         if not prev:
                             by_id[cid] = c
@@ -2281,14 +2411,8 @@ class Handler(BaseHTTPRequestHandler):
                         by_id.values(),
                         key=lambda x: int(x.get("activeAt") or x.get("updatedAt") or x.get("createdAt") or 0),
                         reverse=True,
-                    )[:100]
-                tmp = f"{p}.tmp.{threading.get_ident()}"
-                payload = json.dumps({"chats": merged, "active_id": active_id}, ensure_ascii=False, separators=(",", ":"))
-                with open(tmp, "w", encoding="utf-8") as f:
-                    f.write(payload)
-                os.replace(tmp, p)
-                st_new = os.stat(p)
-                _CHATS_CACHE = (p, st_new.st_mtime_ns, st_new.st_size, merged, active_id)
+                    )[:_CHATS_MAX_COUNT]
+                self._chats_write_locked(p, merged, active_id, next_deleted)
             return self._json({"ok": True, "count": len(merged)})
         except Exception as e:
             return self._err(str(e))
@@ -2843,6 +2967,19 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._err(str(e))
 
+    def _market_news_wire(self) -> None:
+        body = self._body()
+        secid = str(body.get("secid") or "").strip()
+        name = str(body.get("name") or "").strip()
+        force = bool(body.get("force", True))
+        if not secid:
+            return self._err("secid 不能为空")
+        try:
+            res = STATE.market.refresh_symbol_wire(secid, name=name, force=force)
+            return self._json(res)
+        except Exception as e:
+            return self._err(str(e))
+
     def _chart_state_get(self, qs: dict) -> None:
         target = (qs.get("target") or ["active"])[0]
         include_all = (qs.get("all") or ["0"])[0] in ("1", "true", "yes")
@@ -2851,14 +2988,31 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._err(str(e))
 
+    def _market_active_symbol_post(self) -> None:
+        body = self._body()
+        secid = str(body.get("secid") or "").strip()
+        symbol = str(body.get("symbol") or secid).strip()
+        try:
+            STATE.bus.set_active_chart_symbol(secid, symbol)
+            return self._json({"ok": True, "secid": secid, "symbol": symbol})
+        except Exception as e:
+            return self._err(str(e))
+
     def _chart_state_post(self) -> None:
         body = self._body()
         try:
+            inst_id = str(body.get("instance_id") or "main")
+            st_obj = body.get("state") if isinstance(body.get("state"), dict) else {}
             res = chart_bridge_mod.BRIDGE.update_state(
-                str(body.get("instance_id") or "main"),
-                body.get("state") if isinstance(body.get("state"), dict) else {},
+                inst_id,
+                st_obj,
                 active=bool(body.get("active")),
             )
+            if inst_id == "main" and st_obj.get("secid"):
+                try:
+                    STATE.bus.set_active_chart_symbol(str(st_obj.get("secid") or ""), str(st_obj.get("symbol") or ""))
+                except Exception:
+                    pass
             return self._json(res)
         except Exception as e:
             return self._err(str(e))
@@ -2923,6 +3077,42 @@ class Handler(BaseHTTPRequestHandler):
                     return self._err("drawings 必须是数组")
                 items = STATE.market.store.save_drawings(secid, drawings, interval=interval)
             return self._json({"ok": True, "secid": secid, "interval": interval, "scope": "symbol", "drawings": items})
+        except Exception as e:
+            return self._err(str(e))
+
+    def _chart_prefs_path(self) -> str:
+        return os.path.join(user_data_dir(), "chart_prefs.json")
+
+    def _market_chart_prefs_get(self) -> None:
+        p = self._chart_prefs_path()
+        try:
+            with _CHART_PREFS_LOCK:
+                if not os.path.isfile(p):
+                    return self._json({"ok": True, "prefs": None})
+                with open(p, encoding="utf-8") as f:
+                    data = json.load(f)
+            if not isinstance(data, dict):
+                return self._json({"ok": True, "prefs": None})
+            return self._json({"ok": True, "prefs": data})
+        except Exception:
+            return self._json({"ok": True, "prefs": None})
+
+    def _market_chart_prefs_post(self) -> None:
+        body = self._body()
+        prefs = body.get("prefs") if isinstance(body.get("prefs"), dict) else (body if isinstance(body, dict) else None)
+        if not isinstance(prefs, dict):
+            return self._err("prefs 必须是对象")
+        try:
+            payload = json.dumps(prefs, ensure_ascii=False, separators=(",", ":"))
+            if len(payload.encode("utf-8")) > 2 * 1024 * 1024:
+                return self._err("chart_prefs 体积超出上限")
+            p = self._chart_prefs_path()
+            with _CHART_PREFS_LOCK:
+                tmp = f"{p}.tmp.{threading.get_ident()}"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(payload)
+                os.replace(tmp, p)
+            return self._json({"ok": True, "updatedAt": prefs.get("updatedAt") or int(time.time() * 1000)})
         except Exception as e:
             return self._err(str(e))
 

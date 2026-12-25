@@ -3,6 +3,17 @@ from __future__ import annotations
 """O2 Unified Stock Data Foundation (`src/data_hub`)."""
 
 from .base import BaseDataProvider
+from .calendars import (
+    calendar_available,
+    expected_latest_session,
+    has_session_closed_today,
+    is_open_now,
+    is_session,
+    is_within_post_close_buffer,
+    latest_closed_session,
+    latest_session_on_or_before,
+    register_cn_trade_dates,
+)
 from .circuit_breaker import CircuitBreaker, RateLimiter
 from .manager import DataHub, DataProviderManager, resample_bars_list
 from .schema import (
@@ -41,6 +52,15 @@ from .symbols import (
 
 __all__ = [
     "BaseDataProvider",
+    "calendar_available",
+    "expected_latest_session",
+    "has_session_closed_today",
+    "is_open_now",
+    "is_session",
+    "is_within_post_close_buffer",
+    "latest_closed_session",
+    "latest_session_on_or_before",
+    "register_cn_trade_dates",
     "CircuitBreaker",
     "RateLimiter",
     "DataProviderManager",

@@ -7,7 +7,6 @@ import { getEchartsSync, loadEcharts } from './echarts_loader.js'
 import { ensureDomainStyle } from './style_loader.js'
 
 const SuperChart = defineAsyncComponent(() => import('./views/tradingview_workbench.js').then((m) => m.TradingViewWorkbench))
-const LightweightLiveChart = defineAsyncComponent(() => import('./kline_drawing.js').then((m) => m.LightweightLiveChart))
 
 const STAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>'
 const STAR_FILL_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>'
@@ -346,7 +345,7 @@ export const BUILTIN_GALLERY_CATALOG = [
     categoryLabel: '全球盘面',
     scopes: ['dashboard', 'markets'],
     defaultW: 16, defaultH: 14, minW: 8, minH: 9,
-    summary: '完整超级图表引擎：多周期/复权、指标与 Pine 策略、画线工具、事件标记，AI 可实时观察与操作',
+    summary: '统一超级图表引擎：K 线/折线、多标的百分比/双轴/副图叠加对比、多周期复权、指标与 Pine 策略、画线工具',
     thumbnail: makeSvgThumb('pro_kline'),
   },
   {
@@ -397,7 +396,7 @@ export const BUILTIN_GALLERY_CATALOG = [
     categoryLabel: '宏观跨资产',
     scopes: ['dashboard', 'markets'],
     defaultW: 12, defaultH: 11, minW: 6, minH: 7,
-    summary: '多资产同起点（Base=100）相对强弱对比，支持全球指数、宏观大类、科技龙头与自定义标的',
+    summary: '基于超级图表引擎的多资产同起点百分比叠加对比，支持全球指数、宏观大类、中美科技与自定义组合',
     thumbnail: makeSvgThumb('rebased'),
   },
   {
@@ -1405,7 +1404,7 @@ const QUANT_FETCH_CACHE = new Map()
 const QUANT_INFLIGHT = new Map()
 
 export const QuantWidget = {
-  components: { 'o2-echarts': O2Echarts, 'symbol-picker': SymbolPicker, 'super-chart': SuperChart, 'lightweight-live-chart': LightweightLiveChart },
+  components: { 'o2-echarts': O2Echarts, 'symbol-picker': SymbolPicker, 'super-chart': SuperChart },
   props: {
     type: { type: String, required: true },
     widgetId: { type: String, default: '' },
@@ -1470,9 +1469,82 @@ export const QuantWidget = {
 
     const watchlistSet = computed(() => new Set((props.watchlist || []).map((w) => w.secid)))
 
+    const rebasedActiveList = computed(() => {
+      if (rebasedGroup.value === 'custom' && customCompareList.value.length) {
+        return customCompareList.value
+      }
+      const grp = REBASED_GROUPS.find((g) => g.id === rebasedGroup.value) || REBASED_GROUPS[0]
+      return parseCustomSecidList(grp.secids)
+    })
+
+    const proKlineInitialCompares = computed(() => {
+      if (props.type === 'rebased_compare') {
+        const list = rebasedActiveList.value
+        const sm = String((props.config && (props.config.scale_mode || props.config.scaleMode)) || 'pct')
+        return list.slice(1).map((it) => ({
+          secid: it.secid,
+          symbol: it.symbol || it.secid,
+          name: it.name && it.name !== it.secid ? it.name : '',
+          scale_mode: sm,
+        }))
+      }
+      const cfg = props.config || {}
+      const raw = cfg.compares || cfg.compare || cfg.overlays_secids
+      return Array.isArray(raw) && raw.length ? raw : []
+    })
+
+    const superChartSecid = computed(() => {
+      if (props.type === 'rebased_compare') {
+        const first = rebasedActiveList.value[0]
+        return (first && first.secid) || '0.399300'
+      }
+      return (props.config && props.config.secid) || secid.value
+    })
+
+    const superChartSymbol = computed(() => {
+      if (props.type === 'rebased_compare') {
+        const first = rebasedActiveList.value[0]
+        return (first && (first.symbol || first.secid)) || ''
+      }
+      return (rawData.value && rawData.value.symbol) || (props.config && props.config.symbol) || secid.value
+    })
+
+    const superChartName = computed(() => {
+      if (props.type === 'rebased_compare') {
+        const first = rebasedActiveList.value[0]
+        const n = (first && first.name) || ''
+        return n && n !== first.secid ? n : ''
+      }
+      const cfg = props.config || {}
+      const fallbackTitle = proKlineInitialCompares.value.length ? '' : (cfg.title || '')
+      return (rawData.value && rawData.value.name) || secidName.value || cfg.secidName || cfg.name || fallbackTitle || ''
+    })
+
+    const proKlineInitialScaleMode = computed(() => {
+      const cfg = props.config || {}
+      if (cfg.scale_mode || cfg.scaleMode) return String(cfg.scale_mode || cfg.scaleMode)
+      if (props.type === 'rebased_compare' || proKlineInitialCompares.value.length) return 'pct'
+      return ''
+    })
+
+    const proKlineInitialChartStyle = computed(() => {
+      const cfg = props.config || {}
+      if (cfg.chart_style || cfg.chartStyle) return String(cfg.chart_style || cfg.chartStyle)
+      if (props.type === 'rebased_compare' || proKlineInitialCompares.value.length) return 'line'
+      return ''
+    })
+
+    const proKlineInitialRange = computed(() => {
+      const cfg = props.config || {}
+      if (props.type === 'rebased_compare') return Number(rebasedLimit.value) || 90
+      if (cfg.range != null && cfg.range !== '') return cfg.range
+      return ''
+    })
+
     const proKlineInitialIndicators = computed(() => {
       const cfg = props.config || {}
-      if (Array.isArray(cfg.indicators) && cfg.indicators.length) return cfg.indicators
+      if (Array.isArray(cfg.indicators)) return cfg.indicators
+      if (props.type === 'rebased_compare') return []
       const hasExplicit = !!(cfg.overlays || cfg.showMa != null || cfg.showBoll != null || cfg.showVol != null || cfg.showMarkers != null)
       if (!hasExplicit) return null
       const ov = cfg.overlays || {}
@@ -1711,19 +1783,9 @@ export const QuantWidget = {
     let _forceNextFetch = false
     function resolveWidgetUrl(force = false) {
       const t = props.type
-      if (t === 'pro_kline') {
-        const qs = new URLSearchParams({ secid: secid.value, interval: interval.value, limit: String(barLimit.value || 140), name: secidName.value || '' })
-        return '/api/market/kline?' + qs.toString()
-      }
-      if (t === 'rebased_compare') {
-        let sids = ''
-        if (rebasedGroup.value === 'custom' && customCompareList.value.length) {
-          sids = customCompareList.value.map((x) => x.secid).join(',')
-        } else {
-          sids = (REBASED_GROUPS.find((g) => g.id === rebasedGroup.value) || REBASED_GROUPS[0]).secids
-        }
-        const lim = Number(rebasedLimit.value) || 90
-        return `/api/market/quant?action=rebased&limit=${lim}&secids=` + encodeURIComponent(sids)
+      if (t === 'pro_kline' || t === 'rebased_compare') {
+        // Rendered natively by SuperChart (which fetches primary + compare bars directly)
+        return ''
       }
       if (t === 'ust_spread_dual') {
         if (!d || !d.ok || !Array.isArray(d.dates) || !d.dates.length) return null
@@ -1859,6 +1921,7 @@ export const QuantWidget = {
     }
 
     const LOCAL_ONLY_TYPES = new Set([
+      'pro_kline', 'rebased_compare',
       'capital_flow', 'rotation_quadrant', 'chokepoint_watch', 'custom_echarts',
       'market_breadth', 'commodity_dashboard', 'rate_spread_watch', 'intel_catalyst',
     ])
@@ -2350,43 +2413,9 @@ export const QuantWidget = {
         return cfgOpt || recOpt || liveOption.value || null
       }
 
-      if (t === 'pro_kline') {
+      if (t === 'pro_kline' || t === 'rebased_compare') {
         // Rendered natively by the unified SuperChart engine (TradingViewWorkbench)
         return null
-      }
-
-      if (t === 'rebased_compare') {
-        if (!d || !Array.isArray(d.series) || !d.series.length) return null
-        const isDark = props.theme === 'dark'
-        const palette = isDark
-          ? ['#5a89d1', '#30d158', '#f59e0b', '#f87171', '#38bdf8', '#94a3b8']
-          : ['#4273bd', '#16a34a', '#d97706', '#dc2626', '#0891b2', '#64748b']
-        const smooth = cfg.smooth !== false
-        const showZero = cfg.zeroLine !== false
-        const areaFill = !!cfg.areaFill
-        return {
-          legend: { type: 'scroll', top: 4, left: 8, right: 8, itemWidth: 12, itemHeight: 3, textStyle: { fontSize: 10.5 } },
-          grid: { left: 10, right: 14, top: 30, bottom: 18, containLabel: true },
-          xAxis: { type: 'category', data: d.dates || [], axisLabel: { hideOverlap: true, fontSize: 10 } },
-          yAxis: { type: 'value', axisLabel: { formatter: '{value}%', fontSize: 10 } },
-          series: d.series.map((s, idx) => ({
-            name: `${s.name} ${s.latest_pct >= 0 ? '+' : ''}${s.latest_pct}%`,
-            type: 'line',
-            smooth,
-            showSymbol: false,
-            connectNulls: true,
-            lineStyle: { width: idx === 0 ? 2.1 : 1.7, color: palette[idx % palette.length] },
-            itemStyle: { color: palette[idx % palette.length] },
-            areaStyle: areaFill ? { opacity: 0.06 } : undefined,
-            markLine: idx === 0 && showZero ? {
-              symbol: 'none', silent: true,
-              lineStyle: { color: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.18)', type: 'dashed', width: 1 },
-              label: { show: false },
-              data: [{ yAxis: 0 }],
-            } : undefined,
-            data: s.values,
-          })),
-        }
       }
 
       if (t === 'ust_spread_dual') {
@@ -2997,10 +3026,6 @@ export const QuantWidget = {
       return { rows, leader, laggard, spread, maxAbs20 }
     })
 
-    const isCustomLightweight = computed(() => (
-      props.type === 'custom_echarts' && Boolean(computedOption.value && computedOption.value.__engine === 'lightweight')
-    ))
-
     function onAutoSnapshot(pngUrl) {
       if (!pngUrl) return
       if (props.type === 'custom_echarts') {
@@ -3058,8 +3083,11 @@ export const QuantWidget = {
       rebasedGroup, rebasedLimit, customCompareList, formulaPreset, formulaSecidA, formulaNameA, formulaSecidB, formulaNameB, formulaOp, factorPack,
       corrGroup, corrLimit, riskLimit, styleView, barcodeZoneFilter, divFilter, chokeMode, catalystFilter, ustRange,
       rawData, customRecord, customDescription, customLiveCode, customLiveStatusText, customLastError, liveRefreshing, refreshLiveCustom,
-      computedOption, isCustomLightweight, watchlistSet, barcodeRows,
-      proKlineSummary, proKlineRedlines, klineOverlays, proKlineInitialIndicators, rebasedSummary, analogSummary, capitalFlowSummary, quadrantCounts, divRiskMeta, filteredDivergences, divWarnCount, expandedDivId, toggleDivExpand,
+      computedOption, watchlistSet, barcodeRows,
+      proKlineSummary, proKlineRedlines, klineOverlays, proKlineInitialIndicators,
+      proKlineInitialCompares, superChartSecid, superChartSymbol, superChartName,
+      proKlineInitialScaleMode, proKlineInitialChartStyle, proKlineInitialRange,
+      rebasedSummary, analogSummary, capitalFlowSummary, quadrantCounts, divRiskMeta, filteredDivergences, divWarnCount, expandedDivId, toggleDivExpand,
       breadthStats, commodityTiles, rateSpreadMetrics, catalystData, styleRankBoard, liveWidgetThumbStore,
       SYMBOL_PRESETS, REBASED_GROUPS, FORMULA_PRESETS, FACTOR_PACKS, CORR_GROUPS,
       STAR_SVG, STAR_FILL_SVG, REFRESH_SVG, FIT_SVG, DOWNLOAD_SVG, INSIGHT_SVG, SPARKLE_SVG,
@@ -3075,10 +3103,10 @@ export const QuantWidget = {
     <div ref="wrapRef" class="qw-wrap">
       <template v-if="type === 'rebased_compare'">
         <div v-if="!headerLifted" class="qw-ctrl">
-          <select class="qw-inline-sel" :value="rebasedGroup" @change="onSelectRebasedGroup($event.target.value)">
-            <option v-for="g in REBASED_GROUPS" :key="g.id" :value="g.id">{{ g.label }}</option>
-            <option value="custom">自定义</option>
-          </select>
+          <ui-select :value="rebasedGroup" size="small" style="width:136px" @change="onSelectRebasedGroup">
+            <ui-select-option v-for="g in REBASED_GROUPS" :key="g.id" :value="g.id">{{ g.label }}</ui-select-option>
+            <ui-select-option value="custom">自定义</ui-select-option>
+          </ui-select>
           <div class="o2-text-tabs">
             <button v-for="lim in [30, 60, 90, 180]" :key="lim" type="button" :class="['o2-text-tab', rebasedLimit === lim ? 'on' : '']" @click="onSetRebasedLimit(lim)">{{ lim }}D</button>
           </div>
@@ -3135,10 +3163,10 @@ export const QuantWidget = {
 
       <template v-else-if="type === 'formula_spread'">
         <div v-if="!headerLifted" class="qw-ctrl">
-          <select class="qw-inline-sel" :value="formulaPreset" @change="onSelectFormulaPreset($event.target.value)">
-            <option v-for="fp in FORMULA_PRESETS" :key="fp.id" :value="fp.id">{{ fp.label }}</option>
-            <option value="custom">自定义</option>
-          </select>
+          <ui-select :value="formulaPreset" size="small" style="width:142px" @change="onSelectFormulaPreset">
+            <ui-select-option v-for="fp in FORMULA_PRESETS" :key="fp.id" :value="fp.id">{{ fp.label }}</ui-select-option>
+            <ui-select-option value="custom">自定义</ui-select-option>
+          </ui-select>
           <div v-if="rawData && rawData.ok" class="qw-inline-meta ft-mono">
             <span v-if="boxW >= 360" class="hint">现值 <b style="color:var(--foreground)">{{ rawData.latest }}</b></span>
             <span v-if="rawData.zscore != null && boxW >= 300" class="hint">Z {{ rawData.zscore >= 0 ? '+' : '' }}{{ rawData.zscore }}σ</span>
@@ -3188,9 +3216,9 @@ export const QuantWidget = {
           @pick="onPickMainSymbol"
           @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
         />
-        <select class="qw-inline-sel" :value="factorPack" @change="onSelectFactorPack($event.target.value)">
-          <option v-for="pk in FACTOR_PACKS" :key="pk.id" :value="pk.id">{{ pk.label }}</option>
-        </select>
+        <ui-select :value="factorPack" size="small" style="width:142px" @change="onSelectFactorPack">
+          <ui-select-option v-for="pk in FACTOR_PACKS" :key="pk.id" :value="pk.id">{{ pk.label }}</ui-select-option>
+        </ui-select>
         <div v-if="rawData && rawData.stats" class="qw-inline-meta ft-mono">
           <span class="hint">n={{ rawData.sample_count || 0 }}</span>
           <span v-if="boxW >= 360">T+5 <b :style="{ color: rawData.stats.t5.avg >= 0 ? 'var(--up)' : 'var(--down)' }">{{ rawData.stats.t5.win_rate }}%</b></span>
@@ -3258,19 +3286,19 @@ export const QuantWidget = {
                 :title="'数据对齐至最近开盘交易日 ' + divRiskMeta.asOf">
             {{ divRiskMeta.asOf.slice(5) }}
           </span>
-          <aui-tooltip title="重算跨市场风险">
+          <ui-tooltip title="重算跨市场风险">
             <button type="button" class="ft-ico-btn div-ref-btn"
                     :disabled="loading" aria-label="刷新信号" @click="load(true)">
               <span style="display:inline-flex;width:12px;height:12px" :style="loading ? 'animation:spin 1s linear infinite' : ''" v-html="REFRESH_SVG"></span>
             </button>
-          </aui-tooltip>
+          </ui-tooltip>
         </div>
       </div>
 
       <div v-else-if="type === 'corr_matrix'" class="qw-ctrl">
-        <select class="qw-inline-sel" :value="corrGroup" @change="onSelectCorrGroup($event.target.value)">
-          <option v-for="cg in CORR_GROUPS" :key="cg.id" :value="cg.id">{{ cg.label }}</option>
-        </select>
+        <ui-select :value="corrGroup" size="small" style="width:142px" @change="onSelectCorrGroup">
+          <ui-select-option v-for="cg in CORR_GROUPS" :key="cg.id" :value="cg.id">{{ cg.label }}</ui-select-option>
+        </ui-select>
         <div class="o2-text-tabs">
           <button v-for="lim in [30, 60, 120]" :key="lim" type="button" :class="['o2-text-tab', corrLimit === lim ? 'on' : '']" @click="onSetCorrLimit(lim)">{{ lim }}D</button>
         </div>
@@ -3316,34 +3344,34 @@ export const QuantWidget = {
               :style="{ fontSize: '10.5px', color: customLastError ? 'var(--down)' : 'var(--up)', whiteSpace: 'nowrap', marginRight: '2px' }">
           {{ liveRefreshing ? '更新中…' : customLiveStatusText }}
         </span>
-        <aui-tooltip v-if="customLiveCode" title="刷新数据">
+        <ui-tooltip v-if="customLiveCode" title="刷新数据">
           <button type="button" class="ft-ico-btn" style="width:20px;height:20px"
                   :disabled="liveRefreshing" aria-label="刷新数据" @click="refreshLiveCustom(true)">
             <span style="display:inline-flex;width:12px;height:12px"
                   :style="liveRefreshing ? 'animation:spin 1s linear infinite' : ''"
                   v-html="REFRESH_SVG"></span>
           </button>
-        </aui-tooltip>
-        <aui-tooltip v-if="!isCustomLightweight" :title="(config && config.fitMode) === 'raw' ? '切换自适应' : '切换原始尺寸'">
+        </ui-tooltip>
+        <ui-tooltip :title="(config && config.fitMode) === 'raw' ? '切换自适应' : '切换原始尺寸'">
           <button type="button" :class="['ft-ico-btn', (config && config.fitMode) !== 'raw' ? 'on' : '']"
                   style="width:20px;height:20px"
                   aria-label="切换自适应排版" @click="onToggleCustomFitMode">
             <span style="display:inline-flex;width:12px;height:12px" v-html="FIT_SVG"></span>
           </button>
-        </aui-tooltip>
-        <aui-tooltip title="下载 PNG">
+        </ui-tooltip>
+        <ui-tooltip title="下载 PNG">
           <button type="button" class="ft-ico-btn" style="width:20px;height:20px"
                   aria-label="下载 PNG" @click="onExportCustomPng">
             <span style="display:inline-flex;width:12px;height:12px" v-html="DOWNLOAD_SVG"></span>
           </button>
-        </aui-tooltip>
-        <aui-tooltip :title="L('AI Insight', 'AI 解读')">
+        </ui-tooltip>
+        <ui-tooltip :title="L('AI Insight', 'AI 解读')">
           <button type="button" class="ft-ico-btn" style="width:20px;height:20px"
                   :aria-label="L('AI Insight', 'AI 解读')"
                   @click="$emit('ask-ai', L('Provide a deep breakdown and strategy takeaway for chart: ', '请基于图表「') + ((customRecord && customRecord.title) || L('Custom Chart', '自定义图表')) + L('', '」做深度拆解与后续策略推演'))">
             <span style="display:inline-flex;width:12px;height:12px" v-html="INSIGHT_SVG"></span>
           </button>
-        </aui-tooltip>
+        </ui-tooltip>
       </div>
 
       <!-- 主体渲染区 -->
@@ -3423,12 +3451,12 @@ export const QuantWidget = {
               </div>
               <div class="div-row-right">
                 <span v-if="al.metric_badge" :class="['div-row-metric', 'ft-mono', al.level || 'info']">{{ al.metric_badge }}</span>
-                <aui-tooltip title="AI 研判">
+                <ui-tooltip title="AI 研判">
                   <button type="button" class="ft-ico-btn div-row-ai" aria-label="AI 研判"
                           @click.stop="$emit('ask-ai', (al.category || '') + '·' + (al.subtag || '') + '（' + (al.metric_badge || '') + ' ' + (al.horizon || '') + '）' + al.title + '：' + al.detail)">
                     <span style="display:inline-flex;width:12px;height:12px" v-html="SPARKLE_SVG"></span>
                   </button>
-                </aui-tooltip>
+                </ui-tooltip>
               </div>
             </div>
             <div class="div-row-sub">
@@ -3452,12 +3480,12 @@ export const QuantWidget = {
               <span class="mc2-regime">{{ isEn ? ({ recovery: 'Recovery', overheat: 'Overheat', recession: 'Recession', stagflation: 'Stagflation' }[rawData.regime] || rawData.regime_label || '-') : (rawData.regime_label || ({ recovery: '复苏期', overheat: '过热期', recession: '衰退期', stagflation: '滞胀期' }[rawData.regime] || '-')) }}</span>
               <span class="mc2-regime-sub">{{ isEn ? ({ recovery: 'Growth Up · Inflation Down', overheat: 'Growth Up · Inflation Up', recession: 'Growth Down · Inflation Down', stagflation: 'Growth Down · Inflation Up' }[rawData.regime] || '') : ({ recovery: '增长上行 · 通胀回落', overheat: '增长上行 · 通胀抬升', recession: '增长回落 · 通胀回落', stagflation: '增长回落 · 通胀抬升' }[rawData.regime] || '') }}</span>
             </div>
-            <aui-tooltip :title="L('AI Cycle Analysis', 'AI 周期推演')">
+            <ui-tooltip :title="L('AI Cycle Analysis', 'AI 周期推演')">
               <button type="button" class="ft-icon-btn mc2-ai-btn" :aria-label="L('AI Analysis', 'AI 研判')"
                       @click="$emit('ask-ai', L('Merrill Clock is currently in ' + (rawData.regime || '-') + ' (Growth ' + rawData.growth_score + ', Inflation ' + rawData.inflation_score + ', USD Liquidity ' + rawData.liquidity_score + '). Provide cross-asset allocation and risk advice.', '当前美林时钟处于' + (rawData.regime_label || rawData.regime) + '，增长动能' + rawData.growth_score + '、通胀压力' + rawData.inflation_score + '、美元流动性' + rawData.liquidity_score + '，请给出大类资产配置与风控建议'))">
                 <span style="display:inline-flex;width:12px;height:12px" v-html="SPARKLE_SVG"></span>
               </button>
-            </aui-tooltip>
+            </ui-tooltip>
           </div>
 
           <div class="mc2-quads">
@@ -3664,27 +3692,25 @@ export const QuantWidget = {
         </template>
       </div>
 
-      <div v-else-if="type === 'pro_kline'" class="qw-chart-stage qw-superchart-stage" style="padding:0;height:100%;min-height:0">
+      <div v-else-if="type === 'pro_kline' || type === 'rebased_compare'" class="qw-chart-stage qw-superchart-stage" style="padding:0;height:100%;min-height:0">
         <super-chart
-          :instance-id="'widget_' + (widgetId || (config && config.customWidgetId) || 'prokline')"
+          :instance-id="'widget_' + (widgetId || (config && config.customWidgetId) || type)"
           embedded
-          :initial-secid="(config && config.secid) || secid"
-          :initial-symbol="(rawData && rawData.symbol) || (config && config.symbol) || secid"
-          :initial-name="(rawData && rawData.name) || secidName || (config && config.secidName) || ''"
+          :initial-secid="superChartSecid"
+          :initial-symbol="superChartSymbol"
+          :initial-name="superChartName"
           :initial-interval="(config && config.interval) || interval"
           :initial-adj="(config && config.adj) || 'qfq'"
           :initial-indicators="proKlineInitialIndicators"
+          :initial-compares="proKlineInitialCompares"
+          :initial-scale-mode="proKlineInitialScaleMode"
+          :initial-chart-style="proKlineInitialChartStyle"
+          :initial-range="proKlineInitialRange"
           @snapshot="onAutoSnapshot" />
       </div>
 
-      <div v-else class="qw-chart-stage" :style="isCustomLightweight ? { padding: 0 } : undefined">
-        <lightweight-live-chart v-if="isCustomLightweight" ref="chartRef"
-                                :spec="computedOption"
-                                :theme="theme"
-                                :widget-id="(config && config.customWidgetId) || ''"
-                                :want-snapshot="type === 'custom_echarts' && !!(customRecord && (!customRecord.thumbnail || String(customRecord.thumbnail).startsWith('data:image/svg+xml')))"
-                                @snapshot="onAutoSnapshot" />
-        <o2-echarts v-else-if="computedOption" ref="chartRef"
+      <div v-else class="qw-chart-stage">
+        <o2-echarts v-if="computedOption" ref="chartRef"
                     :option="computedOption" :theme="theme" height="100%"
                     :in-card="type === 'custom_echarts'"
                     :responsive="type !== 'custom_echarts' || (config && config.fitMode) !== 'raw'"
@@ -3988,7 +4014,7 @@ export const WidgetConfigDrawer = {
     }
 
     function onPolicySelectChange(ev) {
-      const val = String((ev && ev.target && ev.target.value) || 'manual')
+      const val = typeof ev === 'string' ? ev : String((ev && ev.target && ev.target.value) || 'manual')
       refreshPolicyDraft.value = val
       patchCfg({ refreshPolicy: val })
     }
@@ -4025,7 +4051,7 @@ export const WidgetConfigDrawer = {
           <div class="wcd-sec-title">基础</div>
           <div class="wcd-row">
             <span class="hint">标题</span>
-            <a-input :value="w.title" size="small" @update:value="patchTitle" placeholder="模块标题" />
+            <ui-input :value="w.title" size="small" @update:value="patchTitle" placeholder="模块标题" />
           </div>
         </div>
 
@@ -4077,8 +4103,8 @@ export const WidgetConfigDrawer = {
           <div class="wcd-sec">
             <div class="wcd-sec-title">价格参考线</div>
             <div class="wcd-rl-form">
-              <a-input v-model:value="newRedPrice" size="small" type="number" placeholder="价位" style="width:82px" />
-              <a-input v-model:value="newRedLabel" size="small" placeholder="标签" style="flex:1" />
+              <ui-input v-model:value="newRedPrice" size="small" type="number" placeholder="价位" style="width:82px" />
+              <ui-input v-model:value="newRedLabel" size="small" placeholder="标签" style="flex:1" />
               <label class="wcd-color-dot" :style="{ background: newRedColor }" title="线条颜色">
                 <input v-model="newRedColor" type="color" />
               </label>
@@ -4126,8 +4152,8 @@ export const WidgetConfigDrawer = {
           <div class="wcd-sec">
             <div class="wcd-sec-title">价格参考线</div>
             <div class="wcd-rl-form">
-              <a-input v-model:value="newRedPrice" size="small" type="number" placeholder="价位" style="width:82px" />
-              <a-input v-model:value="newRedLabel" size="small" placeholder="标签" style="flex:1" />
+              <ui-input v-model:value="newRedPrice" size="small" type="number" placeholder="价位" style="width:82px" />
+              <ui-input v-model:value="newRedLabel" size="small" placeholder="标签" style="flex:1" />
               <label class="wcd-color-dot" :style="{ background: newRedColor }" title="线条颜色">
                 <input v-model="newRedColor" type="color" />
               </label>
@@ -4149,11 +4175,11 @@ export const WidgetConfigDrawer = {
             <div class="wcd-sec-title">对比标的与窗口</div>
             <div class="wcd-row">
               <span class="hint">预设组</span>
-              <select :value="cfg.group || 'cn_bluechip'" class="wcd-sel"
-                      @change="(e) => patchCfg({ group: e.target.value, secids: e.target.value === 'custom' ? customSymbols.map(x => x.secid).join(',') : '' })">
-                <option v-for="g in REBASED_GROUPS" :key="g.id" :value="g.id">{{ g.label }}</option>
-                <option value="custom">自定义组合</option>
-              </select>
+              <ui-select :value="cfg.group || 'cn_bluechip'" size="small"
+                      @change="(v) => patchCfg({ group: v, secids: v === 'custom' ? customSymbols.map(x => x.secid).join(',') : '' })">
+                <ui-select-option v-for="g in REBASED_GROUPS" :key="g.id" :value="g.id">{{ g.label }}</ui-select-option>
+                <ui-select-option value="custom">自定义组合</ui-select-option>
+              </ui-select>
             </div>
             <div class="wcd-row">
               <span class="hint">添加标的</span>
@@ -4176,11 +4202,11 @@ export const WidgetConfigDrawer = {
             </div>
           </div>
           <div class="wcd-sec">
-            <div class="wcd-sec-title">样式选项</div>
+            <div class="wcd-sec-title">超级图表叠加样式</div>
             <div class="wcd-ind-grid cols-3">
-              <button type="button" :class="['wcd-ind-btn', cfg.smooth !== false ? 'on' : '']" @click="patchCfg({ smooth: cfg.smooth === false })">平滑曲线</button>
-              <button type="button" :class="['wcd-ind-btn', cfg.zeroLine !== false ? 'on' : '']" @click="patchCfg({ zeroLine: cfg.zeroLine === false })">零轴</button>
-              <button type="button" :class="['wcd-ind-btn', !!cfg.areaFill ? 'on' : '']" @click="patchCfg({ areaFill: !cfg.areaFill })">面积填充</button>
+              <button type="button" :class="['wcd-ind-btn', (cfg.chart_style || 'line') === 'line' ? 'on' : '']" @click="patchCfg({ chart_style: 'line' })">纯折线</button>
+              <button type="button" :class="['wcd-ind-btn', cfg.chart_style === 'candle' ? 'on' : '']" @click="patchCfg({ chart_style: 'candle' })">蜡烛图</button>
+              <button type="button" :class="['wcd-ind-btn', (cfg.scale_mode || 'pct') === 'pct' ? 'on' : '']" @click="patchCfg({ scale_mode: 'pct' })">百分比 %</button>
             </div>
           </div>
         </template>
@@ -4212,11 +4238,11 @@ export const WidgetConfigDrawer = {
             <div class="wcd-sec-title">合成公式</div>
             <div class="wcd-row">
               <span class="hint">模式</span>
-              <select :value="cfg.preset || 'gold_oil'" class="wcd-sel"
-                      @change="(e) => patchCfg({ preset: e.target.value })">
-                <option v-for="fp in FORMULA_PRESETS" :key="fp.id" :value="fp.id">{{ fp.label }}</option>
-                <option value="custom">自定义双标的</option>
-              </select>
+              <ui-select :value="cfg.preset || 'gold_oil'" size="small"
+                      @change="(v) => patchCfg({ preset: v })">
+                <ui-select-option v-for="fp in FORMULA_PRESETS" :key="fp.id" :value="fp.id">{{ fp.label }}</ui-select-option>
+                <ui-select-option value="custom">自定义双标的</ui-select-option>
+              </ui-select>
             </div>
             <template v-if="cfg.preset === 'custom'">
               <div class="wcd-row">
@@ -4440,42 +4466,42 @@ export const WidgetConfigDrawer = {
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
               <span class="wcd-sec-title">活数据脚本</span>
               <div style="display:flex;align-items:center;gap:4px">
-                <aui-tooltip title="用 AI 原地改造">
+                <ui-tooltip title="用 AI 原地改造">
                   <button type="button" class="ft-icon-btn" style="width:24px;height:24px"
                           aria-label="用 AI 原地改造" @click="askAiModifyCustom">
                     <span style="display:inline-flex;width:13px;height:13px" v-html="SPARKLE_SVG"></span>
                   </button>
-                </aui-tooltip>
-                <aui-tooltip title="运行并更新">
+                </ui-tooltip>
+                <ui-tooltip title="运行并更新">
                   <button type="button" class="ft-icon-btn on" style="width:24px;height:24px"
                           :disabled="liveRunning" aria-label="运行并更新" @click="runAndSaveLiveCode">
                     <span style="display:inline-flex;width:12px;height:12px"
                           :style="liveRunning ? 'animation:spin 1s linear infinite' : ''"
                           v-html="liveRunning ? REFRESH_SVG : PLAY_SVG"></span>
                   </button>
-                </aui-tooltip>
+                </ui-tooltip>
               </div>
             </div>
             <div class="wcd-row">
               <span class="hint">自动更新</span>
               <div style="display:flex;align-items:center;justify-content:flex-start">
-                <a-switch size="small" :checked="refreshPolicyDraft !== 'manual'" @change="onToggleAutoRefresh" />
+                <ui-switch size="small" :checked="refreshPolicyDraft !== 'manual'" @change="onToggleAutoRefresh" />
               </div>
             </div>
             <div v-if="refreshPolicyDraft !== 'manual'" class="wcd-row">
               <span class="hint">刷新周期</span>
-              <select class="wcd-sel" aria-label="刷新周期" :value="refreshPolicyDraft" @change="onPolicySelectChange">
-                <option v-for="rp in AUTO_POLICY_OPTS" :key="rp.id" :value="rp.id">{{ rp.label }}</option>
-              </select>
+              <ui-select aria-label="刷新周期" size="small" :value="refreshPolicyDraft" @change="onPolicySelectChange">
+                <ui-select-option v-for="rp in AUTO_POLICY_OPTS" :key="rp.id" :value="rp.id">{{ rp.label }}</ui-select-option>
+              </ui-select>
             </div>
             <div style="display:flex;flex-direction:column;gap:4px">
               <span class="hint" style="font-size:11px">计算脚本</span>
-              <a-textarea v-model:value="codeDraft" :rows="8" class="ft-mono" style="font-size:11px;line-height:1.45"
+              <ui-textarea v-model:value="codeDraft" :rows="8" class="ft-mono" style="font-size:11px;line-height:1.45"
                           placeholder="def build(ctx, params):&#10;    bars = ctx.market.kline('0.399300', limit=90)&#10;    return {'xAxis': ..., 'yAxis': ..., 'series': [...]}" />
             </div>
             <div style="display:flex;flex-direction:column;gap:4px">
               <span class="hint" style="font-size:11px">参数 (JSON)</span>
-              <a-textarea v-model:value="paramsDraft" :rows="3" class="ft-mono" style="font-size:11px;line-height:1.45" />
+              <ui-textarea v-model:value="paramsDraft" :rows="3" class="ft-mono" style="font-size:11px;line-height:1.45" />
             </div>
             <div v-if="liveErr" style="color:var(--down);font-size:11px;white-space:pre-wrap">{{ liveErr }}</div>
           </div>
@@ -4495,7 +4521,7 @@ export const WidgetConfigDrawer = {
               <span class="hint" style="font-size:11px">{{ showStaticJson ? '收起' : '展开' }}</span>
             </div>
             <template v-if="showStaticJson">
-              <a-textarea v-model:value="jsonDraft" :rows="6" class="ft-mono" style="font-size:11px" />
+              <ui-textarea v-model:value="jsonDraft" :rows="6" class="ft-mono" style="font-size:11px" />
               <div v-if="jsonErr" style="color:var(--down);font-size:11px">{{ jsonErr }}</div>
               <div style="display:flex;justify-content:flex-end">
                 <button type="button" class="wcd-ind-btn on" style="padding:0 12px" @click="applyJsonOption">应用</button>
@@ -4671,7 +4697,7 @@ export const WidgetConfigDrawer = {
 }
 
 export const LazyChatVisual = {
-  components: { 'o2-echarts': O2Echarts, 'quant-widget': QuantWidget, 'lightweight-live-chart': LightweightLiveChart },
+  components: { 'o2-echarts': O2Echarts, 'quant-widget': QuantWidget },
   props: {
     visual: { type: Object, required: true },
     theme: { type: String, default: 'light' },
@@ -4721,7 +4747,6 @@ export const LazyChatVisual = {
     watch(() => Boolean(props.visual && props.visual.pinned), (v) => { pinned.value = v })
 
     const isLive = computed(() => Boolean(props.visual && props.visual.mode === 'echarts' && props.visual.code))
-    const isLightweight = computed(() => Boolean(props.visual && props.visual.mode === 'echarts' && props.visual.option && props.visual.option.__engine === 'lightweight'))
     const curPolicy = computed(() => String((props.visual && (props.visual.refreshPolicy || props.visual.refresh_policy)) || (isLive.value ? 'daily' : 'manual')))
     const canAutoRefresh = computed(() => isLive.value && curPolicy.value !== 'manual')
 
@@ -4737,10 +4762,9 @@ export const LazyChatVisual = {
     })
 
     const bodyHeight = computed(() => (
-      props.visual && props.visual.mode === 'cite_widget' && props.visual.widget_type === 'pro_kline'
+      props.visual && props.visual.mode === 'cite_widget' && (props.visual.widget_type === 'pro_kline' || props.visual.widget_type === 'rebased_compare')
         ? '440px'
-        : (isLightweight.value
-          || (props.visual && props.visual.mode === 'cite_widget' && props.visual.widget_type === 'event_study')
+        : (props.visual && props.visual.mode === 'cite_widget' && props.visual.widget_type === 'event_study'
             ? '340px'
             : '296px')
     ))
@@ -4990,7 +5014,7 @@ export const LazyChatVisual = {
 
     return {
       wrapRef, innerRef, inView, snapshotUrl, bodyHeight, displayTitle, liveTimeText, cardMeta,
-      copied, saved, pinned, isLive, isLightweight, refreshing,
+      copied, saved, pinned, isLive, refreshing,
       onSaveLib, onPinBoard, onCopyPng, onExportPng,
       refreshInChat, onOpenSettings, onEditWithAi,
       chatCardMenuItems, onChatCardMenu,
@@ -5010,15 +5034,15 @@ export const LazyChatVisual = {
           <span v-else-if="liveTimeText" class="chat-vis-note ft-mono">{{ liveTimeText }}</span>
         </div>
         <div v-if="visual.mode !== 'topic_board'" class="chat-vis-actions">
-          <aui-tooltip v-if="visual.mode === 'echarts'" :title="copied ? '已复制图片' : '复制图片'">
+          <ui-tooltip v-if="visual.mode === 'echarts'" :title="copied ? '已复制图片' : '复制图片'">
             <button type="button"
                     :class="['chat-vis-ico-btn', copied ? 'is-done' : '']"
                     :aria-label="copied ? '已复制图片' : '复制图片'"
                     @click="onCopyPng">
               <span class="chat-vis-btn-ico" v-html="copied ? CHECK_SVG : COPY_SVG" aria-hidden="true"></span>
             </button>
-          </aui-tooltip>
-          <aui-tooltip v-if="visual.mode === 'echarts'" :title="saved ? '取消收藏' : '收藏至模块库'">
+          </ui-tooltip>
+          <ui-tooltip v-if="visual.mode === 'echarts'" :title="saved ? '取消收藏' : '收藏至模块库'">
             <button type="button"
                     :class="['chat-vis-ico-btn', saved ? 'is-active' : '']"
                     :aria-label="saved ? '取消收藏' : '收藏至模块库'"
@@ -5026,8 +5050,8 @@ export const LazyChatVisual = {
                     @click="onSaveLib">
               <span class="chat-vis-btn-ico" v-html="saved ? STAR_FILL_SVG : STAR_SVG" aria-hidden="true"></span>
             </button>
-          </aui-tooltip>
-          <aui-tooltip :title="pinned ? '取消添加到看板' : '添加至看板'">
+          </ui-tooltip>
+          <ui-tooltip :title="pinned ? '取消添加到看板' : '添加至看板'">
             <button type="button"
                     :class="['chat-vis-ico-btn', pinned ? 'is-done' : '']"
                     :aria-label="pinned ? '取消添加到看板' : '添加至看板'"
@@ -5035,7 +5059,7 @@ export const LazyChatVisual = {
                     @click="onPinBoard">
               <span class="chat-vis-btn-ico" v-html="pinned ? CHECK_SVG : BOARD_ADD_SVG" aria-hidden="true"></span>
             </button>
-          </aui-tooltip>
+          </ui-tooltip>
           <aui-dropdown :items="chatCardMenuItems" @select="onChatCardMenu">
             <button type="button" class="chat-vis-ico-btn" aria-label="更多操作" title="更多操作">
               <span class="chat-vis-btn-ico" v-html="MORE_SVG" aria-hidden="true"></span>
@@ -5060,11 +5084,7 @@ export const LazyChatVisual = {
 
       <div v-else class="chat-vis-body" :style="{ minHeight: bodyHeight }">
         <template v-if="inView">
-          <lightweight-live-chart v-if="isLightweight" ref="innerRef"
-                                  :spec="visual.option" :theme="theme"
-                                  :widget-id="visual.savedWidgetId || visual.id || ''"
-                                  :height="bodyHeight" />
-          <o2-echarts v-else-if="visual.mode === 'echarts'" ref="innerRef"
+          <o2-echarts v-if="visual.mode === 'echarts'" ref="innerRef"
                       :option="visual.option" :theme="theme" :height="bodyHeight"
                       :in-card="true"
                       :want-snapshot="!snapshotUrl" @snapshot="(u) => snapshotUrl = u" />
@@ -5248,7 +5268,7 @@ export const WidgetGalleryModal = {
       studio.editingId = cw.id || ''
       studio.title = cw.title || '自定义模块'
       studio.description = cw.description || ''
-      if (cw.renderer === 'echarts' || cw.renderer === 'lightweight') {
+      if (cw.renderer === 'echarts') {
         studio.baseType = 'custom_echarts'
         try {
           studio.echartsJson = JSON.stringify((cw.spec && cw.spec.option) || {}, null, 2)
@@ -5418,7 +5438,7 @@ export const WidgetGalleryModal = {
               @pick="onQuickWatchlistPick"
               @toggle-watchlist="(s) => $emit('toggle-watchlist', s)"
             />
-            <a-input v-if="activeCat !== 'studio'" v-model:value="searchQ" size="small" allow-clear
+            <ui-input v-if="activeCat !== 'studio'" v-model:value="searchQ" size="small" allow-clear
                      placeholder="筛选模块…" style="width:146px" />
           </div>
         </div>
@@ -5427,10 +5447,10 @@ export const WidgetGalleryModal = {
           <div class="wg-studio-form">
             <div class="wcd-sec" style="gap:8px">
               <div class="wcd-sec-title">AI 图表生成</div>
-              <a-textarea v-model:value="studio.aiPrompt" :rows="2"
+              <ui-textarea v-model:value="studio.aiPrompt" :rows="2"
                           placeholder="输入需要对比的资产或指标逻辑…" />
               <div style="display:flex;justify-content:flex-end">
-                <a-button type="primary" size="small" @click="onAskAiBuild">生成模块</a-button>
+                <ui-button type="primary" size="small" @click="onAskAiBuild">生成模块</ui-button>
               </div>
             </div>
 
@@ -5443,20 +5463,20 @@ export const WidgetGalleryModal = {
               </div>
               <div style="display:grid;grid-template-columns:60px minmax(0,1fr);align-items:center;gap:6px;font-size:12px">
                 <span class="hint">模板</span>
-                <select v-model="studio.baseType" aria-label="选择基底模板" class="wcd-sel" :disabled="!!studio.editingId && studio.baseType === 'custom_echarts'">
-                  <option value="pro_kline">专业 K 线</option>
-                  <option value="rebased_compare">收益对比</option>
-                  <option value="formula_spread">价差比值</option>
-                  <option value="risk_drawdown">风险回撤</option>
-                  <option value="corr_matrix">相关性矩阵</option>
-                  <option value="event_study">事件回测</option>
-                  <option value="analog_finder">走势类比</option>
-                  <option v-if="studio.baseType === 'custom_echarts'" value="custom_echarts">自定义图表</option>
-                </select>
+                <ui-select v-model:value="studio.baseType" aria-label="选择基底模板" size="small" :disabled="!!studio.editingId && studio.baseType === 'custom_echarts'">
+                  <ui-select-option value="pro_kline">专业 K 线</ui-select-option>
+                  <ui-select-option value="rebased_compare">收益对比</ui-select-option>
+                  <ui-select-option value="formula_spread">价差比值</ui-select-option>
+                  <ui-select-option value="risk_drawdown">风险回撤</ui-select-option>
+                  <ui-select-option value="corr_matrix">相关性矩阵</ui-select-option>
+                  <ui-select-option value="event_study">事件回测</ui-select-option>
+                  <ui-select-option value="analog_finder">走势类比</ui-select-option>
+                  <ui-select-option v-if="studio.baseType === 'custom_echarts'" value="custom_echarts">自定义图表</ui-select-option>
+                </ui-select>
                 <span class="hint">标题</span>
-                <a-input v-model:value="studio.title" size="small" />
+                <ui-input v-model:value="studio.title" size="small" />
                 <span class="hint">简介</span>
-                <a-input v-model:value="studio.description" size="small" placeholder="模块简介" />
+                <ui-input v-model:value="studio.description" size="small" placeholder="模块简介" />
 
                 <template v-if="['pro_kline','event_study','analog_finder','risk_drawdown'].includes(studio.baseType)">
                   <span class="hint">标的</span>
@@ -5479,17 +5499,17 @@ export const WidgetGalleryModal = {
                   </div>
                   <span class="hint">水平线</span>
                   <div style="display:flex;gap:4px">
-                    <a-input v-model:value="studio.redline" size="small" placeholder="价格" style="width:96px" />
-                    <a-input v-model:value="studio.redlineLabel" size="small" placeholder="名称" />
+                    <ui-input v-model:value="studio.redline" size="small" placeholder="价格" style="width:96px" />
+                    <ui-input v-model:value="studio.redlineLabel" size="small" placeholder="名称" />
                   </div>
                 </template>
 
                 <template v-if="studio.baseType === 'rebased_compare'">
                   <span class="hint">标的组</span>
-                  <select v-model="studio.group" aria-label="选择对比组" class="qw-sel" style="width:100%;height:28px">
-                    <option v-for="g in REBASED_GROUPS" :key="g.id" :value="g.id">{{ g.label }}</option>
-                    <option value="custom">自定义组合</option>
-                  </select>
+                  <ui-select v-model:value="studio.group" aria-label="选择对比组" size="small">
+                    <ui-select-option v-for="g in REBASED_GROUPS" :key="g.id" :value="g.id">{{ g.label }}</ui-select-option>
+                    <ui-select-option value="custom">自定义组合</ui-select-option>
+                  </ui-select>
                   <span class="hint">窗口</span>
                   <div class="qw-pills" style="justify-self:start">
                     <button v-for="d in [30, 60, 90, 180]" :key="d" type="button" :class="['ft-chip', studio.rebasedLimit === d ? 'on' : '']" @click="studio.rebasedLimit = d">{{ d }}D</button>
@@ -5516,10 +5536,10 @@ export const WidgetGalleryModal = {
 
                 <template v-if="studio.baseType === 'formula_spread'">
                   <span class="hint">公式</span>
-                  <select v-model="studio.preset" aria-label="选择合成公式" class="qw-sel" style="width:100%;height:28px">
-                    <option v-for="fp in FORMULA_PRESETS" :key="fp.id" :value="fp.id">{{ fp.label }}</option>
-                    <option value="custom">自定义双标的</option>
-                  </select>
+                  <ui-select v-model:value="studio.preset" aria-label="选择合成公式" size="small">
+                    <ui-select-option v-for="fp in FORMULA_PRESETS" :key="fp.id" :value="fp.id">{{ fp.label }}</ui-select-option>
+                    <ui-select-option value="custom">自定义双标的</ui-select-option>
+                  </ui-select>
                   <template v-if="studio.preset === 'custom'">
                     <span class="hint">标的 A</span>
                     <symbol-picker v-model="studio.secid_a" :label="studio.name_a" :watchlist="watchlist"
@@ -5537,19 +5557,19 @@ export const WidgetGalleryModal = {
 
                 <template v-if="studio.baseType === 'event_study'">
                   <span class="hint">因子</span>
-                  <select v-model="studio.factor_pack" aria-label="选择事件因子" class="qw-sel" style="width:100%;height:28px">
-                    <option v-for="pk in FACTOR_PACKS" :key="pk.id" :value="pk.id">{{ pk.label }}</option>
-                  </select>
+                  <ui-select v-model:value="studio.factor_pack" aria-label="选择事件因子" size="small">
+                    <ui-select-option v-for="pk in FACTOR_PACKS" :key="pk.id" :value="pk.id">{{ pk.label }}</ui-select-option>
+                  </ui-select>
                 </template>
 
                 <template v-if="studio.baseType === 'custom_echarts'">
                   <span class="hint">配置</span>
-                  <a-textarea v-model:value="studio.echartsJson" :rows="6" class="ft-mono" style="font-size:11px" />
+                  <ui-textarea v-model:value="studio.echartsJson" :rows="6" class="ft-mono" style="font-size:11px" />
                 </template>
               </div>
               <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px">
-                <a-button size="small" @click="onSaveStudio(false)">{{ studio.editingId ? '更新' : '保存' }}</a-button>
-                <a-button type="primary" size="small" @click="onSaveStudio(true)">{{ studio.editingId ? '更新并添加' : '保存并添加' }}</a-button>
+                <ui-button size="small" @click="onSaveStudio(false)">{{ studio.editingId ? '更新' : '保存' }}</ui-button>
+                <ui-button type="primary" size="small" @click="onSaveStudio(true)">{{ studio.editingId ? '更新并添加' : '保存并添加' }}</ui-button>
               </div>
             </div>
           </div>

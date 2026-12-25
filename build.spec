@@ -69,6 +69,7 @@ hiddenimports = [
     "market_data",
     "market_tool",
     "news",
+    "news_attribution",
     "news_engine",
     "news_tool",
     "normalize",

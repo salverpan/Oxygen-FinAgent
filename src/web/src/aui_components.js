@@ -17,6 +17,7 @@ import {
 } from 'vue'
 import { AuiUndoToaster, pushUndoToast } from './undo_toast.js'
 import { L, i18nStore, translateTextToEn } from './i18n.js'
+import { Button as UiButton } from './components/ui/button/index.js'
 
 export { AuiUndoToaster, pushUndoToast }
 
@@ -31,7 +32,7 @@ function isFloatingPortalTarget(target) {
   if (!target || typeof target.closest !== 'function') return false
   return Boolean(
     target.closest(
-      '.ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown, .ant-cascader-dropdown, .ant-popover, .ant-tooltip, .ant-modal-root, .ant-modal-wrap, .sp-popover, .aui-dropdown-content',
+      '[data-shadcn-portal], [data-reka-popper-content-wrapper], .sp-popover, .aui-dropdown-content',
     ),
   )
 }
@@ -657,25 +658,16 @@ export const AuiDialog = defineComponent({
                         slots.footer
                           ? slots.footer()
                           : [
-                              h('button', {
-                                type: 'button',
-                                class: 'ant-btn ant-btn-default',
+                              h(UiButton, {
+                                variant: 'outline',
                                 onClick: close,
-                              }, [h('span', null, props.cancelText)]),
-                              h('button', {
-                                type: 'button',
-                                class: [
-                                  'ant-btn ant-btn-primary',
-                                  props.confirmLoading ? 'ant-btn-loading' : '',
-                                ],
-                                disabled: props.confirmLoading || Boolean(props.okButtonProps?.disabled),
+                              }, () => props.cancelText),
+                              h(UiButton, {
+                                variant: 'default',
+                                loading: props.confirmLoading,
+                                disabled: Boolean(props.okButtonProps?.disabled),
                                 onClick: () => emit('ok'),
-                              }, [
-                                props.confirmLoading
-                                  ? h('span', { class: 'aui-btn-spinner', 'aria-hidden': 'true' })
-                                  : null,
-                                h('span', null, props.okText),
-                              ]),
+                              }, () => props.okText),
                             ]),
                 ])
               : null,

@@ -31,6 +31,18 @@ except Exception:
     vbt = None
 
 try:
+    import types as _types
+    if "IPython" not in sys.modules:
+        try:
+            import IPython.display  # noqa: F401
+        except Exception:
+            _ip = _types.ModuleType("IPython")
+            _ip_disp = _types.ModuleType("IPython.display")
+            _ip_disp.display = lambda *a, **kw: None
+            _ip_disp.HTML = lambda s="": s
+            _ip.display = _ip_disp
+            sys.modules["IPython"] = _ip
+            sys.modules["IPython.display"] = _ip_disp
     import alphalens
     from alphalens import performance as al_perf
     from alphalens import utils as al_utils
@@ -1689,6 +1701,7 @@ def _load_panels(
 ) -> tuple[dict[str, pd.DataFrame], dict[str, dict]]:
     dbp = _resolve_db_path(store_dir)
     target_syms: list[str] = []
+    pit_index_univ = ""
     if symbols:
         try:
             from data_hub.symbols import canonicalize as _canon_sym
@@ -1703,14 +1716,23 @@ def _load_panels(
                 cs, _, _ = _canon_sym(s)
                 if cs and cs not in target_syms:
                     target_syms.append(cs)
-    elif os.path.isfile(dbp):
-        con_u = _db_con(dbp, readonly=True)
-        try:
-            row_u = con_u.execute("SELECT symbols_json FROM quant_universes WHERE universe_id=?", (universe,)).fetchone()
-            if row_u:
-                target_syms = list(json.loads(row_u["symbols_json"] or "[]"))
-        finally:
-            con_u.close()
+    else:
+        # Prefer Point-in-Time historical constituent union (survivorship-bias-free!) when available
+        if qstore.parquet_available() and universe in ("hs300", "hs300_full", "zz500", "sz50", "sp500", "ndx100", "hsi"):
+            pit_union = qstore.query_index_constituents_union(
+                store_dir, universe, start_date=start_date, end_date=end_date
+            )
+            if pit_union:
+                target_syms = pit_union
+                pit_index_univ = universe
+        if not target_syms and os.path.isfile(dbp):
+            con_u = _db_con(dbp, readonly=True)
+            try:
+                row_u = con_u.execute("SELECT symbols_json FROM quant_universes WHERE universe_id=?", (universe,)).fetchone()
+                if row_u:
+                    target_syms = list(json.loads(row_u["symbols_json"] or "[]"))
+            finally:
+                con_u.close()
 
     mkt_map = {
         "hs300": "CN_STOCK",
@@ -1738,6 +1760,15 @@ def _load_panels(
             adj=adj,
         )
         if panels and "close" in panels and not panels["close"].empty:
+            if pit_index_univ:
+                try:
+                    pit_mask = qstore.build_pit_constituent_mask(
+                        store_dir, pit_index_univ, panels["close"].index, list(panels["close"].columns)
+                    )
+                    if pit_mask is not None:
+                        panels["in_universe"] = pit_mask
+                except Exception:
+                    pass
             return panels, meta_map
         if iv in ("5m", "15m", "30m", "60m"):
             raise RuntimeError(f"本地数据基座中暂无 {iv} 分钟级行情数据，请先在数据仓勾选 5 分钟 K 线进行同步。")
@@ -1888,12 +1919,15 @@ def cmd_factor_eval(params: dict, store_dir: str) -> dict:
     if close_df.shape[1] < quantiles + 2:
         raise RuntimeError(f"有效标的数不足（仅 {close_df.shape[1]} 只），无法按 {quantiles} 层分组体检，请先同步沪深300或ETF池数据。")
 
-    # Filter panels to valid columns
+    # Filter panels to valid columns (keep optional PIT `in_universe` mask separate)
     valid_cols = list(close_df.columns)
+    in_uni_mask = panels.pop("in_universe", None)
     panels = {k: v.reindex(columns=valid_cols) for k, v in panels.items()}
 
     emit_progress(38, f"正在向量化计算因子 {factor_id}...")
     raw_factor = qf.compute_factor(factor_id, panels, custom_expr=custom_expr)
+    if isinstance(in_uni_mask, pd.DataFrame):
+        raw_factor = raw_factor.where(in_uni_mask.reindex_like(raw_factor).fillna(False))
     if flip_sign:
         raw_factor = -raw_factor
     if standardize:
@@ -2592,6 +2626,9 @@ def _run_vectorbt_backtest(params: dict, store_dir: str) -> dict:
         vol = close.pct_change().rolling(lookback).std().replace(0, np.nan)
         use_risk_adj = bool(sp.get("risk_adjusted", True))
         score = (mom / vol) if use_risk_adj else mom
+        in_uni_mask = panels.get("in_universe")
+        if isinstance(in_uni_mask, pd.DataFrame):
+            score = score.where(in_uni_mask.reindex_like(score).fillna(False))
 
         # Construct target weight matrix on rebalance dates (shifted by 1 day to avoid look-ahead)
         target_w = pd.DataFrame(np.nan, index=close.index, columns=close.columns)
@@ -3996,4 +4033,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     raise SystemExit(main())

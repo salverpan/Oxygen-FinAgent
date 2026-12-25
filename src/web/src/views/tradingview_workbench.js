@@ -36,13 +36,16 @@ import {
 
 const SVG_EYE = '<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 9s2.6-4.5 7-4.5S16 9 16 9s-2.6 4.5-7 4.5S2 9 2 9z"/><circle cx="9" cy="9" r="2"/></svg>'
 const SVG_EYE_OFF = '<svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 2.5l13 13M7.5 7.6a2 2 0 0 0 2.9 2.9M4.8 5.2C3 6.5 2 9 2 9s2.6 4.5 7 4.5c1.3 0 2.6-.3 3.6-1M13.2 12.8C15 11.5 16 9 16 9s-2.6-4.5-7-4.5c-.6 0-1.1.1-1.7.2"/></svg>'
+const SVG_EYE_OFF_SM = '<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 2.5l13 13M7.5 7.6a2 2 0 0 0 2.9 2.9M4.8 5.2C3 6.5 2 9 2 9s2.6 4.5 7 4.5c1.3 0 2.6-.3 3.6-1M13.2 12.8C15 11.5 16 9 16 9s-2.6-4.5-7-4.5c-.6 0-1.1.1-1.7.2"/></svg>'
 const SVG_GEAR = '<svg width="12" height="12" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="2.5"/><path d="M9 2.5v2M9 13.5v2M2.5 9h2M13.5 9h2M4.4 4.4l1.4 1.4M12.2 12.2l1.4 1.4M13.6 4.4l-1.4 1.4M5.8 12.2l-1.4 1.4" stroke-linecap="round"/></svg>'
 const SVG_X = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>'
 const SVG_TRASH = '<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5h11M7 5V3.5h4V5M5 5l.8 9.5h6.4L13 5"/></svg>'
+const SVG_GRIP = '<svg width="9" height="12" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1.15"/><circle cx="7" cy="3" r="1.15"/><circle cx="3" cy="7" r="1.15"/><circle cx="7" cy="7" r="1.15"/><circle cx="3" cy="11" r="1.15"/><circle cx="7" cy="11" r="1.15"/></svg>'
 
 const AXIS_RIGHT_W = 68
 const AXIS_LEFT_W = 64
 const AXIS_BOTTOM_H = 26
+const COLLAPSED_SUB_H = 26
 
 function priceDecimals(val) {
   const av = Math.abs(Number(val) || 0)
@@ -120,6 +123,10 @@ export const TradingViewWorkbench = {
     initialInterval: { type: String, default: '' },
     initialAdj: { type: String, default: '' },
     initialIndicators: { type: Array, default: null },
+    initialCompares: { type: Array, default: null },
+    initialScaleMode: { type: String, default: '' },
+    initialChartStyle: { type: String, default: '' },
+    initialRange: { type: [String, Number], default: '' },
   },
   setup(props) {
     ensureTradingViewStyles()
@@ -135,8 +142,11 @@ export const TradingViewWorkbench = {
     let saveDrawTimer = 0
     let pendingDrawingSave = null
     let clockTimer = 0
+    let liveTimer = 0
+    let staleRetryTimer = 0
     let ro = null
     let busUnsub = null
+    let termEventUnsub = null
     let drawingFlusherUnsub = null
     let unregisterBridge = null
     let portalHost = null
@@ -186,12 +196,13 @@ export const TradingViewWorkbench = {
 
     const st = {
       secid: '',
-      symbol: 'NVDA',
-      name: 'NVIDIA',
+      symbol: '',
+      name: '',
       exchange: '',
       currency: '',
       interval: '1d',
       adj: 'qfq',
+      adjPref: 'qfq',
       chartStyle: 'candle',
       scaleMode: 'normal',
       autoScale: true,
@@ -221,6 +232,9 @@ export const TradingViewWorkbench = {
 
       // Overlays: { id, secid, symbol, name, scaleMode: 'pct'|'left'|'pane', color, visible, rawBars, bars }
       compares: [],
+      comparesBySymbol: {},
+      subPaneOrder: [],
+      prefsUpdatedAt: 0,
 
       indicators: [
         { id: 'ind_ma5', type: 'ma', pane: 'main', visible: true, params: { length: 5, source: 'close' }, style: { color: '#2962ff', width: 1.3, dash: false } },
@@ -270,14 +284,88 @@ export const TradingViewWorkbench = {
       volumeUnit: 'share',
       lastBarClosed: false,
       adjApplicable: true,
+      lastFetchedAt: 0,
+      lastResponseStale: false,
+      silentRefreshing: false,
+      lastTickRefreshAt: 0,
+    }
+
+    function normalizeCompareSpecs(rawList, primarySecid = '', fallbackScale = 'pct') {
+      if (!Array.isArray(rawList) || !rawList.length) return []
+      const pSid = String(primarySecid || '').trim()
+      const defScale = ['pct', 'left', 'pane'].includes(String(fallbackScale || '').toLowerCase())
+        ? String(fallbackScale).toLowerCase()
+        : 'pct'
+      const seen = new Set(pSid ? [pSid] : [])
+      const out = []
+      for (const item of rawList) {
+        if (!item) continue
+        const obj = typeof item === 'string' ? { secid: item } : item
+        const sid = String(obj.secid || obj.id || '').trim()
+        if (!sid || seen.has(sid)) continue
+        seen.add(sid)
+        const smRaw = String(obj.scale_mode || obj.scaleMode || defScale).trim().toLowerCase()
+        const sm = ['pct', 'left', 'pane'].includes(smRaw) ? smRaw : defScale
+        out.push({
+          secid: sid,
+          symbol: String(obj.symbol || sid).trim(),
+          name: String(obj.name || '').trim(),
+          scaleMode: sm,
+        })
+      }
+      return out.slice(0, 6)
+    }
+
+    function resolveRangeBarCount(rng, bars) {
+      const len = Array.isArray(bars) ? bars.length : 0
+      const defCnt = Math.min(72, Math.max(24, len))
+      if (!len || rng == null || rng === '') return defCnt
+      if (typeof rng === 'number' && Number.isFinite(rng) && rng > 0) {
+        return Math.max(16, Math.min(len, Math.round(rng)))
+      }
+      const s = String(rng).trim().toUpperCase()
+      if (!s) return defCnt
+      if (s === 'ALL' || s === 'MAX') return len
+      if (s === '1M') return Math.min(len, 22)
+      if (s === '3M') return Math.min(len, 66)
+      if (s === '6M') return Math.min(len, 130)
+      if (s === '1Y') return Math.min(len, 252)
+      if (s === 'YTD') {
+        const yr = String(new Date().getFullYear())
+        const idx = bars.findIndex((b) => String(b.time || '').slice(0, 4) >= yr)
+        return idx >= 0 ? Math.max(16, len - idx) : defCnt
+      }
+      const mDay = s.match(/^(\d+)D?$/)
+      if (mDay) {
+        const n = Number(mDay[1])
+        if (Number.isFinite(n) && n > 0) return Math.max(16, Math.min(len, n))
+      }
+      return defCnt
     }
 
     // Initial configuration for embedded instances (dashboard widget / chat card)
+    const initCompareSpecs = normalizeCompareSpecs(
+      props.initialCompares,
+      props.initialSecid,
+      props.initialScaleMode === 'left' || props.initialScaleMode === 'pane' ? props.initialScaleMode : 'pct',
+    )
     if (props.initialInterval) st.interval = String(props.initialInterval)
     if (props.initialAdj) st.adj = String(props.initialAdj)
     if (props.initialSymbol) st.symbol = String(props.initialSymbol)
     if (props.initialName) st.name = String(props.initialName)
-    if (Array.isArray(props.initialIndicators) && props.initialIndicators.length) {
+    const initScale = String(props.initialScaleMode || '').trim().toLowerCase()
+    if (['normal', 'log', 'pct'].includes(initScale)) {
+      st.scaleMode = initScale
+    } else if (initCompareSpecs.length) {
+      st.scaleMode = 'pct'
+    }
+    const initStyle = String(props.initialChartStyle || '').trim()
+    if (initStyle && CHART_STYLES.some((x) => x.id === initStyle)) {
+      st.chartStyle = initStyle
+    } else if (initCompareSpecs.length) {
+      st.chartStyle = 'line'
+    }
+    if (Array.isArray(props.initialIndicators)) {
       const initList = []
       for (const spec of props.initialIndicators) {
         if (!spec || !spec.type) continue
@@ -292,7 +380,10 @@ export const TradingViewWorkbench = {
           style: { ...(cat.defaults && cat.defaults.style || {}), ...(spec.style || {}) },
         })
       }
-      if (initList.length) st.indicators = initList
+      st.indicators = initList
+    } else if (initCompareSpecs.length) {
+      // Multi-symbol comparison mode: start clean without default MA/VOL/MACD clutter
+      st.indicators = []
     }
 
     const lang = () => (i18nStore.lang === 'zh' ? 'zh' : 'en')
@@ -340,8 +431,310 @@ export const TradingViewWorkbench = {
       return st.layerFilter === 'all' ? st.drawings : st.drawings.filter((d) => (d.owner || 'user') === st.layerFilter)
     }
 
+    const CHART_PREFS_LS_KEY = 'o2-superchart-prefs-v1'
+    let prefsHydrated = false
+    let savePrefsTimer = 0
+    let lastSavedPrefsSig = ''
+    let pendingPrefsPayload = ''
+
+    function serializeComparesList(list) {
+      if (!Array.isArray(list)) return []
+      const seen = new Set()
+      const out = []
+      for (const c of list) {
+        if (!c || !c.secid) continue
+        const sid = String(c.secid).trim()
+        if (!sid || seen.has(sid)) continue
+        seen.add(sid)
+        out.push({
+          id: String(c.id || ('cmp_' + sid)),
+          secid: sid,
+          symbol: String(c.symbol || sid),
+          name: String(c.name || ''),
+          scaleMode: ['pct', 'left', 'pane'].includes(c.scaleMode) ? c.scaleMode : 'pct',
+          color: String(c.color || COMPARE_PALETTE[out.length % COMPARE_PALETTE.length]),
+          visible: c.visible !== false,
+        })
+      }
+      return out
+    }
+
+    function saveCurrentSymbolCompares() {
+      if (props.embedded || !st.secid) return
+      const cleaned = serializeComparesList(st.compares)
+      if (cleaned.length) st.comparesBySymbol[st.secid] = cleaned
+      else delete st.comparesBySymbol[st.secid]
+    }
+
+    function restoreSymbolCompares(secid) {
+      if (props.embedded) return
+      const sid = String(secid || '').trim()
+      const saved = (sid && Array.isArray(st.comparesBySymbol[sid])) ? st.comparesBySymbol[sid] : []
+      st.compares = saved
+        .filter((c) => c && c.secid && c.secid !== sid)
+        .map((c, idx) => ({
+          id: String(c.id || ('cmp_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 5))),
+          secid: String(c.secid),
+          symbol: String(c.symbol || c.secid),
+          name: String(c.name || ''),
+          scaleMode: ['pct', 'left', 'pane'].includes(c.scaleMode) ? c.scaleMode : 'pct',
+          color: String(c.color || COMPARE_PALETTE[idx % COMPARE_PALETTE.length]),
+          visible: c.visible !== false,
+          interval: '',
+          rawBars: [],
+          bars: [],
+        }))
+      syncTopCompareBadge()
+      syncScaleButtons()
+    }
+
+    function serializeIndicatorsList(list) {
+      if (!Array.isArray(list)) return []
+      const out = []
+      for (const x of list) {
+        if (!x || !x.type) continue
+        const item = {
+          id: String(x.id || ('ind_' + x.type + '_' + (indSeq++))),
+          type: String(x.type),
+          pane: x.pane === 'main' ? 'main' : 'sub',
+          visible: x.visible !== false,
+          params: x.params && typeof x.params === 'object' ? { ...x.params } : {},
+          style: x.style && typeof x.style === 'object' ? { ...x.style } : { color: '#2962ff', width: 1.3, dash: false },
+        }
+        if (x.type === 'pine') {
+          item.title = String(x.title || 'Pine Script')
+          item.code = String(x.code || '')
+          item.paramOverrides = x.paramOverrides && typeof x.paramOverrides === 'object' ? { ...x.paramOverrides } : {}
+        }
+        out.push(item)
+      }
+      return out
+    }
+
+    function buildChartPrefsBody() {
+      saveCurrentSymbolCompares()
+      const comparesBySymbol = {}
+      for (const [k, arr] of Object.entries(st.comparesBySymbol || {})) {
+        const sid = String(k || '').trim()
+        if (!sid) continue
+        const list = serializeComparesList(arr).filter((c) => c.secid !== sid)
+        if (list.length) comparesBySymbol[sid] = list
+      }
+      return {
+        version: 1,
+        lastSecid: String(st.secid || ''),
+        lastSymbol: String(st.symbol || ''),
+        lastName: String(st.name || ''),
+        interval: ['5m', '15m', '30m', '60m', '1d', '1w', '1M'].includes(st.interval) ? st.interval : '1d',
+        adjPref: ['qfq', 'none', 'hfq'].includes(st.adjPref) ? st.adjPref : 'qfq',
+        chartStyle: CHART_STYLES.some((s) => s.id === st.chartStyle) ? st.chartStyle : 'candle',
+        scaleMode: ['normal', 'log', 'pct'].includes(st.scaleMode) ? st.scaleMode : 'normal',
+        showMarkers: !!st.showMarkers,
+        markerScope: ['all', 'company', 'macro'].includes(st.markerScope) ? st.markerScope : 'all',
+        layerFilter: ['all', 'user'].includes(st.layerFilter) ? st.layerFilter : 'all',
+        drawingsVisible: !!st.drawingsVisible,
+        magnet: !!st.magnet,
+        cmpDefaultMode: ['pct', 'left', 'pane'].includes(st.cmpDefaultMode) ? st.cmpDefaultMode : 'pct',
+        rightPanelOpen: !!st.rightPanelOpen,
+        rightTab: st.rightTab === 'objects' ? 'objects' : 'watchlist',
+        indicators: serializeIndicatorsList(st.indicators),
+        subPaneOrder: Array.isArray(st.subPaneOrder) ? st.subPaneOrder.map((x) => String(x)).filter(Boolean) : [],
+        comparesBySymbol,
+      }
+    }
+
+    function applyChartPrefsSnapshot(prefs) {
+      if (!prefs || typeof prefs !== 'object') return null
+      if (['5m', '15m', '30m', '60m', '1d', '1w', '1M'].includes(prefs.interval)) st.interval = prefs.interval
+      if (['qfq', 'none', 'hfq'].includes(prefs.adjPref)) {
+        st.adjPref = prefs.adjPref
+        st.adj = prefs.adjPref
+      }
+      if (CHART_STYLES.some((s) => s.id === prefs.chartStyle)) st.chartStyle = prefs.chartStyle
+      if (['normal', 'log', 'pct'].includes(prefs.scaleMode)) st.scaleMode = prefs.scaleMode
+      if (typeof prefs.showMarkers === 'boolean') st.showMarkers = prefs.showMarkers
+      if (['all', 'company', 'macro'].includes(prefs.markerScope)) st.markerScope = prefs.markerScope
+      if (['all', 'user'].includes(prefs.layerFilter)) st.layerFilter = prefs.layerFilter
+      if (typeof prefs.drawingsVisible === 'boolean') st.drawingsVisible = prefs.drawingsVisible
+      if (typeof prefs.magnet === 'boolean') st.magnet = prefs.magnet
+      if (['pct', 'left', 'pane'].includes(prefs.cmpDefaultMode)) st.cmpDefaultMode = prefs.cmpDefaultMode
+      if (typeof prefs.rightPanelOpen === 'boolean') st.rightPanelOpen = prefs.rightPanelOpen
+      if (prefs.rightTab === 'watchlist' || prefs.rightTab === 'objects') st.rightTab = prefs.rightTab
+      if (Array.isArray(prefs.indicators)) {
+        const restored = []
+        for (const raw of prefs.indicators) {
+          if (!raw || !raw.type) continue
+          const type = String(raw.type)
+          const def = INDICATOR_CATALOG.find((c) => c.type === type)
+          if (!def && type !== 'pine') continue
+          const id = String(raw.id || ('ind_' + type + '_' + (indSeq++)))
+          const numM = id.match(/(\d+)$/)
+          if (numM) indSeq = Math.max(indSeq, Number(numM[1]) + 1)
+          if (type === 'pine') {
+            restored.push({
+              id, type: 'pine',
+              pane: raw.pane === 'main' ? 'main' : 'sub',
+              visible: raw.visible !== false,
+              title: String(raw.title || 'Pine Script'),
+              code: String(raw.code || ''),
+              paramOverrides: raw.paramOverrides && typeof raw.paramOverrides === 'object' ? { ...raw.paramOverrides } : {},
+              style: { color: '#2962ff', width: 1.4, dash: false, ...(raw.style && typeof raw.style === 'object' ? raw.style : {}) },
+            })
+          } else {
+            restored.push({
+              id, type,
+              pane: raw.pane === 'main' || raw.pane === 'sub' ? raw.pane : def.pane,
+              visible: raw.visible !== false,
+              params: { ...(def.defaults.params || {}), ...(raw.params && typeof raw.params === 'object' ? raw.params : {}) },
+              style: { ...(def.defaults.style || { color: '#2962ff', width: 1.3, dash: false }), ...(raw.style && typeof raw.style === 'object' ? raw.style : {}) },
+            })
+          }
+        }
+        st.indicators = restored
+      }
+      if (Array.isArray(prefs.subPaneOrder)) {
+        st.subPaneOrder = prefs.subPaneOrder.map((x) => String(x)).filter(Boolean)
+      }
+      if (prefs.comparesBySymbol && typeof prefs.comparesBySymbol === 'object') {
+        const map = {}
+        for (const [k, arr] of Object.entries(prefs.comparesBySymbol)) {
+          const sid = String(k || '').trim()
+          if (!sid) continue
+          const list = serializeComparesList(arr).filter((c) => c.secid !== sid)
+          if (list.length) map[sid] = list
+        }
+        st.comparesBySymbol = map
+      }
+      st.prefsUpdatedAt = Number(prefs.updatedAt) || 0
+      const lastSecid = String(prefs.lastSecid || '').trim()
+      return lastSecid ? { secid: lastSecid, symbol: String(prefs.lastSymbol || ''), name: String(prefs.lastName || '') } : null
+    }
+
+    function applyRightPanelDom() {
+      const panel = q('[data-el="right-panel"]'), tw = q('[data-el="rp-tab-watchlist"]'), to = q('[data-el="rp-tab-objects"]'), ta = q('[data-el="rp-tab-ai"]'), rpHead = q('[data-el="rp-head"]')
+      if (!panel) return
+      panel.classList.toggle('collapsed', !st.rightPanelOpen)
+      panel.classList.toggle('ai-mode', st.rightPanelOpen && st.rightTab === 'ai')
+      if (tw) tw.style.display = st.rightTab === 'watchlist' ? 'flex' : 'none'
+      if (to) to.style.display = st.rightTab === 'objects' ? 'flex' : 'none'
+      if (ta) ta.style.display = st.rightTab === 'ai' ? 'flex' : 'none'
+      if (rpHead) rpHead.style.display = st.rightTab === 'ai' ? 'none' : 'flex'
+      const rpTitle = q('[data-el="rp-title"]')
+      if (rpTitle) rpTitle.textContent = st.rightTab === 'watchlist' ? t('wl_title') : t('obj_title')
+      q('[data-el="rr-watchlist"]')?.classList.toggle('active', st.rightPanelOpen && st.rightTab === 'watchlist')
+      q('[data-el="rr-objects"]')?.classList.toggle('active', st.rightPanelOpen && st.rightTab === 'objects')
+      q('[data-el="rr-ai"]')?.classList.toggle('active', st.rightPanelOpen && st.rightTab === 'ai')
+    }
+
+    function syncControlsToState() {
+      qa('[data-tf]').forEach((x) => x.classList.toggle('active', x.dataset.tf === st.interval))
+      renderStyleButtonAndMenu()
+      syncAdjButton()
+      syncScaleButtons()
+      syncTopCompareBadge()
+      buildLeftRail()
+      applyRightPanelDom()
+    }
+
+    function postChartPrefsToBackend(payloadStr, useKeepalive = false) {
+      if (!payloadStr) return
+      try {
+        const opts = {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payloadStr,
+        }
+        if (useKeepalive && payloadStr.length < 60000) opts.keepalive = true
+        fetch('/api/market/chart_prefs', opts).catch(() => {})
+      } catch (_e) {}
+    }
+
+    function scheduleSaveChartPrefs(immediate = false) {
+      if (props.embedded || !prefsHydrated) return
+      const body = buildChartPrefsBody()
+      const sig = JSON.stringify(body)
+      if (sig === lastSavedPrefsSig && !immediate) return
+      if (sig !== lastSavedPrefsSig) {
+        lastSavedPrefsSig = sig
+        st.prefsUpdatedAt = Date.now()
+        const full = { ...body, updatedAt: st.prefsUpdatedAt }
+        const fullStr = JSON.stringify(full)
+        try { localStorage.setItem(CHART_PREFS_LS_KEY, fullStr) } catch (_e) {}
+        pendingPrefsPayload = JSON.stringify({ prefs: full })
+      }
+      if (!pendingPrefsPayload) return
+      clearTimeout(savePrefsTimer)
+      if (immediate) {
+        const toSend = pendingPrefsPayload
+        pendingPrefsPayload = ''
+        postChartPrefsToBackend(toSend, true)
+      } else {
+        savePrefsTimer = setTimeout(() => {
+          savePrefsTimer = 0
+          const toSend = pendingPrefsPayload
+          pendingPrefsPayload = ''
+          if (toSend) postChartPrefsToBackend(toSend, false)
+        }, 350)
+      }
+    }
+
     function notifyState(immediate = false) {
       try { notifyChartChanged(instanceId, immediate) } catch (_e) {}
+      if (!props.embedded && prefsHydrated) scheduleSaveChartPrefs(false)
+    }
+
+    function parseLocalWallMs(raw) {
+      const s = String(raw || '').trim()
+      const m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/)
+      if (!m) return NaN
+      return new Date(
+        Number(m[1]), Number(m[2]) - 1, Number(m[3]),
+        Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0),
+      ).getTime()
+    }
+
+    function localTodayIso() {
+      const d = new Date()
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    }
+
+    function intervalStepMs(iv) {
+      return ({ '5m': 300000, '15m': 900000, '30m': 1800000, '60m': 3600000 })[iv] || 0
+    }
+
+    function syncRefreshButton() {
+      const btn = q('[data-el="btn-refresh"]')
+      if (!btn) return
+      btn.classList.toggle('refreshing', !!(st.loadingBars || st.silentRefreshing))
+      let tip = t('tip_refresh')
+      if (st.lastFetchedAt > 0) {
+        const d = new Date(st.lastFetchedAt)
+        const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
+        tip += ` · ${t('tip_updated')} ${hm}`
+      }
+      if (st.source) tip += ` (${st.source})`
+      btn.title = tip
+      btn.setAttribute('aria-label', tip)
+    }
+
+    function scheduleStaleFallbackRetry() {
+      clearTimeout(staleRetryTimer)
+      staleRetryTimer = setTimeout(() => {
+        staleRetryTimer = 0
+        if (componentUnmounted || !st.lastResponseStale || !st.secid) return
+        refreshPrimaryKlineSilent({ force: false })
+      }, 2400)
+    }
+
+    function reportActiveSymbolToBackend(secid, symbol) {
+      if (props.embedded || !secid) return
+      try {
+        fetch('/api/market/active_symbol', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ secid: String(secid), symbol: String(symbol || secid) }),
+        }).catch(() => {})
+      } catch (_e) {}
     }
 
     // -----------------------------------------------------------------------
@@ -351,8 +744,21 @@ export const TradingViewWorkbench = {
       const sid = String(secid || st.secid || '').trim()
       if (!sid) return
       const gen = ++klineGen
+      clearTimeout(staleRetryTimer)
+      staleRetryTimer = 0
       const prevSecid = st.secid
+      if (!props.embedded && prevSecid && prevSecid !== sid) {
+        saveCurrentSymbolCompares()
+      }
       st.secid = sid
+      if (prevSecid !== sid) {
+        st.symbol = opts.symbol ? String(opts.symbol) : ''
+        st.name = opts.name ? String(opts.name) : ''
+        if (!props.embedded) {
+          st.adj = st.adjPref || 'qfq'
+          restoreSymbolCompares(sid)
+        }
+      }
       if (prevSecid && prevSecid !== sid) {
         st.drawings = []
         st.selectedDrawingId = null
@@ -360,9 +766,12 @@ export const TradingViewWorkbench = {
       }
       if (opts.symbol) st.symbol = opts.symbol
       if (opts.name) st.name = opts.name
+      renderTopSymbol()
+      reportActiveSymbolToBackend(sid, st.symbol || sid)
       st.loadingBars = true
       st.errorMsg = ''
       syncLoadingBadge()
+      syncRefreshButton()
       const pendingSave = flushPendingDrawingSave()
 
       try {
@@ -371,7 +780,7 @@ export const TradingViewWorkbench = {
           interval: st.interval,
           limit: String(st.barLimit || 1000),
           adj: st.adj,
-          name: st.name || '',
+          name: opts.name ? String(opts.name) : '',
         })
         if (opts.force) qs.set('force', '1')
         const r = await fetch('/api/market/kline?' + qs.toString())
@@ -383,7 +792,9 @@ export const TradingViewWorkbench = {
           st.newsEvents = []
           st.errorMsg = (res && res.error) || t('no_bars')
           st.loadingBars = false
+          st.lastResponseStale = false
           syncLoadingBadge()
+          syncRefreshButton()
           renderChart()
           notifyState(true)
           return
@@ -410,6 +821,8 @@ export const TradingViewWorkbench = {
         st.lastBarClosed = typeof res.last_bar_closed === 'boolean'
           ? res.last_bar_closed
           : !!(res.data_quality && res.data_quality.last_bar_closed)
+        st.lastFetchedAt = Date.now()
+        st.lastResponseStale = !!res._stale
         syncAdjButton()
         st.hasMoreHistory = res.has_more !== false
         st.loadingBars = false
@@ -427,8 +840,14 @@ export const TradingViewWorkbench = {
           }
         }
 
-        applyBarRange(Math.min(72, Math.max(24, st.bars.length)), false)
+        applyBarRange(
+          props.embedded && props.initialRange
+            ? resolveRangeBarCount(props.initialRange, st.bars)
+            : Math.min(72, Math.max(24, st.bars.length)),
+          false,
+        )
         syncLoadingBadge()
+        syncRefreshButton()
         syncScaleButtons()
         renderTopSymbol()
         renderWatchlistAndDetail()
@@ -443,13 +862,294 @@ export const TradingViewWorkbench = {
         renderStrategyPanel()
         renderChart()
         notifyState(true)
+        if (st.lastResponseStale) scheduleStaleFallbackRetry()
       } catch (err) {
         if (gen !== klineGen) return
         st.loadingBars = false
+        st.lastResponseStale = false
         st.errorMsg = String((err && err.message) || t('no_bars'))
         syncLoadingBadge()
+        syncRefreshButton()
         renderChart()
         notifyState(true)
+      }
+    }
+
+    async function refreshPrimaryKlineSilent(opts = {}) {
+      if (componentUnmounted || !st.secid || st.loadingBars || st.silentRefreshing) return
+      if (!opts.allowDuringDrag && (st.dragMode || st.draftDrawing)) return
+      const sid = st.secid
+      const iv = st.interval
+      const adj = st.adj
+      const gen = klineGen
+      st.silentRefreshing = true
+      syncRefreshButton()
+      try {
+        const qs = new URLSearchParams({
+          secid: sid,
+          interval: iv,
+          limit: String(st.barLimit || 1000),
+          adj,
+          name: st.name || '',
+          include_news: opts.includeNews ? '1' : '0',
+        })
+        if (opts.force) qs.set('force', '1')
+        const r = await fetch('/api/market/kline?' + qs.toString())
+        const res = await r.json()
+        if (componentUnmounted || gen !== klineGen || sid !== st.secid || iv !== st.interval) return
+        if (!res || !res.ok || !Array.isArray(res.bars) || !res.bars.length) return
+
+        let nextBars = normalizeO2Bars(res.bars, iv)
+        if (!nextBars.length) return
+
+        // Preserve newer live-streamed/aggregated 5m bars when upstream REST is exchange-delayed
+        // (e.g. Yahoo ^FTSE has a 15-min exchange delay while EastMoney SSE / 3s quotes are real-time)
+        if (iv === '5m' && st.bars.length && st.adj !== 'hfq' && st.adjActual !== 'hfq') {
+          const restLastT = String(nextBars[nextBars.length - 1].time || '')
+          const newerLive = st.bars.filter((b) => b && b._liveAgg && String(b.time || '') > restLastT)
+          if (newerLive.length) {
+            nextBars = normalizeO2Bars([...nextBars, ...newerLive], iv).map((b) => {
+              if (String(b.time || '') > restLastT) b._liveAgg = true
+              return b
+            })
+          }
+        }
+
+        const prevLen = st.bars.length
+        const prevLastTime = prevLen ? st.bars[prevLen - 1].time : ''
+        const wasPinnedRight = prevLen > 0 && st.viewEnd >= prevLen - 2
+
+        st.symbol = res.symbol || st.symbol || sid
+        st.name = res.name || st.name || st.symbol
+        st.bars = nextBars
+        st.source = res.source || st.source
+        st.dataQuality = res.data_quality || st.dataQuality
+        st.volumeUnit = res.volume_unit || (res.data_quality && res.data_quality.volume_unit) || st.volumeUnit
+        st.lastBarClosed = typeof res.last_bar_closed === 'boolean'
+          ? res.last_bar_closed
+          : !!(res.data_quality && res.data_quality.last_bar_closed)
+        st.adjActual = res.adj_actual || st.adjActual
+        st.adjMethod = res.adj_method || st.adjMethod
+        if (res.adj_applicable === false || st.adjActual === 'n/a') {
+          st.adjApplicable = false
+          st.adj = 'none'
+        }
+        if (opts.includeNews) {
+          if (Array.isArray(res.markers)) st.markers = res.markers
+          if (Array.isArray(res.news_events)) st.newsEvents = res.news_events
+        }
+        st.lastFetchedAt = Date.now()
+        st.lastResponseStale = !!res._stale
+
+        if (prevLen === 0) {
+          applyBarRange(Math.min(72, Math.max(24, nextBars.length)), false)
+        } else if (prevLastTime) {
+          const matchedIdx = nextBars.findIndex((b) => b.time === prevLastTime)
+          if (matchedIdx >= 0) {
+            const headOffset = matchedIdx - (prevLen - 1)
+            const tailAdded = (nextBars.length - 1) - matchedIdx
+            if (headOffset !== 0) {
+              for (const d of st.drawings) {
+                if (d.p1) {
+                  d.p1.idx += headOffset
+                  if (d.p1.anchorIdx != null) d.p1.anchorIdx += headOffset
+                }
+                if (d.p2) {
+                  d.p2.idx += headOffset
+                  if (d.p2.anchorIdx != null) d.p2.anchorIdx += headOffset
+                }
+              }
+            }
+            const viewShift = wasPinnedRight ? (headOffset + tailAdded) : headOffset
+            if (viewShift !== 0) {
+              st.viewStart += viewShift
+              st.viewEnd += viewShift
+            }
+          }
+        }
+
+        for (const cmp of st.compares) {
+          if (cmp.rawBars && cmp.rawBars.length) {
+            cmp.bars = alignOverlayBarsToPrimary(st.bars, cmp.rawBars)
+          }
+        }
+
+        syncAdjButton()
+        syncLoadingBadge()
+        renderTopSymbol()
+        renderWatchlistAndDetail()
+        renderStrategyPanel()
+        renderChart()
+        notifyState(false)
+        if (st.lastResponseStale) scheduleStaleFallbackRetry()
+        else { clearTimeout(staleRetryTimer); staleRetryTimer = 0 }
+      } catch (_e) {
+        /* keep current bars intact on transient silent refresh error */
+      } finally {
+        st.silentRefreshing = false
+        syncRefreshButton()
+      }
+    }
+
+    function applyLiveBarTick(ticks) {
+      if (componentUnmounted || !ticks || typeof ticks !== 'object') return
+      if (!st.secid || !st.bars.length || st.loadingBars) return
+      // Raw live quote price is not comparable to backward-adjusted (hfq) scale
+      if (st.adj === 'hfq' || st.adjActual === 'hfq') return
+      let tick = ticks[st.secid]
+      if (!tick && st.symbol) {
+        const up = String(st.symbol).toUpperCase()
+        for (const k of Object.keys(ticks)) {
+          const cand = ticks[k]
+          if (cand && cand.symbol && String(cand.symbol).toUpperCase() === up) {
+            tick = cand
+            break
+          }
+        }
+      }
+      if (!tick) return
+      const px = Number(tick.price)
+      if (!Number.isFinite(px) || px <= 0) return
+
+      const last = st.bars[st.bars.length - 1]
+      const tickMs = Number(tick.ts) ? Number(tick.ts) * 1000 : Date.now()
+      const stepMs = intervalStepMs(st.interval)
+
+      if (stepMs > 0) {
+        const lastMs = parseLocalWallMs(last.time)
+        if (Number.isFinite(lastMs)) {
+          // Crossed into a new intraday bar (or stale session bar): trigger silent full bar fetch
+          if ((tickMs - lastMs) >= stepMs * 1.05) {
+            if (Date.now() - st.lastTickRefreshAt > 20000) {
+              st.lastTickRefreshAt = Date.now()
+              refreshPrimaryKlineSilent({ force: true })
+            }
+            return
+          }
+          if ((tickMs - lastMs) < -stepMs * 2) return
+        }
+      } else if (st.interval === '1d') {
+        const lastDay = String(last.time || '').slice(0, 10)
+        const today = localTodayIso()
+        if (lastDay && lastDay < today && Math.abs(Number(last.close) - px) > 1e-6) {
+          if (Date.now() - st.lastTickRefreshAt > 30000) {
+            st.lastTickRefreshAt = Date.now()
+            refreshPrimaryKlineSilent({ force: true })
+          }
+          return
+        }
+      }
+
+      if (Number(last.close) === px && px <= Number(last.high) && px >= Number(last.low)) return
+      st.bars[st.bars.length - 1] = {
+        ...last,
+        close: px,
+        high: Math.max(Number(last.high) || px, px),
+        low: Math.min(Number(last.low) || px, px),
+      }
+      renderChart()
+    }
+
+    function applyLive5mBar(barsMap) {
+      if (componentUnmounted || !barsMap || typeof barsMap !== 'object') return
+      if (!st.secid || !st.bars.length || st.loadingBars) return
+      if (st.interval !== '5m') return
+      if (st.adj === 'hfq' || st.adjActual === 'hfq') return
+
+      let lb = barsMap[st.secid]
+      if (!lb && st.symbol) {
+        const up = String(st.symbol).toUpperCase()
+        for (const k of Object.keys(barsMap)) {
+          const cand = barsMap[k]
+          if (cand && cand.symbol && String(cand.symbol).toUpperCase() === up) {
+            lb = cand
+            break
+          }
+        }
+      }
+      if (!lb || !lb.time) return
+      const c = Number(lb.close)
+      if (!Number.isFinite(c) || c <= 0) return
+      const o = Number.isFinite(Number(lb.open)) ? Number(lb.open) : c
+      const h = Number.isFinite(Number(lb.high)) ? Number(lb.high) : Math.max(o, c)
+      const l = Number.isFinite(Number(lb.low)) ? Number(lb.low) : Math.min(o, c)
+      const v = Number.isFinite(Number(lb.volume)) ? Math.max(0, Number(lb.volume)) : 0
+      const tStr = String(lb.time).trim()
+      const last = st.bars[st.bars.length - 1]
+      const lastT = String(last.time || '').trim()
+
+      if (tStr === lastT) {
+        // Same forming 5m bar: merge OHLCV cleanly (keep REST open & high/low envelope if already wider)
+        const isNativeWs = String(lb.source || '').endsWith('_ws')
+        const nextBar = {
+          ...last,
+          open: isNativeWs ? o : last.open,
+          high: isNativeWs ? h : Math.max(Number(last.high) || h, h),
+          low: isNativeWs ? l : Math.min(Number(last.low) || l, l),
+          close: c,
+          volume: isNativeWs ? v : Math.max(Number(last.volume) || 0, v),
+        }
+        if (
+          nextBar.close === last.close && nextBar.high === last.high
+          && nextBar.low === last.low && nextBar.volume === last.volume
+        ) return
+        st.bars[st.bars.length - 1] = nextBar
+        renderChart()
+      } else if (tStr > lastT) {
+        // Exact 5m rollover: append new forming bar immediately without waiting for REST
+        const prevLen = st.bars.length
+        const wasPinnedRight = st.viewEnd >= prevLen - 2
+        const shortTime = tStr.length >= 16 ? tStr.slice(11, 16) : tStr
+        st.bars.push({
+          idx: prevLen,
+          time: tStr,
+          shortTime,
+          open: o,
+          high: h,
+          low: l,
+          close: c,
+          volume: v,
+          _liveAgg: true,
+        })
+        if (wasPinnedRight) {
+          st.viewStart += 1
+          st.viewEnd += 1
+        }
+        renderChart()
+      }
+    }
+
+    function handleTerminalEvent(topic, data) {
+      if (componentUnmounted || !data) return
+      if (topic === 'live_bars') {
+        applyLive5mBar(data)
+        return
+      }
+      if (topic === 'bar_ticks') {
+        applyLiveBarTick(data)
+        return
+      }
+      if (topic === 'kline_updated') {
+        const evIv = String(data.interval || '')
+        if (!evIv || evIv !== st.interval) return
+        const matchPrimary = (data.secid && data.secid === st.secid)
+          || (data.symbol && st.symbol && String(data.symbol).toUpperCase() === String(st.symbol).toUpperCase())
+        if (matchPrimary) {
+          const adjOk = !data.adj || data.adj === st.adj || data.adj_applicable === false || !st.adjApplicable
+          if (adjOk) {
+            clearTimeout(staleRetryTimer)
+            staleRetryTimer = 0
+            const isVisible = props.embedded || !ctx.tab || ctx.tab.value === 'tradingview'
+            if (isVisible || st.lastResponseStale) {
+              refreshPrimaryKlineSilent({ force: false })
+            }
+          }
+        }
+        for (const cmp of st.compares) {
+          if (cmp.secid === data.secid && cmp.interval === evIv) {
+            fetchCompareOverlayBars(cmp)
+          }
+        }
       }
     }
 
@@ -515,18 +1215,64 @@ export const TradingViewWorkbench = {
     }
 
     async function fetchCompareOverlayBars(cmp) {
+      const reqSecid = st.secid
+      const reqIv = st.interval
       try {
-        const qs = new URLSearchParams({ secid: cmp.secid, interval: st.interval, limit: String(Math.min(st.barLimit || 1000, 1000)), adj: st.adj, include_news: '0' })
+        const qs = new URLSearchParams({ secid: cmp.secid, interval: reqIv, limit: String(Math.min(st.barLimit || 1000, 1000)), adj: st.adj, include_news: '0' })
         const r = await fetch('/api/market/kline?' + qs.toString())
         const res = await r.json()
+        if (componentUnmounted || reqSecid !== st.secid || reqIv !== st.interval || !st.compares.includes(cmp)) return
         if (res && res.ok && Array.isArray(res.bars) && res.bars.length) {
-          cmp.interval = st.interval
-          cmp.rawBars = normalizeO2Bars(res.bars, st.interval)
+          if (res.symbol && (!cmp.symbol || cmp.symbol === cmp.secid)) cmp.symbol = String(res.symbol)
+          if (res.name && (!cmp.name || cmp.name === cmp.secid || cmp.name === cmp.symbol)) cmp.name = String(res.name)
+          cmp.interval = reqIv
+          cmp.rawBars = normalizeO2Bars(res.bars, reqIv)
           cmp.bars = alignOverlayBarsToPrimary(st.bars, cmp.rawBars)
           renderChart()
           notifyState(true)
         }
       } catch (_e) {}
+    }
+
+    function syncEmbeddedCompares(rawList, primarySecid = st.secid, fallbackScale = 'pct') {
+      const specs = normalizeCompareSpecs(rawList, primarySecid, fallbackScale)
+      const prevBySecid = new Map(st.compares.map((c) => [c.secid, c]))
+      const next = []
+      const toFetch = []
+      specs.forEach((sp, idx) => {
+        const ex = prevBySecid.get(sp.secid)
+        if (ex) {
+          ex.scaleMode = sp.scaleMode
+          if (sp.name && (!ex.name || ex.name === ex.secid)) ex.name = sp.name
+          if (sp.symbol && (!ex.symbol || ex.symbol === ex.secid)) ex.symbol = sp.symbol
+          ex.visible = true
+          next.push(ex)
+          if (ex.interval !== st.interval || !ex.rawBars || !ex.rawBars.length) toFetch.push(ex)
+        } else {
+          const cmp = {
+            id: 'cmp_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 5),
+            secid: sp.secid,
+            symbol: sp.symbol || sp.secid,
+            name: sp.name || '',
+            scaleMode: sp.scaleMode,
+            color: COMPARE_PALETTE[idx % COMPARE_PALETTE.length],
+            visible: true,
+            interval: '',
+            rawBars: [],
+            bars: [],
+          }
+          next.push(cmp)
+          toFetch.push(cmp)
+        }
+      })
+      st.compares = next
+      st.autoScale = true
+      st.leftAutoScale = true
+      st.manualYMin = st.manualYMax = null
+      syncTopCompareBadge()
+      syncScaleButtons()
+      for (const cmp of toFetch) fetchCompareOverlayBars(cmp)
+      renderChart()
     }
 
     async function loadDrawingsFromApi(secid, interval) {
@@ -593,21 +1339,67 @@ export const TradingViewWorkbench = {
     // -----------------------------------------------------------------------
     // Layout & Coordinate Projection
     // -----------------------------------------------------------------------
+    function getOrderedSubPanes() {
+      const items = []
+      for (const c of st.compares) {
+        if (c.scaleMode === 'pane') {
+          items.push({ kind: 'compare_pane', cmp: c, paneKey: 'cmp:' + c.id, collapsed: !c.visible })
+        }
+      }
+      for (const ind of st.indicators) {
+        if (ind.type === 'news_flow') {
+          if (!ind.params || ind.params.showSub !== false) {
+            items.push({ kind: 'indicator_pane', ind, paneKey: 'ind:' + ind.id, collapsed: !ind.visible })
+          }
+        } else if (ind.pane === 'sub') {
+          items.push({ kind: 'indicator_pane', ind, paneKey: 'ind:' + ind.id, collapsed: !ind.visible })
+        }
+      }
+      const byKey = new Map(items.map((x) => [x.paneKey, x]))
+      const knownCmpKeys = new Set(st.compares.map((c) => 'cmp:' + c.id))
+      for (const arr of Object.values(st.comparesBySymbol || {})) {
+        for (const c of (arr || [])) if (c && c.id) knownCmpKeys.add('cmp:' + c.id)
+      }
+      const nextOrder = []
+      for (const k of (st.subPaneOrder || [])) {
+        if (nextOrder.includes(k)) continue
+        if (byKey.has(k) || (k.startsWith('cmp:') && knownCmpKeys.has(k))) nextOrder.push(k)
+      }
+      for (const x of items) {
+        if (!nextOrder.includes(x.paneKey)) nextOrder.push(x.paneKey)
+      }
+      st.subPaneOrder = nextOrder
+      return nextOrder.filter((k) => byKey.has(k)).map((k) => byKey.get(k))
+    }
+
     function computeLayout(W, H) {
       const leftAxisW = hasLeftPriceAxis() ? AXIS_LEFT_W : 0
       const plotLeft = leftAxisW
       const plotW = Math.max(120, W - AXIS_RIGHT_W - leftAxisW)
       const availH = Math.max(120, H - AXIS_BOTTOM_H)
-      const subs = []
-      for (const c of st.compares) if (c.visible && c.scaleMode === 'pane') subs.push({ kind: 'compare_pane', cmp: c })
-      for (const ind of st.indicators) if (ind.visible && ind.pane === 'sub') subs.push({ kind: 'indicator_pane', ind })
-      const subWeight = subs.length === 0 ? 0 : subs.length === 1 ? 0.21 : subs.length === 2 ? 0.17 : 0.135
-      const mainH = Math.floor(availH * Math.max(0.42, 1 - subWeight * subs.length))
+      const subs = getOrderedSubPanes()
+      const expandedSubs = subs.filter((s) => !s.collapsed)
+      const collapsedCnt = subs.length - expandedSubs.length
+      const collapsedTotalH = collapsedCnt * COLLAPSED_SUB_H
+      const flexAvailH = Math.max(120, availH - collapsedTotalH)
+      const subWeight = expandedSubs.length === 0 ? 0 : expandedSubs.length === 1 ? 0.21 : expandedSubs.length === 2 ? 0.17 : 0.135
+      const mainH = Math.floor(flexAvailH * Math.max(0.42, 1 - subWeight * expandedSubs.length))
       const panes = [{ kind: 'main', top: 0, height: mainH }]
       let y = mainH
-      const remH = availH - mainH
-      subs.forEach((s, i) => {
-        const h = i === subs.length - 1 ? availH - y : Math.floor(remH / subs.length)
+      const expandedRemH = Math.max(0, flexAvailH - mainH)
+      let expIdx = 0
+      let expUsed = 0
+      subs.forEach((s) => {
+        let h
+        if (s.collapsed) {
+          h = COLLAPSED_SUB_H
+        } else {
+          expIdx++
+          h = expIdx === expandedSubs.length
+            ? Math.max(36, expandedRemH - expUsed)
+            : Math.floor(expandedRemH / expandedSubs.length)
+          expUsed += h
+        }
         panes.push({ ...s, top: y, height: h })
         y += h
       })
@@ -710,11 +1502,14 @@ export const TradingViewWorkbench = {
       const legEl = q('.tvw-legend')
       if (legEl) legEl.classList.toggle('has-left-axis', layout.leftAxisW > 0)
 
+      const scopeFilter = st.markerScope || 'all'
+      const visibleMarkersAll = (st.markers || []).filter((mk) => scopeFilter === 'all' || (mk.scope || 'company') === scopeFilter)
+      const newsIndCtx = { markers: visibleMarkersAll, interval: st.interval, timeToBarIdx }
       const computedInds = new Map()
       for (const inst of st.indicators) {
         if (!inst.visible) continue
         try {
-          computedInds.set(inst.id, inst.type === 'pine' ? getPineInstResult(inst, bars) : computeIndicatorInstance(inst, bars))
+          computedInds.set(inst.id, inst.type === 'pine' ? getPineInstResult(inst, bars) : computeIndicatorInstance(inst, bars, newsIndCtx))
         } catch (_e) {}
       }
 
@@ -762,6 +1557,240 @@ export const TradingViewWorkbench = {
         drawLine(up, color, width, dash, pane, range, mode, tf)
         if (mid) drawLine(mid, color, 1, [3, 3], pane, range, mode, tf)
         drawLine(dn, color, width, dash, pane, range, mode, tf)
+      }
+
+      // ---- News Sentiment Flow helpers (Fritsch-Carlson Monotone Cubic Spline + 3-state coloring) ----
+      const splitCol = '#d97706'
+      const traceMonotoneNews = (pts, smooth, startWithMove = true) => {
+        const len = pts.length
+        if (!len) return
+        if (startWithMove) g.moveTo(pts[0].x, pts[0].y)
+        else g.lineTo(pts[0].x, pts[0].y)
+        if (len === 1) return
+        if (!smooth || len === 2) {
+          for (let i = 1; i < len; i++) g.lineTo(pts[i].x, pts[i].y)
+          return
+        }
+        const dx = new Array(len - 1), dy = new Array(len - 1), m = new Array(len - 1)
+        for (let i = 0; i < len - 1; i++) {
+          dx[i] = pts[i + 1].x - pts[i].x
+          dy[i] = pts[i + 1].y - pts[i].y
+          m[i] = dx[i] ? dy[i] / dx[i] : 0
+        }
+        const tang = new Array(len)
+        tang[0] = m[0]; tang[len - 1] = m[len - 2]
+        for (let i = 1; i < len - 1; i++) {
+          if (m[i - 1] * m[i] <= 0) tang[i] = 0
+          else {
+            const w1 = 2 * dx[i] + dx[i - 1], w2 = dx[i] + 2 * dx[i - 1]
+            tang[i] = (w1 + w2) / (w1 / m[i - 1] + w2 / m[i])
+          }
+        }
+        for (let i = 0; i < len - 1; i++) {
+          const h = dx[i] / 3
+          g.bezierCurveTo(
+            pts[i].x + h, pts[i].y + tang[i] * h,
+            pts[i + 1].x - h, pts[i + 1].y - tang[i + 1] * h,
+            pts[i + 1].x, pts[i + 1].y,
+          )
+        }
+      }
+      const clipNewsSplitMask = (splitMask, wantSplit, top, bottom) => {
+        const rightEdge = layout.plotLeft + layout.plotW
+        g.beginPath()
+        let i = loIdx
+        while (i <= hiIdx) {
+          if (!!splitMask[i] !== wantSplit) { i++; continue }
+          const start = i
+          while (i <= hiIdx && !!splitMask[i] === wantSplit) i++
+          const x0 = start === loIdx ? layout.plotLeft : idxToX(start, layout)
+          const x1 = i > hiIdx ? rightEdge : idxToX(i, layout)
+          g.rect(x0, top, Math.max(0, x1 - x0), bottom - top)
+        }
+        g.clip()
+      }
+      const drawNewsRegimeShading = (res, top, bottom) => {
+        const h = bottom - top
+        for (let i = loIdx; i <= hiIdx; i++) {
+          const v = res.flowScore[i] || 0
+          const x = idxToX(i, layout)
+          if (res.splitRegime[i]) {
+            g.fillStyle = hexToRgba(splitCol, 0.11)
+            g.fillRect(x, top, Math.max(1, barW), h)
+          } else if (Math.abs(v) >= 0.18) {
+            const alpha = Math.min(0.14, Math.abs(v) * 0.12)
+            g.fillStyle = hexToRgba(v > 0 ? upCol : dnCol, alpha)
+            g.fillRect(x, top, Math.max(1, barW), h)
+          }
+        }
+      }
+      const drawNewsFlowBand = (res, params, top, bottom, isOverlay) => {
+        const h = bottom - top
+        if (h < 16) return
+        const midY = top + h * 0.5
+        const valToY = (v) => midY - Math.max(-1, Math.min(1, v)) * (h * 0.44)
+        const smooth = params.smoothCurve !== false
+        const pts = []
+        for (let i = loIdx; i <= hiIdx; i++) pts.push({ x: idxToX(i + 0.5, layout), y: valToY(res.flowScore[i] || 0) })
+        if (!pts.length) return
+
+        // Reference guides
+        if (!isOverlay) {
+          g.save()
+          g.strokeStyle = gridCol; g.lineWidth = 1; g.setLineDash([3, 3])
+          for (const lv of [0.45, -0.45]) {
+            const y = Math.round(valToY(lv)) + 0.5
+            g.beginPath(); g.moveTo(layout.plotLeft, y); g.lineTo(layout.plotLeft + layout.plotW, y); g.stroke()
+          }
+          g.setLineDash([])
+          g.strokeStyle = borderCol
+          g.beginPath(); g.moveTo(layout.plotLeft, Math.round(midY) + 0.5); g.lineTo(layout.plotLeft + layout.plotW, Math.round(midY) + 0.5); g.stroke()
+          g.restore()
+        } else {
+          g.save()
+          g.strokeStyle = gridCol; g.lineWidth = 1; g.setLineDash([3, 3])
+          g.beginPath(); g.moveTo(layout.plotLeft, Math.round(midY) + 0.5); g.lineTo(layout.plotLeft + layout.plotW, Math.round(midY) + 0.5); g.stroke()
+          g.restore()
+        }
+
+        // Layer 1: 3-state baseline area fill
+        if (params.layerArea !== false) {
+          const aTop = isOverlay ? 0.26 : 0.36, aBot = isOverlay ? 0.02 : 0.035
+          const yPeakUp = valToY(1), yPeakDn = valToY(-1)
+          const fillClippedArea = (wantSplit, upper, colHex) => {
+            g.save()
+            clipNewsSplitMask(res.splitRegime, wantSplit, top, bottom)
+            g.beginPath()
+            if (upper) g.rect(layout.plotLeft, top, layout.plotW, midY - top)
+            else g.rect(layout.plotLeft, midY, layout.plotW, bottom - midY)
+            g.clip()
+            const gr = upper ? g.createLinearGradient(0, yPeakUp, 0, midY) : g.createLinearGradient(0, midY, 0, yPeakDn)
+            gr.addColorStop(0, hexToRgba(colHex, upper ? aTop : aBot))
+            gr.addColorStop(1, hexToRgba(colHex, upper ? aBot : aTop))
+            g.fillStyle = gr
+            g.beginPath()
+            g.moveTo(pts[0].x, midY)
+            traceMonotoneNews(pts, smooth, false)
+            g.lineTo(pts[pts.length - 1].x, midY)
+            g.closePath(); g.fill()
+            g.restore()
+          }
+          fillClippedArea(false, true, upCol)
+          fillClippedArea(false, false, dnCol)
+          fillClippedArea(true, true, splitCol)
+          fillClippedArea(true, false, splitCol)
+        }
+
+        // Layer 2: Impulse histogram bars
+        if (params.layerImpulse) {
+          const hw = Math.max(2.5, Math.min(8, barW * 0.4))
+          for (let i = loIdx; i <= hiIdx; i++) {
+            const mk = res.markerByBar[i]; if (!mk) continue
+            const x = idxToX(i + 0.5, layout)
+            if (res.conflicted[i]) {
+              const halfH = Math.min(h * 0.36, ((res.strength[i] || 1) / 2.6) * (h * 0.34))
+              g.fillStyle = hexToRgba(splitCol, isOverlay ? 0.52 : 0.78)
+              g.fillRect(x - hw / 2, midY - halfH, hw, halfH * 2)
+            } else if (Math.abs(res.impulse[i] || 0) > 0.05) {
+              const y = valToY(res.impulse[i])
+              g.fillStyle = hexToRgba(res.impulse[i] > 0 ? upCol : dnCol, isOverlay ? 0.46 : 0.72)
+              g.fillRect(x - hw / 2, Math.min(midY, y), hw, Math.max(2, Math.abs(y - midY)))
+            }
+          }
+        }
+
+        // Layer 3: 3-state smooth flow curve (skip flat 0.0 runs so zero baseline is never tinted red/green)
+        if (params.layerLine) {
+          const lw = isOverlay ? 1.4 : 1.9
+          const activeRuns = []
+          let rIdx = 0
+          while (rIdx < pts.length) {
+            if (Math.abs(res.flowScore[loIdx + rIdx] || 0) <= 0.005) { rIdx++; continue }
+            const a = Math.max(0, rIdx - 1)
+            while (rIdx < pts.length && Math.abs(res.flowScore[loIdx + rIdx] || 0) > 0.005) rIdx++
+            const b = Math.min(pts.length - 1, rIdx)
+            if (b > a) activeRuns.push(pts.slice(a, b + 1))
+          }
+          const strokeClipped = (wantSplit, upper, colHex) => {
+            if (!activeRuns.length) return
+            g.save()
+            clipNewsSplitMask(res.splitRegime, wantSplit, top - 2, bottom + 2)
+            if (!wantSplit) {
+              g.beginPath()
+              if (upper) g.rect(layout.plotLeft, top - 2, layout.plotW, midY - top + 2)
+              else g.rect(layout.plotLeft, midY, layout.plotW, bottom - midY + 2)
+              g.clip()
+            }
+            g.strokeStyle = colHex; g.lineWidth = lw; g.lineJoin = 'round'; g.lineCap = 'round'
+            for (const run of activeRuns) {
+              g.beginPath(); traceMonotoneNews(run, smooth, true); g.stroke()
+            }
+            g.restore()
+          }
+          strokeClipped(false, true, upCol)
+          strokeClipped(false, false, dnCol)
+          strokeClipped(true, true, splitCol)
+        }
+
+        // Layer 3b: Slow Narrative Trend curve (30-day half-life dashed regime line)
+        if (params.layerNarrative !== false && Array.isArray(res.narrativeScore) && res.narrativeScore.length) {
+          const slowPts = []
+          for (let i = loIdx; i <= hiIdx; i++) {
+            const v = Number(res.narrativeScore[i] || 0)
+            if (Math.abs(v) > 0.008) {
+              slowPts.push([idxToX(i + 0.5, layout), valToY(v)])
+            }
+          }
+          if (slowPts.length >= 2) {
+            g.save()
+            g.setLineDash([4, 3])
+            g.strokeStyle = dark ? 'rgba(148, 163, 184, 0.72)' : 'rgba(71, 85, 105, 0.65)'
+            g.lineWidth = isOverlay ? 1.1 : 1.35
+            g.lineJoin = 'round'
+            g.beginPath()
+            traceMonotoneNews(slowPts, smooth, true)
+            g.stroke()
+            g.restore()
+          }
+        }
+
+        // Layer 4: Event dots (borderless by default; white outline only on toggle or active focus)
+        if (params.layerDots !== false) {
+          for (let i = loIdx; i <= hiIdx; i++) {
+            const mk = res.markerByBar[i]; if (!mk) continue
+            const isRev = !!res.reversed[i]
+            const x = idxToX(i + 0.5, layout), y = valToY(res.flowScore[i] || 0)
+            const r = isRev ? (isOverlay ? 3.4 : 4.2) : Math.min(4.2, 2.2 + (res.strength[i] || 0.8) * 0.65)
+            const col = isRev
+              ? ((res.flowScore[i] || 0) >= 0 ? upCol : dnCol)
+              : (res.conflicted[i] ? splitCol : ((res.impulse[i] || 0) >= 0 ? upCol : dnCol))
+            const key = `${st.secid}|${String(mk.time || '').trim()}`
+            const focused = st.activeEventKey === key || st.hoverIdx === i
+            g.save()
+            g.fillStyle = col
+            g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill()
+            if (params.layerDotStroke || focused) {
+              g.strokeStyle = bg; g.lineWidth = focused ? 1.8 : 1.5; g.stroke()
+            }
+            g.restore()
+            if (!isOverlay) {
+              layout.eventHitboxes.push({ x, y, r: 10, mk, bar: bars[i], key, flowScore: res.flowScore[i], horizonHours: res.activeHorizon[i] })
+            }
+          }
+        }
+
+        // Layer 5: Reversal labels
+        if (params.layerRevLabel !== false && !isOverlay) {
+          for (let i = loIdx; i <= hiIdx; i++) {
+            if (!res.reversed[i]) continue
+            const x = idxToX(i + 0.5, layout), y = valToY(res.flowScore[i] || 0)
+            const col = (res.flowScore[i] || 0) >= 0 ? upCol : dnCol
+            g.save()
+            g.font = '500 11px ' + fontSans; g.fillStyle = col; g.textAlign = 'center'
+            g.fillText(lang() === 'en' ? 'Flip' : '逆转', x, (res.flowScore[i] || 0) >= 0 ? y - 9 : y + 15)
+            g.restore()
+          }
+        }
       }
 
       // Vertical time grid (including reserved future timeline slots on the right)
@@ -847,7 +1876,20 @@ export const TradingViewWorkbench = {
       }
 
       // Main Plot Clip
+      layout.eventHitboxes = []
       g.save(); g.beginPath(); g.rect(layout.plotLeft, mainPane.top, layout.plotW, mainPane.height); g.clip()
+
+      // Main-Pane News Flow Overlays (rendered behind candlesticks)
+      for (const inst of st.indicators) {
+        if (!inst.visible || inst.type !== 'news_flow') continue
+        const res = computedInds.get(inst.id); if (!res) continue
+        const np = inst.params || {}
+        if (np.showMainBg) drawNewsRegimeShading(res, mainPane.top, mainPane.top + mainPane.height)
+        if (np.showMainBand) {
+          const bandH = Math.round(mainPane.height * 0.22)
+          drawNewsFlowBand(res, np, mainPane.top + mainPane.height - bandH - 4, mainPane.top + mainPane.height - 4, true)
+        }
+      }
 
       // Main Price Series
       if (st.chartStyle === 'line' || st.chartStyle === 'area') {
@@ -950,9 +1992,7 @@ export const TradingViewWorkbench = {
       }
 
       // Real O2 Event Markers (from /api/market/kline markers)
-      layout.eventHitboxes = []
-      const scopeFilter = st.markerScope || 'all'
-      const visibleMarkers = st.markers.filter((mk) => scopeFilter === 'all' || (mk.scope || 'company') === scopeFilter)
+      const visibleMarkers = visibleMarkersAll
       if (st.showMarkers && visibleMarkers.length) {
         const seenIdx = new Set()
         for (const mk of visibleMarkers) {
@@ -961,9 +2001,12 @@ export const TradingViewWorkbench = {
           const bIdx = timeToBarIdx(mt, bars, st.interval)
           if (bIdx == null || bIdx < loIdx || bIdx > hiIdx || seenIdx.has(bIdx)) continue
           seenIdx.add(bIdx)
-          const ex = idxToX(bIdx + 0.5, layout), ey = mainPane.top + mainPane.height - 15
+          const ex = idxToX(bIdx + 0.5, layout), ey = mainPane.top + mainPane.height - 26
           const sent = mk.sentiment || 'neutral'
-          const ec = sent === 'bullish' ? upCol : (sent === 'bearish' ? dnCol : (mk.color || blueCol))
+          const conflicted = !!mk.conflicted
+          const ec = sent === 'bullish'
+            ? upCol
+            : (sent === 'bearish' ? dnCol : (conflicted ? '#f59e0b' : (mk.color || '#64748b')))
           const key = `${st.secid}|${mt}`
           const act = st.activeEventKey === key
           g.fillStyle = act ? ec : bg; g.strokeStyle = ec; g.lineWidth = 1.4
@@ -974,6 +2017,9 @@ export const TradingViewWorkbench = {
           if (sent === 'bullish' || sent === 'bearish') {
             g.font = '700 9px ' + fontSans
             g.fillText(sent === 'bullish' ? '▲' : '▼', ex, ey - 11)
+          } else if (conflicted) {
+            g.font = '700 8px ' + fontSans
+            g.fillText('◆', ex, ey - 11)
           }
           g.textAlign = 'left'
           layout.eventHitboxes.push({ x: ex, y: ey, r: 12, mk, bar: bars[bIdx], key })
@@ -1102,9 +2148,24 @@ export const TradingViewWorkbench = {
       }
 
       // Sub-Panes
+      const draggingPaneKey = (st.dragMode === 'reorder-pane' && st.dragPayload && st.dragPayload.moved) ? st.dragPayload.paneKey : ''
       for (let p = 1; p < layout.panes.length; p++) {
         const pane = layout.panes[p]
+        if (pane.collapsed) {
+          g.fillStyle = bg
+          g.fillRect(0, pane.top, W, pane.height)
+          g.fillStyle = pane.paneKey === draggingPaneKey ? hexToRgba(blueCol, 0.08) : hexToRgba(borderCol, 0.22)
+          g.fillRect(0, pane.top, W, pane.height)
+        } else if (pane.paneKey === draggingPaneKey) {
+          g.fillStyle = hexToRgba(blueCol, 0.05)
+          g.fillRect(0, pane.top, W, pane.height)
+        }
         g.strokeStyle = borderCol; g.lineWidth = 1; g.beginPath(); g.moveTo(0, pane.top + 0.5); g.lineTo(W, pane.top + 0.5); g.stroke()
+        if (pane.paneKey === draggingPaneKey) {
+          g.fillStyle = blueCol
+          g.fillRect(0, pane.top + 1, 2.5, Math.max(0, pane.height - 1))
+        }
+        if (pane.collapsed) continue
 
         if (pane.kind === 'compare_pane') {
           const cmp = pane.cmp, cBars = cmp.bars || []
@@ -1203,6 +2264,16 @@ export const TradingViewWorkbench = {
             g.save(); g.beginPath(); g.rect(layout.plotLeft, pane.top + 1, layout.plotW, pane.height - 1); g.clip()
             drawLine(res.line, col, w, [], pane, pane.range, 'normal')
             if (res.ma) drawLine(res.ma, sc2, 1.1, [], pane, pane.range, 'normal')
+            g.restore()
+          } else if (inst.type === 'news_flow') {
+            pane.range = { minP: -1.14, maxP: 1.14 }
+            const topPad = pane.top + 20, botPad = pane.top + pane.height - 6
+            g.font = '500 10px ' + fontMono; g.textAlign = 'left'
+            g.fillStyle = upCol; g.fillText('+1.0', layout.plotLeft + layout.plotW + 6, topPad + 8)
+            g.fillStyle = text3; g.fillText(' 0.0', layout.plotLeft + layout.plotW + 6, (topPad + botPad) * 0.5 + 3.5)
+            g.fillStyle = dnCol; g.fillText('-1.0', layout.plotLeft + layout.plotW + 6, botPad)
+            g.save(); g.beginPath(); g.rect(layout.plotLeft, pane.top + 1, layout.plotW, pane.height - 1); g.clip()
+            drawNewsFlowBand(res, inst.params || {}, topPad, botPad, false)
             g.restore()
           } else if (inst.type === 'pine') {
             pane.range = autoSub((res.plots || []).map((x) => x.series), 0.18)
@@ -1306,11 +2377,14 @@ export const TradingViewWorkbench = {
         `
       }
 
+      const draggingPaneKey = (st.dragMode === 'reorder-pane' && st.dragPayload && st.dragPayload.moved) ? st.dragPayload.paneKey : ''
       const sig = JSON.stringify({
         lang: lang(), left: layout.leftAxisW,
         cmps: st.compares.map((c) => [c.id, c.secid, c.scaleMode, c.visible, c.color]),
-        inds: st.indicators.map((x) => [x.id, indDisplayTitle(x), x.pane, x.visible, x.style && x.style.color]),
-        tops: layout.panes.slice(1).map((p) => p.top),
+        inds: st.indicators.map((x) => [x.id, indDisplayTitle(x), x.pane, x.visible, x.style && x.style.color, x.type === 'news_flow' ? !!(x.params && x.params.showSub !== false) : null]),
+        subOrder: st.subPaneOrder || [],
+        dragPane: draggingPaneKey,
+        tops: layout.panes.slice(1).map((p) => [p.paneKey, p.top, !!p.collapsed]),
       })
 
       const indsHost = q('[data-el="leg-inds"]'), subHost = q('[data-el="sub-legends-host"]')
@@ -1326,21 +2400,22 @@ export const TradingViewWorkbench = {
               <span class="tvw-ind-scale-tag" data-cycle-cmp="${cmp.id}" title="${t('act_switch_scale')}">${cmp.scaleMode === 'pct' ? t('scale_badge_pct') : t('scale_badge_left')}</span>
               <span class="tvw-ind-vals" data-val-slot="cmp_${cmp.id}" style="color:${cmp.color}"></span>
               <span class="tvw-ind-act">
-                <button data-toggle-cmp="${cmp.id}" title="${t('act_eye')}">${SVG_EYE}</button>
+                <button data-toggle-cmp="${cmp.id}" title="${t('act_eye')}">${cmp.visible ? SVG_EYE : SVG_EYE_OFF_SM}</button>
                 <button data-rm-cmp="${cmp.id}" title="${t('act_remove')}">${SVG_X}</button>
               </span>
             </div>
           `)
         }
         for (const inst of st.indicators) {
-          if (inst.pane !== 'main') continue
+          const isMainRow = inst.pane === 'main' || (inst.type === 'news_flow' && inst.params && inst.params.showSub === false)
+          if (!isMainRow) continue
           rows.push(`
             <div class="tvw-ind-row${inst.visible ? '' : ' hidden-ind'}">
               <span class="tvw-ind-dot" style="background:${(inst.style && inst.style.color) || '#2962ff'}"></span>
               <span class="tvw-ind-name">${indDisplayTitle(inst)}</span>
               <span class="tvw-ind-vals" data-val-slot="${inst.id}"></span>
               <span class="tvw-ind-act">
-                <button data-toggle-ind="${inst.id}" title="${t('act_eye')}">${SVG_EYE}</button>
+                <button data-toggle-ind="${inst.id}" title="${t('act_eye')}">${inst.visible ? SVG_EYE : SVG_EYE_OFF_SM}</button>
                 <button data-edit-ind="${inst.id}" title="${t('act_settings')}">${SVG_GEAR}</button>
                 <button data-rm-ind="${inst.id}" title="${t('act_remove')}">${SVG_X}</button>
               </span>
@@ -1349,27 +2424,38 @@ export const TradingViewWorkbench = {
         }
         indsHost.innerHTML = rows.join('')
 
-        const leftCls = layout.leftAxisW > 0 ? ' has-left-axis' : '', subHtml = []
+        const leftCls = layout.leftAxisW > 0 ? ' has-left-axis' : ''
+        const canReorder = layout.panes.length > 2
+        const subHtml = []
         for (let p = 1; p < layout.panes.length; p++) {
           const pane = layout.panes[p]
+          const stateCls = `${pane.collapsed ? ' is-collapsed' : ''}${canReorder ? ' is-draggable' : ''}${pane.paneKey === draggingPaneKey ? ' is-dragging' : ''}`
+          const gripHtml = canReorder ? `<span class="tvw-sub-grip" title="${t('act_drag_pane')}">${SVG_GRIP}</span>` : ''
+          const topPx = pane.top + (pane.collapsed ? 3 : 4)
           if (pane.kind === 'compare_pane') {
             const cmp = pane.cmp
             subHtml.push(`
-              <div class="tvw-sub-legend${leftCls}" style="top:${pane.top + 4}px">
+              <div class="tvw-sub-legend${leftCls}${stateCls}" data-pane-key="${pane.paneKey}" style="top:${topPx}px">
+                ${gripHtml}
                 <span class="tvw-ind-dot" style="background:${cmp.color}"></span>
                 <span class="tvw-ind-name">${cmp.symbol} ${cmp.name || ''}</span>
                 <span class="tvw-ind-scale-tag" data-cycle-cmp="${cmp.id}" title="${t('act_switch_scale')}">${t('scale_badge_pane')}</span>
-                <span class="tvw-ind-vals" data-val-slot="cmp_${cmp.id}" style="color:${cmp.color};font-weight:600"></span>
-                <span class="tvw-ind-act"><button data-rm-cmp="${cmp.id}" title="${t('act_remove')}">${SVG_X}</button></span>
+                ${pane.collapsed ? '' : `<span class="tvw-ind-vals" data-val-slot="cmp_${cmp.id}" style="color:${cmp.color};font-weight:600"></span>`}
+                <span class="tvw-ind-act">
+                  <button data-toggle-cmp="${cmp.id}" title="${t('act_eye')}">${cmp.visible ? SVG_EYE : SVG_EYE_OFF_SM}</button>
+                  <button data-rm-cmp="${cmp.id}" title="${t('act_remove')}">${SVG_X}</button>
+                </span>
               </div>
             `)
           } else if (pane.kind === 'indicator_pane') {
             const inst = pane.ind
             subHtml.push(`
-              <div class="tvw-sub-legend${leftCls}" style="top:${pane.top + 4}px">
+              <div class="tvw-sub-legend${leftCls}${stateCls}" data-pane-key="${pane.paneKey}" style="top:${topPx}px">
+                ${gripHtml}
                 <span class="tvw-ind-name">${indDisplayTitle(inst)}</span>
-                <span class="tvw-ind-vals" data-val-slot="${inst.id}"></span>
+                ${pane.collapsed ? '' : `<span class="tvw-ind-vals" data-val-slot="${inst.id}"></span>`}
                 <span class="tvw-ind-act">
+                  <button data-toggle-ind="${inst.id}" title="${t('act_eye')}">${inst.visible ? SVG_EYE : SVG_EYE_OFF_SM}</button>
                   <button data-edit-ind="${inst.id}" title="${t('act_settings')}">${SVG_GEAR}</button>
                   <button data-rm-ind="${inst.id}" title="${t('act_remove')}">${SVG_X}</button>
                 </span>
@@ -1411,6 +2497,18 @@ export const TradingViewWorkbench = {
           slot.innerHTML = `<span style="color:${col}">ADX ${res.adx[idx] != null ? res.adx[idx].toFixed(1) : '--'}</span><span class="tv-up">+DI ${res.pdi[idx] != null ? res.pdi[idx].toFixed(1) : '--'}</span><span class="tv-dn">-DI ${res.mdi[idx] != null ? res.mdi[idx].toFixed(1) : '--'}</span>`
         } else if (inst.type === 'obv') {
           slot.style.color = col; slot.textContent = res.line[idx] != null ? fmtVol(res.line[idx]) : '--'
+        } else if (inst.type === 'news_flow') {
+          const fs = Number(res.flowScore[idx] || 0)
+          const isSplit = !!(res.conflicted[idx] || res.splitRegime[idx])
+          const isRev = !!res.reversed[idx]
+          const en = lang() === 'en'
+          const verdict = isSplit
+            ? (en ? 'Split' : '多空分歧')
+            : (isRev ? (fs >= 0 ? (en ? 'Flip Bull' : '逆转偏多') : (en ? 'Flip Bear' : '逆转偏空'))
+              : (fs >= 0.22 ? (en ? 'Bull' : '偏多') : (fs <= -0.22 ? (en ? 'Bear' : '偏空') : (en ? 'Neutral' : '中性'))))
+          const vc = isSplit ? '#d97706' : (fs >= 0.15 ? cssVar('--tv-up') : (fs <= -0.15 ? cssVar('--tv-dn') : cssVar('--tv-text-3')))
+          const impV = Number(res.impulse[idx] || 0)
+          slot.innerHTML = `<span style="color:${vc}">${en ? 'Flow' : '情绪'} ${fs >= 0 ? '+' : ''}${fs.toFixed(2)} · ${verdict}</span>` + (Math.abs(impV) > 0.05 ? `<span style="color:var(--tv-text-3)">${en ? 'Imp' : '脉冲'} ${impV > 0 ? '+' : ''}${impV.toFixed(2)}</span>` : '')
         } else if (inst.type === 'pine') {
           slot.innerHTML = res.plots.map((pl) => `<span style="color:${pl.color}">${pl.title} ${pl.series[idx] != null ? (inst.pane === 'main' ? fmtPrice(pl.series[idx], b.close) : pl.series[idx].toFixed(2)) : '--'}</span>`).join('')
         } else if (res.line) {
@@ -1639,7 +2737,7 @@ export const TradingViewWorkbench = {
       const evHtml = [
         ...st.newsEvents.slice(0, 3).map((ev) => `
           <div class="tvw-det-ev-item" data-focus-time="${esc(ev.time)}">
-            <div class="tvw-det-ev-top"><span class="tvw-event-tag news">${t('ev_news')}${ev.event_type ? ' · ' + esc(eventTypeText(ev.event_type)) : ''}</span><span class="tvw-event-date tv-num">${esc(String(ev.time || '').slice(0, 10))}</span></div>
+            <div class="tvw-det-ev-top"><span class="tvw-event-tag news">${esc(ev.attribution_tag || t('ev_news'))}${ev.event_type ? ' · ' + esc(eventTypeText(ev.event_type)) : ''}</span><span class="tvw-event-date tv-num">${esc(String(ev.time || '').slice(0, 10))}</span></div>
             <div class="tvw-det-ev-txt">${esc(ev.title)}</div>
             <button type="button" class="tvw-ev-open" data-open-news="${esc(ev.id)}" title="${t('act_open_news')}">${t('act_open_news')} ↗</button>
           </div>
@@ -1782,6 +2880,7 @@ export const TradingViewWorkbench = {
         st.compares.push(cmp)
       }
       st.autoScale = true; st.leftAutoScale = true; st.manualYMin = st.manualYMax = null
+      saveCurrentSymbolCompares()
       syncTopCompareBadge(); syncScaleButtons()
       const inp = q('[data-el="cmp-search-input"]')
       renderCompareModal(inp ? inp.value : '')
@@ -1821,7 +2920,7 @@ export const TradingViewWorkbench = {
     function addIndicatorFromCatalog(type) {
       const def = INDICATOR_CATALOG.find((x) => x.type === type); if (!def) return
       const same = st.indicators.filter((x) => x.type === type).length
-      const color = SWATCH_COLORS[(st.indicators.length + same) % SWATCH_COLORS.length]
+      const color = type === 'news_flow' ? ((def.defaults.style && def.defaults.style.color) || '#089981') : SWATCH_COLORS[(st.indicators.length + same) % SWATCH_COLORS.length]
       const params = { ...def.defaults.params }
       if (type === 'ma' && same > 0) params.length = [5, 10, 20, 60, 120, 200][same % 6]
       if (type === 'ema' && same > 0) params.length = [9, 21, 55, 100][same % 4]
@@ -1861,6 +2960,17 @@ export const TradingViewWorkbench = {
         if ('maxStep' in p) addNum('maxStep', t('param_max'), 0.05, 0.5, 0.05)
         if ('tenkan' in p) { addNum('tenkan', t('param_tenkan'), 2, 50); addNum('kijun', t('param_kijun'), 5, 100); addNum('senkouB', t('param_senkou'), 10, 200) }
         if ('source' in p) rows.push(`<div class="tvw-form-row"><label>${t('param_source')}</label><select data-param="source">${srcOpts}</select></div>`)
+        if (inst.type === 'news_flow') {
+          const en = lang() === 'en'
+          const chip = (key, zhLbl, enLbl) => {
+            const on = !!p[key]
+            return `<button type="button" class="tvw-news-chip${on ? ' on' : ''}" data-bool-param="${key}"><span class="dot"></span><span>${en ? enLbl : zhLbl}</span></button>`
+          }
+          rows.push(`<div class="tvw-news-cfg-sec"><div class="tvw-news-cfg-lbl">${en ? 'Placement' : '显示位置'}</div><div class="tvw-news-cfg-chips">${chip('showSub', '副图', 'Sub-pane')}${chip('showMainBand', '主图底部', 'Main Bottom')}${chip('showMainBg', '主图背景色带', 'Main Shading')}</div></div>`)
+          rows.push(`<div class="tvw-news-cfg-sec"><div class="tvw-news-cfg-lbl">${en ? 'Layers' : '展示图层'}</div><div class="tvw-news-cfg-chips">${chip('layerArea', '面积填充', 'Area Fill')}${chip('layerLine', '快轨脉冲线', 'Fast Curve')}${chip('layerNarrative', '慢轨叙事线', 'Narrative Trend')}${chip('layerImpulse', '脉冲柱', 'Impulse Bars')}${chip('layerDots', '事件圆点', 'Event Dots')}${chip('layerDotStroke', '圆点白边', 'Dot Outline')}${chip('layerRevLabel', '逆转标注', 'Flip Label')}</div></div>`)
+          rows.push(`<div class="tvw-news-cfg-sec"><div class="tvw-news-cfg-lbl">${en ? 'Behavior' : '计算行为'}</div><div class="tvw-news-cfg-chips">${chip('reversalReset', '强反向逆转', 'Reversal Reset')}${chip('smoothCurve', '顺滑曲线', 'Smooth Spline')}${chip('priceConfirm', '价格印证衰减', 'Price Confirm')}</div></div>`)
+          rows.push(`<div class="tvw-form-row" style="margin-top:6px"><label>${en ? 'Half-life Scale' : '半衰期倍率'}</label><input type="number" min="0.4" max="2.5" step="0.2" data-param="horizonScale" value="${Number(p.horizonScale ?? 1.0).toFixed(1)}"></div>`)
+        }
         if (inst.type === 'pine' && st.bars.length) {
           let pineInputs = []
           try {
@@ -2214,6 +3324,7 @@ export const TradingViewWorkbench = {
       qa('[data-i18n-ph]').forEach((el) => { el.placeholder = t(el.dataset.i18nPh) })
       qa('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle) })
       qa('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nAria)) })
+      syncRefreshButton()
       syncThemeAndSchemeAttrs(); buildLeftRail(); renderStyleButtonAndMenu(); renderPineTemplatesMenu()
       renderWatchlistAndDetail(); renderStrategyPanel(); updateDrawingCountsAndHud(); renderChart()
     }
@@ -2234,7 +3345,15 @@ export const TradingViewWorkbench = {
       requestAnimationFrame(renderChart)
     }
     const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
-    const SENT_COLOR = { bullish: '#089981', bearish: '#f23645', neutral: '#787b86' }
+    const SENT_COLOR = { bullish: '#089981', bearish: '#f23645', neutral: '#94a3b8' }
+    function sentBadgeMeta(mk) {
+      const en = lang() === 'en'
+      const s = (mk && mk.sentiment) || 'neutral'
+      if (s === 'bullish') return { text: en ? 'Bullish' : '偏多', cls: 'is-bull' }
+      if (s === 'bearish') return { text: en ? 'Bearish' : '偏空', cls: 'is-bear' }
+      if (mk && mk.conflicted) return { text: en ? 'Split' : '多空分歧', cls: 'is-split' }
+      return { text: en ? 'Neutral' : '中性催化', cls: 'is-neutral' }
+    }
     function openNewsItem(id) {
       if (!id || !ctx.tab) return
       ctx.tab.value = 'news'
@@ -2247,16 +3366,45 @@ export const TradingViewWorkbench = {
     }
     function showEventPopover(hb) {
       const pop = q('[data-el="event-pop"]'); if (!pop) return
+      const en = lang() === 'en'
       const evs = (hb.mk.events && hb.mk.events.length) ? hb.mk.events : [{ id: hb.mk.news_id, title: hb.mk.title || '', sentiment: 'neutral' }]
-      const scopeTag = hb.mk.scope === 'macro' ? ` · ${t('scope_macro')}` : ''
-      const head = `<div class="tvw-event-pop-head"><span class="tvw-event-tag news">${t('ev_news')}${evs.length > 1 ? ' · ' + evs.length : ''}${scopeTag}</span><span class="tvw-event-date tv-num">${esc(hb.bar.time)}</span></div>`
-      const rows = evs.slice(0, 4).map((e) => `<div class="tvw-event-row" data-open-news="${esc(e.id)}" style="border-left-color:${SENT_COLOR[e.sentiment] || SENT_COLOR.neutral}"><span>${esc(e.title)}</span>${e.event_type ? `<em style="font-style:normal;opacity:.6;margin-left:6px;font-size:10px">${esc(eventTypeText(e.event_type))}</em>` : ''}</div>`).join('')
-      const firstId = evs[0] && evs[0].id
-      const foot = firstId ? `<div style="padding:4px 8px 8px;text-align:right"><button type="button" class="tvw-ev-open" data-fb-news="${esc(firstId)}" data-fb-secid="${esc(st.secid)}">${esc(t('ev_irrelevant'))}</button></div>` : ''
+      const scopePart = hb.mk.attribution_tag
+        ? ` · ${hb.mk.attribution_tag}`
+        : (hb.mk.scope === 'macro' ? ` · ${t('scope_macro')}` : '')
+      const countPart = evs.length > 1 ? `<span class="tvw-event-count">${evs.length}</span>` : ''
+      const meta = sentBadgeMeta(hb.mk)
+      const head = `<div class="tvw-event-pop-head"><span class="tvw-event-head-l"><span class="tvw-event-kind">${esc(t('ev_news'))}${esc(scopePart)}</span>${countPart}<span class="tvw-event-verdict ${meta.cls}">${esc(meta.text)}</span></span><span class="tvw-event-date">${esc(hb.bar.time)}</span></div>`
+      const muteLabel = en ? 'Mute' : '屏蔽'
+      const rows = `<div class="tvw-event-list">${evs.slice(0, 4).map((e) => {
+        const dotCol = SENT_COLOR[e.sentiment] || SENT_COLOR.neutral
+        const attrTxt = e.attribution_tag ? `<span style="color:var(--primary);font-weight:500">${esc(e.attribution_tag)}</span>` : ''
+        const catTxt = e.event_type ? eventTypeText(e.event_type) : ''
+        const tierTxt = e.tier ? `<span class="tv-num">T${esc(e.tier)}</span>` : ''
+        const srcTxt = Number(e.source_count || 0) > 1 ? `<span class="tv-num">${esc(e.source_count)}</span> ${en ? 'sources' : '源印证'}` : ''
+        const subParts = [attrTxt, catTxt, tierTxt, srcTxt].filter(Boolean)
+        const subHtml = subParts.length ? `<span class="tvw-event-sub">${subParts.join(' · ')}</span>` : ''
+        const muteBtn = e.id ? `<button type="button" class="tvw-event-row-mute" data-fb-news="${esc(e.id)}" data-fb-secid="${esc(st.secid)}" title="${esc(t('ev_irrelevant'))}">${esc(muteLabel)}</button>` : ''
+        return `<div class="tvw-event-row" role="button" tabindex="0" data-open-news="${esc(e.id)}"><span class="tvw-event-dot" style="background:${dotCol}" aria-hidden="true"></span><span class="tvw-event-body"><span class="tvw-event-headline">${esc(e.title)}</span>${subHtml}</span>${muteBtn}</div>`
+      }).join('')}</div>`
+      const fsVal = Number.isFinite(Number(hb.flowScore)) ? Number(hb.flowScore) : (Number.isFinite(Number(hb.mk.sentiment_score)) ? Number(hb.mk.sentiment_score) : null)
+      const hhVal = Number(hb.horizonHours || hb.mk.horizon_hours || 0)
+      const hzTxt = hhVal >= 48
+        ? `<span class="tv-num">${(hhVal / 24).toFixed(1)}</span> ${en ? 'd' : '天'}`
+        : (hhVal > 0 ? `<span class="tv-num">${Math.round(hhVal)}</span> ${en ? 'h' : '小时'}` : '')
+      const footMeta = [
+        fsVal != null ? `${en ? 'Sentiment' : '情绪'} <span class="tv-num">${fsVal >= 0 ? '+' : ''}${fsVal.toFixed(2)}</span>` : '',
+        hzTxt ? `${en ? 'Half-life' : '半衰期'} ${hzTxt}` : '',
+      ].filter(Boolean).join(' · ')
+      const hintText = footMeta || (en ? 'Click item to read' : '点击条目查看全文')
+      const foot = `<div class="tvw-event-pop-foot"><span class="tvw-event-hint">${hintText}</span><span class="tvw-event-hint">${en ? 'Hover row to mute' : '悬停单条可屏蔽'}</span></div>`
       pop.innerHTML = head + rows + foot
-      pop.style.left = Math.max(st.layout.plotLeft + 8, Math.min(st.layout.plotLeft + st.layout.plotW - 272, hb.x - 132)) + 'px'
-      pop.style.top = Math.max(12, hb.y - 138) + 'px'
       pop.classList.add('show')
+      const popW = pop.offsetWidth || 320
+      const popH = pop.offsetHeight || 200
+      const minLeft = st.layout.plotLeft + 8
+      const maxLeft = Math.max(minLeft, st.layout.plotLeft + st.layout.plotW - popW - 8)
+      pop.style.left = Math.max(minLeft, Math.min(maxLeft, Math.round(hb.x - popW / 2))) + 'px'
+      pop.style.top = Math.max(12, Math.round(hb.y - popH - 22)) + 'px'
     }
 
     // -----------------------------------------------------------------------
@@ -2322,7 +3470,9 @@ export const TradingViewWorkbench = {
       }
       if (!bars.length) return base
       try {
-        const res = inst.type === 'pine' ? getPineInstResult(inst, bars) : computeIndicatorInstance(inst, bars)
+        const scopeFilterSnap = st.markerScope || 'all'
+        const visMkSnap = (st.markers || []).filter((mk) => scopeFilterSnap === 'all' || (mk.scope || 'company') === scopeFilterSnap)
+        const res = inst.type === 'pine' ? getPineInstResult(inst, bars) : computeIndicatorInstance(inst, bars, { markers: visMkSnap, interval: st.interval, timeToBarIdx })
         if (inst.type === 'pine') {
           const meta = res.meta || {}
           base.kind = meta.isStrategy ? 'strategy' : 'pine_indicator'
@@ -2599,6 +3749,7 @@ export const TradingViewWorkbench = {
         if (a.adj) {
           const adj = String(a.adj)
           if (!['qfq', 'none', 'hfq'].includes(adj)) throw new Error('无效复权口径: ' + adj)
+          st.adjPref = adj
           st.adj = adj
           syncAdjButton()
         }
@@ -2623,6 +3774,7 @@ export const TradingViewWorkbench = {
       if (act === 'set_adj') {
         const adj = String(a.adj || a.value || '').trim().toLowerCase()
         if (!['qfq', 'none', 'hfq'].includes(adj)) throw new Error('无效复权口径: ' + adj)
+        st.adjPref = adj
         st.adj = adj
         syncAdjButton()
         await loadPrimaryKline(st.secid, { skipFund: true, force: true })
@@ -2866,6 +4018,7 @@ export const TradingViewWorkbench = {
         const cmp = st.compares.find((x) => (cid && x.id === cid) || (secid && x.secid === secid))
         if (!cmp) throw new Error('未找到叠加对比')
         st.compares = st.compares.filter((x) => x.id !== cmp.id)
+        saveCurrentSymbolCompares()
         syncTopCompareBadge(); syncScaleButtons(); renderCompareModal((q('[data-el="cmp-search-input"]') || {}).value || '')
         renderChart()
         notifyState(true)
@@ -2919,6 +4072,39 @@ export const TradingViewWorkbench = {
         const layout = st.layout; if (!layout || !st.bars.length) return
         const mp = layout.panes[0]
 
+        if (st.dragMode === 'reorder-pane') {
+          const p = st.dragPayload
+          if (!p.moved && Math.abs(e.clientY - p.startY) >= 4) {
+            p.moved = true
+            wrap.classList.add('reordering')
+          }
+          if (p.moved) {
+            const subPanes = layout.panes.slice(1)
+            const curIdx = subPanes.findIndex((sp) => sp.paneKey === p.paneKey)
+            if (curIdx >= 0) {
+              let swapWith = -1
+              if (curIdx > 0 && my < subPanes[curIdx - 1].top + subPanes[curIdx - 1].height * 0.5) {
+                swapWith = curIdx - 1
+              } else if (curIdx < subPanes.length - 1 && my > subPanes[curIdx + 1].top + subPanes[curIdx + 1].height * 0.5) {
+                swapWith = curIdx + 1
+              }
+              if (swapWith >= 0) {
+                const order = [...(st.subPaneOrder || subPanes.map((sp) => sp.paneKey))]
+                const fromKey = subPanes[curIdx].paneKey
+                const toKey = subPanes[swapWith].paneKey
+                const fromPos = order.indexOf(fromKey)
+                const toPos = order.indexOf(toKey)
+                if (fromPos >= 0 && toPos >= 0) {
+                  const [item] = order.splice(fromPos, 1)
+                  order.splice(toPos, 0, item)
+                  st.subPaneOrder = order
+                }
+              }
+            }
+            scheduleChartRender()
+          }
+          return
+        }
         if (st.dragMode === 'y-right') {
           const p = st.dragPayload, factor = Math.exp((my - p.startY) * 0.006)
           const mid = (p.minP + p.maxP) / 2, half = Math.max(1e-4, ((p.maxP - p.minP) / 2) * factor)
@@ -3023,8 +4209,10 @@ export const TradingViewWorkbench = {
           }
           finishDraftDrawing(pt)
         }
+        const wasReorder = st.dragMode === 'reorder-pane' && st.dragPayload && st.dragPayload.moved
         if (st.dragMode === 'handle' || st.dragMode === 'body') scheduleSaveDrawings()
-        if (st.dragMode) { st.dragMode = null; st.dragPayload = null; wrap.classList.remove('panning') }
+        if (st.dragMode) { st.dragMode = null; st.dragPayload = null; wrap.classList.remove('panning', 'reordering') }
+        if (wasReorder) { renderChart(); notifyState(true) }
         pineResizing = false
       }
       const onWinKey = (e) => {
@@ -3052,6 +4240,20 @@ export const TradingViewWorkbench = {
         document.removeEventListener('click', onDocClick)
       })
 
+      const subLegendsHost = q('[data-el="sub-legends-host"]')
+      if (subLegendsHost) {
+        subLegendsHost.addEventListener('mousedown', (e) => {
+          if (e.button !== 0) return
+          if (e.target.closest('button') || e.target.closest('[data-cycle-cmp]')) return
+          const leg = e.target.closest('.tvw-sub-legend[data-pane-key]')
+          if (!leg || !st.layout || st.layout.panes.length <= 2) return
+          e.preventDefault()
+          e.stopPropagation()
+          st.dragMode = 'reorder-pane'
+          st.dragPayload = { paneKey: leg.dataset.paneKey, startY: e.clientY, moved: false }
+        })
+      }
+
       canvas.addEventListener('mousedown', (e) => {
         closeAllPopovers()
         const tipPop = q('[data-el="text-input-pop"]')
@@ -3062,6 +4264,16 @@ export const TradingViewWorkbench = {
         const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top
         const layout = st.layout; if (!layout || !st.bars.length) return
         const mp = layout.panes[0]
+
+        if (my > mp.height && my < layout.availH && layout.panes.length > 2) {
+          const hitSub = layout.panes.slice(1).find((p) => my >= p.top && my <= p.top + p.height)
+          if (hitSub && hitSub.collapsed) {
+            e.preventDefault()
+            st.dragMode = 'reorder-pane'
+            st.dragPayload = { paneKey: hitSub.paneKey, startY: e.clientY, moved: false }
+            return
+          }
+        }
 
         if (mx >= layout.plotLeft + layout.plotW && my <= mp.height) {
           st.autoScale = false; st.manualYMin = mp.range.minP; st.manualYMax = mp.range.maxP; syncScaleButtons()
@@ -3204,7 +4416,6 @@ export const TradingViewWorkbench = {
 
       // Delegated clicks inside root + body portal overlays
       const onRootDelegatedClick = (e) => {
-        const onw = e.target.closest('[data-open-news]'); if (onw) { e.stopPropagation(); openNewsItem(onw.dataset.openNews); return }
         const fbBtn = e.target.closest('[data-fb-news]')
         if (fbBtn) {
           e.stopPropagation()
@@ -3222,6 +4433,7 @@ export const TradingViewWorkbench = {
           }
           return
         }
+        const onw = e.target.closest('[data-open-news]'); if (onw) { e.stopPropagation(); openNewsItem(onw.dataset.openNews); return }
         const scCycle = e.target.closest('[data-marker-scope-cycle]')
         if (scCycle) {
           const order = ['all', 'company', 'macro']
@@ -3232,9 +4444,9 @@ export const TradingViewWorkbench = {
         const tInd = e.target.closest('[data-toggle-ind]'); if (tInd) { e.stopPropagation(); const it = st.indicators.find((x) => x.id === tInd.dataset.toggleInd); if (it) { it.visible = !it.visible; renderChart(); notifyState(true) } return }
         const eInd = e.target.closest('[data-edit-ind]'); if (eInd) { e.stopPropagation(); openIndicatorSettings(eInd.dataset.editInd); return }
         const rInd = e.target.closest('[data-rm-ind]'); if (rInd) { e.stopPropagation(); st.indicators = st.indicators.filter((x) => x.id !== rInd.dataset.rmInd); renderStrategyPanel(); renderChart(); notifyState(true); return }
-        const tCmp = e.target.closest('[data-toggle-cmp]'); if (tCmp) { e.stopPropagation(); const c = st.compares.find((x) => x.id === tCmp.dataset.toggleCmp); if (c) { c.visible = !c.visible; syncScaleButtons(); renderChart(); notifyState(true) } return }
-        const rCmp = e.target.closest('[data-rm-cmp]'); if (rCmp) { e.stopPropagation(); st.compares = st.compares.filter((x) => x.id !== rCmp.dataset.rmCmp); syncTopCompareBadge(); syncScaleButtons(); renderCompareModal((q('[data-el="cmp-search-input"]') || {}).value || ''); renderChart(); notifyState(true); return }
-        const cyc = e.target.closest('[data-cycle-cmp]'); if (cyc) { e.stopPropagation(); const c = st.compares.find((x) => x.id === cyc.dataset.cycleCmp); if (c) { const o = ['pct', 'left', 'pane']; c.scaleMode = o[(o.indexOf(c.scaleMode) + 1) % 3]; st.autoScale = true; st.manualYMin = st.manualYMax = null; syncScaleButtons(); renderChart(); notifyState(true) } return }
+        const tCmp = e.target.closest('[data-toggle-cmp]'); if (tCmp) { e.stopPropagation(); const c = st.compares.find((x) => x.id === tCmp.dataset.toggleCmp); if (c) { c.visible = !c.visible; saveCurrentSymbolCompares(); syncScaleButtons(); renderChart(); notifyState(true) } return }
+        const rCmp = e.target.closest('[data-rm-cmp]'); if (rCmp) { e.stopPropagation(); st.compares = st.compares.filter((x) => x.id !== rCmp.dataset.rmCmp); saveCurrentSymbolCompares(); syncTopCompareBadge(); syncScaleButtons(); renderCompareModal((q('[data-el="cmp-search-input"]') || {}).value || ''); renderChart(); notifyState(true); return }
+        const cyc = e.target.closest('[data-cycle-cmp]'); if (cyc) { e.stopPropagation(); const c = st.compares.find((x) => x.id === cyc.dataset.cycleCmp); if (c) { const o = ['pct', 'left', 'pane']; c.scaleMode = o[(o.indexOf(c.scaleMode) + 1) % 3]; st.autoScale = true; st.manualYMin = st.manualYMax = null; saveCurrentSymbolCompares(); syncScaleButtons(); renderChart(); notifyState(true) } return }
 
         const closeM = e.target.closest('[data-close-modal]'); if (closeM) { closeModal(closeM.dataset.closeModal); return }
         if (e.target.classList.contains('tvw-modal-mask')) { e.target.classList.remove('open'); return }
@@ -3245,7 +4457,7 @@ export const TradingViewWorkbench = {
         const actB = e.target.closest('[data-action]')
         if (actB) {
           const a = actB.dataset.action
-          if (a === 'magnet') { st.magnet = !st.magnet; actB.classList.toggle('magnet-on', st.magnet) }
+          if (a === 'magnet') { st.magnet = !st.magnet; actB.classList.toggle('magnet-on', st.magnet); scheduleSaveChartPrefs() }
           else if (a === 'vis') { st.drawingsVisible = !st.drawingsVisible; actB.innerHTML = st.drawingsVisible ? SVG_EYE : SVG_EYE_OFF; renderChart(); notifyState(true) }
           else if (a === 'clear-ai') { st.drawings = st.drawings.filter((d) => d.owner !== 'ai'); st.selectedDrawingId = null; updateDrawingCountsAndHud(); scheduleSaveDrawings(); renderChart(); notifyState(true) }
           else if (a === 'clear-all') { st.drawings = []; st.selectedDrawingId = null; updateDrawingCountsAndHud(); scheduleSaveDrawings(); renderChart(); notifyState(true) }
@@ -3269,14 +4481,15 @@ export const TradingViewWorkbench = {
           return
         }
         const ps = e.target.closest('[data-pick-sym]'); if (ps) { closeModal('modal-symbol'); loadPrimaryKline(ps.dataset.pickSym, { symbol: ps.dataset.pickSymbol, name: ps.dataset.pickName }); return }
-        const smBtn = e.target.closest('[data-set-cmp-mode]'); if (smBtn) { st.cmpDefaultMode = smBtn.dataset.setCmpMode; renderCompareModal((q('[data-el="cmp-search-input"]') || {}).value || ''); return }
+        const smBtn = e.target.closest('[data-set-cmp-mode]'); if (smBtn) { st.cmpDefaultMode = smBtn.dataset.setCmpMode; renderCompareModal((q('[data-el="cmp-search-input"]') || {}).value || ''); scheduleSaveChartPrefs(); return }
         const addCmp = e.target.closest('[data-add-cmp]'); if (addCmp) { addCompareOverlay(addCmp.dataset.addCmp, addCmp.dataset.cmpSym, addCmp.dataset.cmpName, st.cmpDefaultMode); return }
         const icat = e.target.closest('[data-ind-cat]'); if (icat) { st.activeIndCat = icat.dataset.indCat; renderIndicatorsModal((q('[data-el="ind-search-input"]') || {}).value || ''); return }
         const addInd = e.target.closest('[data-add-ind]'); if (addInd) { addIndicatorFromCatalog(addInd.dataset.addInd); return }
         const ex = e.target.closest('[data-toggle-extra]'); if (ex) { st.showMarkers = !st.showMarkers; renderIndicatorsModal((q('[data-el="ind-search-input"]') || {}).value || ''); renderChart(); notifyState(true); return }
         if (e.target.closest('[data-open-pine]')) { closeModal('modal-indicators'); setPineOpen(true); return }
         const stab = e.target.closest('[data-set-tab]'); if (stab) { st.editingSetTab = stab.dataset.setTab; qa('[data-set-tab]').forEach((x) => x.classList.toggle('active', x === stab)); const it = st.indicators.find((x) => x.id === st.editingIndId); if (it) renderIndicatorSettingsForm(it); return }
-        const sw = e.target.closest('[data-pick-col]'); if (sw) { const it = st.indicators.find((x) => x.id === st.editingIndId); if (it) { it.style[sw.dataset.colKey || 'color'] = sw.dataset.pickCol; renderIndicatorSettingsForm(it); renderChart() } return }
+        const sw = e.target.closest('[data-pick-col]'); if (sw) { const it = st.indicators.find((x) => x.id === st.editingIndId); if (it) { it.style[sw.dataset.colKey || 'color'] = sw.dataset.pickCol; renderIndicatorSettingsForm(it); renderChart(); notifyState() } return }
+        const bp = e.target.closest('[data-bool-param]'); if (bp) { const it = st.indicators.find((x) => x.id === st.editingIndId); if (it) { it.params = it.params || {}; it.params[bp.dataset.boolParam] = !it.params[bp.dataset.boolParam]; renderIndicatorSettingsForm(it); renderChart(); notifyState() } return }
         const ptab = e.target.closest('[data-pine-tab]'); if (ptab) { st.pineTab = ptab.dataset.pineTab; qa('[data-pine-tab]').forEach((x) => x.classList.toggle('active', x === ptab)); const cp = q('[data-el="pine-code-panel"]'), sp = q('[data-el="pine-strategy-panel"]'); if (cp) cp.style.display = st.pineTab === 'code' ? 'flex' : 'none'; if (sp) sp.classList.toggle('show', st.pineTab === 'strategy'); if (st.pineTab === 'strategy') { ensurePineStrategyHeight(); renderStrategyPanel() } return }
         const delTpl = e.target.closest('[data-del-tpl]')
         if (delTpl) {
@@ -3296,7 +4509,7 @@ export const TradingViewWorkbench = {
           if (idx >= 0) { const sp = Math.max(40, st.viewEnd - st.viewStart); st.viewStart = Math.max(-2, idx - sp * 0.55); st.viewEnd = Math.min(st.bars.length + 18, st.viewStart + sp); renderChart(); notifyState(true) }
           return
         }
-        const ol = e.target.closest('[data-obj-layer]'); if (ol) { st.layerFilter = ol.dataset.objLayer; renderObjectTree(); renderChart(); return }
+        const ol = e.target.closest('[data-obj-layer]'); if (ol) { st.layerFilter = ol.dataset.objLayer; renderObjectTree(); renderChart(); scheduleSaveChartPrefs(); return }
         const delObj = e.target.closest('[data-del-obj]'); if (delObj) { e.stopPropagation(); deleteDrawing(delObj.dataset.delObj); return }
         const objIt = e.target.closest('[data-obj-id]'); if (objIt) { st.selectedDrawingId = objIt.dataset.objId; updateDrawingCountsAndHud(); renderChart(); return }
       }
@@ -3308,7 +4521,14 @@ export const TradingViewWorkbench = {
       q('[data-el="btn-compare"]').addEventListener('click', () => { closeAllPopovers(); st.cmpSearchItems = []; renderCompareModal(''); openModal('modal-compare'); const i = q('[data-el="cmp-search-input"]'); if (i) { i.value = ''; setTimeout(() => i.focus(), 10) } })
       q('[data-el="btn-indicators"]').addEventListener('click', () => { closeAllPopovers(); renderIndicatorsModal(''); openModal('modal-indicators'); const i = q('[data-el="ind-search-input"]'); if (i) { i.value = ''; setTimeout(() => i.focus(), 10) } })
       q('[data-el="btn-style"]').addEventListener('click', (e) => { e.stopPropagation(); const p = q('[data-el="pop-style"]'), was = p.classList.contains('open'); closeAllPopovers(); if (was) return; const r = e.currentTarget.getBoundingClientRect(); p.style.left = r.left + 'px'; p.style.top = (r.bottom + 4) + 'px'; p.classList.add('open') })
-      q('[data-el="btn-adj"]').addEventListener('click', () => { const s = ['qfq', 'none', 'hfq']; st.adj = s[(s.indexOf(st.adj) + 1) % 3]; syncAdjButton(); notifyState(true); loadPrimaryKline(st.secid, { skipFund: true, force: true }) })
+      q('[data-el="btn-adj"]').addEventListener('click', () => { const s = ['qfq', 'none', 'hfq']; st.adj = s[(s.indexOf(st.adj) + 1) % 3]; st.adjPref = st.adj; syncAdjButton(); notifyState(true); loadPrimaryKline(st.secid, { skipFund: true, force: true }) })
+      const btnRefresh = q('[data-el="btn-refresh"]')
+      if (btnRefresh) {
+        btnRefresh.addEventListener('click', () => {
+          refreshPrimaryKlineSilent({ force: true, includeNews: true, allowDuringDrag: true })
+          if (typeof ctx.loadMarketOverview === 'function') ctx.loadMarketOverview(true)
+        })
+      }
       q('[data-el="btn-snap"]').addEventListener('click', () => { const a = document.createElement('a'); a.download = `${st.symbol || 'chart'}_${st.interval}.png`; a.href = canvas.toDataURL('image/png'); a.click() })
       q('[data-el="btn-fullscreen"]').addEventListener('click', () => { if (!document.fullscreenElement) root.requestFullscreen?.(); else document.exitFullscreen?.() })
 
@@ -3439,6 +4659,7 @@ export const TradingViewWorkbench = {
         q('[data-el="rr-watchlist"]')?.classList.toggle('active', st.rightPanelOpen && st.rightTab === 'watchlist')
         q('[data-el="rr-objects"]')?.classList.toggle('active', st.rightPanelOpen && st.rightTab === 'objects')
         q('[data-el="rr-ai"]')?.classList.toggle('active', st.rightPanelOpen && st.rightTab === 'ai')
+        scheduleSaveChartPrefs()
         requestAnimationFrame(renderChart)
       }
       const rrWl = q('[data-el="rr-watchlist"]'), rrObj = q('[data-el="rr-objects"]'), rrAi = q('[data-el="rr-ai"]'), btnRpClose = q('[data-el="btn-rp-close"]')
@@ -3449,6 +4670,7 @@ export const TradingViewWorkbench = {
         st.rightPanelOpen = false; q('[data-el="right-panel"]')?.classList.add('collapsed')
         rrWl?.classList.remove('active'); rrObj?.classList.remove('active'); rrAi?.classList.remove('active')
         if (st.rightTab === 'ai' && ctx.setActiveChatHost) ctx.setActiveChatHost('main')
+        scheduleSaveChartPrefs()
         requestAnimationFrame(renderChart)
       })
 
@@ -3477,8 +4699,27 @@ export const TradingViewWorkbench = {
         }
       })
       drawingFlusherUnsub = klineDrawingBus.registerFlusher(flushPendingDrawingSave)
+      if (typeof ctx.subscribeTerminalEvent === 'function') {
+        termEventUnsub = ctx.subscribeTerminalEvent(handleTerminalEvent)
+      }
+      if (typeof document !== 'undefined') {
+        const onVisChange = () => {
+          if (componentUnmounted || document.hidden) return
+          if (!props.embedded && ctx.tab && ctx.tab.value !== 'tradingview') return
+          if (st.secid) reportActiveSymbolToBackend(st.secid, st.symbol || st.secid)
+          if (st.secid && (!st.bars.length || st.lastResponseStale || (Date.now() - st.lastFetchedAt) >= 15000)) {
+            refreshPrimaryKlineSilent({ force: true })
+          }
+        }
+        document.addEventListener('visibilitychange', onVisChange)
+        window.addEventListener('focus', onVisChange)
+        cleanupFns.push(() => {
+          document.removeEventListener('visibilitychange', onVisChange)
+          window.removeEventListener('focus', onVisChange)
+        })
+      }
 
-      // Clock
+      // Clock & live periodic K-line auto-refresh (30s for 5m, 45s for 15m/60m, 90s for 1d+)
       const tickClock = () => {
         const el = q('[data-el="clock"]'); if (!el) return
         const d = new Date()
@@ -3486,8 +4727,37 @@ export const TradingViewWorkbench = {
       }
       tickClock()
       clockTimer = setInterval(tickClock, 1000)
+      liveTimer = setInterval(() => {
+        if (componentUnmounted || (typeof document !== 'undefined' && document.hidden)) return
+        if (!props.embedded && ctx.tab && ctx.tab.value !== 'tradingview') return
+        if (!st.secid || st.loadingBars || st.silentRefreshing) return
+        const cadenceMs = st.interval === '5m' ? 30000
+          : (st.interval === '15m' || st.interval === '30m' || st.interval === '60m') ? 45000
+          : 90000
+        if ((Date.now() - st.lastFetchedAt) >= cadenceMs) {
+          refreshPrimaryKlineSilent({ force: true })
+        }
+      }, 15000)
+
+      // Restore persisted workspace prefs synchronously from localStorage (main SuperChart only)
+      let savedLastSym = null
+      let localPrefsTs = 0
+      if (!props.embedded) {
+        try {
+          const raw = localStorage.getItem(CHART_PREFS_LS_KEY)
+          if (raw) {
+            const parsed = JSON.parse(raw)
+            if (parsed && typeof parsed === 'object') {
+              localPrefsTs = Number(parsed.updatedAt) || 0
+              savedLastSym = applyChartPrefsSnapshot(parsed)
+            }
+          }
+        } catch (_e) {}
+      }
 
       applyI18n()
+      syncControlsToState()
+      syncRefreshButton()
 
       unregisterBridge = registerChartInstance(instanceId, {
         getState: getChartState,
@@ -3495,18 +4765,83 @@ export const TradingViewWorkbench = {
         capturePng: captureChartPng,
       })
 
-      // Pick initial symbol: explicit embedded props > dashboard selection > watchlist > fallback
+      // Pick initial symbol: explicit embedded props > saved last symbol > dashboard selection > watchlist > fallback
       const wl = watchlistItems()
       const initSym = props.initialSecid
+        || (savedLastSym && savedLastSym.secid)
         || (ctx.mktSelectedSecid && ctx.mktSelectedSecid.value)
         || (ctx.dashWlSelected && ctx.dashWlSelected.value && ctx.dashWlSelected.value.secid)
         || (wl[0] && wl[0].secid)
         || 'YF.NVDA'
       const wlHit = wl.find((x) => x.secid === initSym)
+      if (!props.embedded) {
+        const onPageHide = () => { scheduleSaveChartPrefs(true) }
+        window.addEventListener('pagehide', onPageHide)
+        window.addEventListener('beforeunload', onPageHide)
+        cleanupFns.push(() => {
+          window.removeEventListener('pagehide', onPageHide)
+          window.removeEventListener('beforeunload', onPageHide)
+        })
+      }
       loadPrimaryKline(initSym, {
-        symbol: props.initialSymbol || (wlHit && wlHit.symbol) || '',
-        name: props.initialName || (wlHit && wlHit.name) || '',
+        symbol: props.initialSymbol || (savedLastSym && savedLastSym.secid === initSym && savedLastSym.symbol) || (wlHit && wlHit.symbol) || '',
+        name: props.initialName || (savedLastSym && savedLastSym.secid === initSym && savedLastSym.name) || (wlHit && wlHit.name) || '',
       })
+      if (!props.embedded) {
+        // Hydrate from unified backend %LOCALAPPDATA%\O2\chart_prefs.json (shared across bat/exe/ports)
+        // Keep prefsHydrated=false until this completes so initial boot never overwrites server prefs with defaults.
+        const bootLocalTs = localPrefsTs
+        fetch('/api/market/chart_prefs').then((r) => r.json()).then((res) => {
+          if (componentUnmounted) return
+          const srv = (res && res.ok && res.prefs && typeof res.prefs === 'object') ? res.prefs : null
+          if (!srv) {
+            lastSavedPrefsSig = JSON.stringify(buildChartPrefsBody())
+            prefsHydrated = true
+            if (bootLocalTs > 0) scheduleSaveChartPrefs(true)
+            return
+          }
+          const srvTs = Number(srv.updatedAt) || 0
+          if (srvTs > bootLocalTs) {
+            const prevIv = st.interval
+            const prevAdj = st.adjPref
+            const prevSid = st.secid
+            const srvSym = applyChartPrefsSnapshot(srv)
+            try { localStorage.setItem(CHART_PREFS_LS_KEY, JSON.stringify(srv)) } catch (_e) {}
+            syncControlsToState()
+            const targetSid = (srvSym && srvSym.secid) || st.secid
+            const needReload = (targetSid && targetSid !== prevSid) || st.interval !== prevIv || st.adjPref !== prevAdj
+            lastSavedPrefsSig = JSON.stringify(buildChartPrefsBody())
+            prefsHydrated = true
+            if (needReload && targetSid) {
+              const hit = watchlistItems().find((x) => x.secid === targetSid)
+              loadPrimaryKline(targetSid, {
+                symbol: (srvSym && srvSym.symbol) || (hit && hit.symbol) || '',
+                name: (srvSym && srvSym.name) || (hit && hit.name) || '',
+              })
+            } else {
+              restoreSymbolCompares(st.secid)
+              for (const cmp of st.compares) fetchCompareOverlayBars(cmp)
+              renderChart()
+            }
+          } else {
+            lastSavedPrefsSig = JSON.stringify(buildChartPrefsBody())
+            prefsHydrated = true
+            if (bootLocalTs > srvTs) scheduleSaveChartPrefs(true)
+          }
+        }).catch(() => {
+          if (componentUnmounted) return
+          lastSavedPrefsSig = JSON.stringify(buildChartPrefsBody())
+          prefsHydrated = true
+        })
+      }
+      if (Array.isArray(props.initialCompares) && props.initialCompares.length) {
+        syncEmbeddedCompares(
+          props.initialCompares,
+          initSym,
+          props.initialScaleMode === 'left' || props.initialScaleMode === 'pane' ? props.initialScaleMode : 'pct',
+        )
+        renderStyleButtonAndMenu()
+      }
     })
 
     // Reactive watches for app-level theme, language, color scheme & watchlist updates
@@ -3521,6 +4856,10 @@ export const TradingViewWorkbench = {
       if (v === 'tradingview') {
         nextTick(() => requestAnimationFrame(renderChart))
         if (st.rightPanelOpen && st.rightTab === 'ai' && ctx.setActiveChatHost) ctx.setActiveChatHost('rail')
+        if (st.secid) reportActiveSymbolToBackend(st.secid, st.symbol || st.secid)
+        if (st.secid && (!st.bars.length || st.lastResponseStale || (Date.now() - st.lastFetchedAt) >= 15000)) {
+          refreshPrimaryKlineSilent({ force: true })
+        }
       }
     })
     // Embedded instances follow their host widget/card config changes
@@ -3543,12 +4882,70 @@ export const TradingViewWorkbench = {
           if (needLoad) {
             const targetSid = sid || st.secid
             if (targetSid) loadPrimaryKline(String(targetSid), { symbol: sym || '', name: nm || '', skipFund: true })
+          } else {
+            let metaChanged = false
+            if (sym && (!st.symbol || st.symbol === st.secid) && sym !== st.symbol) {
+              st.symbol = String(sym)
+              metaChanged = true
+            }
+            if (nm && (!st.name || st.name === st.symbol || st.name === st.secid) && nm !== st.name) {
+              st.name = String(nm)
+              metaChanged = true
+            }
+            if (metaChanged) {
+              renderTopSymbol()
+              renderChart()
+            }
+          }
+        },
+      )
+      watch(
+        () => JSON.stringify(props.initialCompares || []),
+        () => {
+          if (!Array.isArray(props.initialCompares)) return
+          syncEmbeddedCompares(
+            props.initialCompares,
+            props.initialSecid || st.secid,
+            props.initialScaleMode === 'left' || props.initialScaleMode === 'pane' ? props.initialScaleMode : 'pct',
+          )
+        },
+      )
+      watch(
+        () => props.initialScaleMode,
+        (sm) => {
+          const m = String(sm || '').trim().toLowerCase()
+          if (['normal', 'log', 'pct'].includes(m) && m !== st.scaleMode) {
+            st.scaleMode = m
+            st.autoScale = true
+            st.manualYMin = st.manualYMax = null
+            syncScaleButtons()
+            renderChart()
+          }
+        },
+      )
+      watch(
+        () => props.initialChartStyle,
+        (cs) => {
+          const s = String(cs || '').trim()
+          if (s && CHART_STYLES.some((x) => x.id === s) && s !== st.chartStyle) {
+            st.chartStyle = s
+            renderStyleButtonAndMenu()
+            renderChart()
+          }
+        },
+      )
+      watch(
+        () => props.initialRange,
+        (rng) => {
+          if (rng != null && rng !== '' && st.bars.length) {
+            applyBarRange(resolveRangeBarCount(rng, st.bars), true)
           }
         },
       )
     }
 
     onBeforeUnmount(() => {
+      if (!props.embedded && prefsHydrated) scheduleSaveChartPrefs(true)
       componentUnmounted = true
       if (renderRaf) { cancelAnimationFrame(renderRaf); renderRaf = 0 }
       cleanupFns.forEach((fn) => fn())
@@ -3556,16 +4953,20 @@ export const TradingViewWorkbench = {
       if (unregisterBridge) { unregisterBridge(); unregisterBridge = null }
       if (ro) { ro.disconnect(); ro = null }
       if (busUnsub) { busUnsub(); busUnsub = null }
+      if (termEventUnsub) { termEventUnsub(); termEventUnsub = null }
       if (drawingFlusherUnsub) { drawingFlusherUnsub(); drawingFlusherUnsub = null }
       if (portalHost) { portalHost.remove(); portalHost = null }
       clearInterval(clockTimer)
+      clearInterval(liveTimer)
+      clearTimeout(staleRetryTimer)
       clearTimeout(searchTimer)
       clearTimeout(saveDrawTimer)
+      clearTimeout(savePrefsTimer)
     })
 
     function closeAiRail() {
       st.rightPanelOpen = false
-      if (st.rightTab === 'ai') st.rightTab = ''
+      if (st.rightTab === 'ai') st.rightTab = 'watchlist'
       const panel = q('[data-el="right-panel"]')
       if (panel) {
         panel.classList.add('collapsed')
@@ -3573,6 +4974,7 @@ export const TradingViewWorkbench = {
       }
       qa('.tvw-rr-btn').forEach((b) => b.classList.remove('active'))
       if (ctx.setActiveChatHost) ctx.setActiveChatHost('main')
+      scheduleSaveChartPrefs()
       requestAnimationFrame(() => { try { renderChart() } catch (_e) {} })
     }
 
@@ -3585,7 +4987,7 @@ export const TradingViewWorkbench = {
     <header class="tvw-topbar">
       <button type="button" class="tvw-btn tvw-sym-btn" data-el="btn-symbol">
         <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5.2"/><path d="M12 12l4 4" stroke-linecap="round"/></svg>
-        <span data-el="top-sym-code">NVDA</span>
+        <span data-el="top-sym-code">--</span>
         <span class="sym-tag" data-el="top-sym-name"></span>
       </button>
 
@@ -3626,6 +5028,10 @@ export const TradingViewWorkbench = {
       <div class="tvw-spacer"></div>
 
       <span class="tvw-sep"></span>
+
+      <button type="button" class="tvw-btn icon-only" data-el="btn-refresh" data-i18n-title="tip_refresh" data-i18n-aria="tip_refresh" title="刷新行情 K 线" aria-label="刷新行情 K 线">
+        <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.8 9a5.8 5.8 0 1 1-1.5-3.9"/><path d="M14.8 3.6v2.6h-2.6"/></svg>
+      </button>
 
       <button type="button" class="tvw-btn icon-only" data-el="btn-snap">
         <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.2A1.7 1.7 0 0 1 4.7 4.5h1.5l1-1.5h3.6l1 1.5h1.5A1.7 1.7 0 0 1 15 6.2v6.6a1.7 1.7 0 0 1-1.7 1.7H4.7A1.7 1.7 0 0 1 3 12.8V6.2z"/><circle cx="9" cy="9.4" r="2.4"/></svg>

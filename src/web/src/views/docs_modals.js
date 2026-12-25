@@ -12,16 +12,16 @@ export const DocsModals = {
             @close="onDocDrawerClose">
     <template #extra>
       <div style="display:flex;gap:8px">
-        <a-button @click="openEditMeta(doc)">编辑属性</a-button>
-        <a-button @click="openFile">打开原文件</a-button>
+        <ui-button @click="openEditMeta(doc)">编辑属性</ui-button>
+        <ui-button @click="openFile">打开原文件</ui-button>
       </div>
     </template>
     <div class="docmeta" v-if="doc.title">
-      <a-tag :color="docTypeColor(doc.doc_type)">{{ docTypeLabel(doc.doc_type) }}</a-tag>
-      <a-tag>{{ doc.project }}{{ doc.folder ? ' / ' + doc.folder : '' }}</a-tag>
+      <ui-badge :color="docTypeColor(doc.doc_type)">{{ docTypeLabel(doc.doc_type) }}</ui-badge>
+      <ui-badge>{{ doc.project }}{{ doc.folder ? ' / ' + doc.folder : '' }}</ui-badge>
       <span v-if="doc.doc_no" class="docno">{{ doc.doc_no }}</span>
       <span v-if="doc.issued_date">{{ doc.issued_date }}</span>
-      <a-tag v-if="doc.status && doc.status !== '现行'" color="orange">{{ doc.status }}</a-tag>
+      <ui-badge v-if="doc.status && doc.status !== '现行'" color="orange">{{ doc.status }}</ui-badge>
       <span v-for="(p, pi) in docMetaPills(doc)" :key="pi" class="poly-pill">
         <span class="poly-pill-k">{{ p.k }}:</span>
         <span class="poly-pill-v">{{ p.v }}</span>
@@ -84,7 +84,7 @@ export const DocsModals = {
       </div>
     </div>
 
-    <a-spin v-if="docView === 'text'" class="doc-spin" :spinning="docLoading">
+    <ui-spin v-if="docView === 'text'" class="doc-spin" :spinning="docLoading">
       <aui-scroll-progress-provider class="aui-scroll-progress-wrap">
         <aui-scroll-progress class="aui-scroll-progress-bar" />
         <aui-scroll-progress-container class="docbody" :class="{ switching: chunkOn }">
@@ -105,7 +105,7 @@ export const DocsModals = {
           </div>
         </aui-scroll-progress-container>
       </aui-scroll-progress-provider>
-    </a-spin>
+    </ui-spin>
   </aui-drawer>
 
   <aui-dialog v-model:open="ingest.open" :width="640" wrap-class-name="ingest-modal"
@@ -115,46 +115,46 @@ export const DocsModals = {
     <template #footer>
       <template v-if="ingest.batchMode">
         <template v-if="ingest.batchRunning">
-          <a-button @click="onIngestDismiss">后台运行</a-button>
-          <a-button danger class="batch-stop-btn" @click="stopBatchIngest">
+          <ui-button @click="onIngestDismiss">后台运行</ui-button>
+          <ui-button danger class="batch-stop-btn" @click="stopBatchIngest">
             <span class="batch-stop-ico" v-html="ICO.stop" aria-hidden="true"></span>
             <span>停止导入</span>
-          </a-button>
+          </ui-button>
         </template>
         <template v-else-if="batchHasGap">
-          <a-button @click="onIngestCancel">清空并关闭</a-button>
-          <a-button type="primary" @click="retryBatchFromBreak">继续导入（剩 {{ batchStats.left }} 份）</a-button>
+          <ui-button @click="onIngestCancel">清空并关闭</ui-button>
+          <ui-button type="primary" @click="retryBatchFromBreak">继续导入（剩 {{ batchStats.left }} 份）</ui-button>
         </template>
         <template v-else>
-          <a-button type="primary" @click="onIngestOk">完成</a-button>
+          <ui-button type="primary" @click="onIngestOk">完成</ui-button>
         </template>
       </template>
       <template v-else>
-        <a-button @click="onIngestCancel">取消</a-button>
-        <a-button type="primary" :loading="ingest.saving"
+        <ui-button @click="onIngestCancel">取消</ui-button>
+        <ui-button type="primary" :loading="ingest.saving"
                   :disabled="ingest.parsing || !ingest.tmp_id"
                   @click="onIngestOk">
           确认入库
-        </a-button>
+        </ui-button>
       </template>
     </template>
     <div class="ingest-dest">
-      <a-form-item label="项目">
-        <a-auto-complete v-model:value="ingest.project" :options="projectOptions"
+      <ui-form-item label="项目">
+        <ui-auto-complete v-model:value="ingest.project" :options="projectOptions"
                          placeholder="如：研究资料库" />
-      </a-form-item>
-      <a-form-item label="文件夹">
-        <a-auto-complete v-model:value="ingest.folder" :options="folderOptions"
+      </ui-form-item>
+      <ui-form-item label="文件夹">
+        <ui-auto-complete v-model:value="ingest.folder" :options="folderOptions"
                          placeholder="留空放入当前根目录（点击「智能归档」后再自动分类）" />
-      </a-form-item>
+      </ui-form-item>
     </div>
     <div v-if="!ingest.doc_id" style="display:flex;align-items:center;justify-content:space-between;margin:-4px 0 8px;font-size:12px">
-      <a-checkbox v-model:checked="ingest.skipExisting" :disabled="ingest.parsing || ingest.batchRunning">
+      <ui-checkbox v-model:checked="ingest.skipExisting" :disabled="ingest.parsing || ingest.batchRunning">
         自动跳过已在库同内容文件（取消勾选可强制重新导入）
-      </a-checkbox>
+      </ui-checkbox>
     </div>
 
-    <a-upload-dragger
+    <ui-upload-dragger
       class="ingest-drop"
       :before-upload="onIngestFile"
       :multiple="!ingest.doc_id"
@@ -171,10 +171,10 @@ export const DocsModals = {
       <div v-if="!ingest.filename" class="ingest-chips">
         <span>PDF</span><span>Word</span><span>Excel</span><span>PPT</span><span>图片</span><span>文本</span>
       </div>
-    </a-upload-dragger>
+    </ui-upload-dragger>
 
     <div v-if="ingest.parsing || ingest.batchRunning || (ingest.batchMode && ingest.percent > 0)" class="ingest-progress">
-      <a-progress :percent="ingest.percent" :status="ingest.batchRunning || ingest.parsing ? 'active' : (batchHasGap ? 'exception' : 'success')" :show-info="true" />
+      <ui-progress :percent="ingest.percent" :status="ingest.batchRunning || ingest.parsing ? 'active' : (batchHasGap ? 'exception' : 'success')" :show-info="true" />
       <div v-if="ingest.parsing || ingest.batchRunning" class="ingest-status">{{ ingest.progressText || '正在识别…' }}</div>
     </div>
 
@@ -183,7 +183,7 @@ export const DocsModals = {
       <div v-for="(bi, idx) in ingest.batchItems" :key="idx" class="batch-row">
         <span class="batch-row-name" :title="bi.name">{{ bi.name }}</span>
         <span class="batch-row-type">
-          <a-tag v-if="bi.doc_type" :color="docTypeColor(bi.doc_type)">{{ docTypeLabel(bi.doc_type) }}</a-tag>
+          <ui-badge v-if="bi.doc_type" :color="docTypeColor(bi.doc_type)">{{ docTypeLabel(bi.doc_type) }}</ui-badge>
         </span>
         <span class="batch-row-meta" :title="bi.folder || ''">{{ bi.folder || '' }}</span>
         <span class="batch-row-retry">
@@ -197,112 +197,112 @@ export const DocsModals = {
           </button>
         </span>
         <span class="batch-row-status">
-          <a-tag :title="bi.statusText" :color="bi.state === 'done' ? 'green' : (bi.state === 'skipped' ? 'gold' : (bi.state === 'error' ? 'red' : (bi.state === 'running' ? 'blue' : 'default')))">
+          <ui-badge :title="bi.statusText" :color="bi.state === 'done' ? 'green' : (bi.state === 'skipped' ? 'gold' : (bi.state === 'error' ? 'red' : (bi.state === 'running' ? 'blue' : 'default')))">
             {{ shortBatchStatus(bi) }}
-          </a-tag>
+          </ui-badge>
         </span>
       </div>
     </div>
 
     <!-- 单文件精修表单 -->
-    <a-form v-if="!ingest.batchMode && ingest.tmp_id" layout="vertical" class="ingest-form">
+    <ui-form v-if="!ingest.batchMode && ingest.tmp_id" layout="vertical" class="ingest-form">
       <div class="form-grid-3">
-        <a-form-item label="文件性质">
-          <a-select v-model:value="ingest.doc_type" @change="onIngestTypeChange">
-            <a-select-option v-for="t in DOC_TYPE_SPECS" :key="t.id" :value="t.id">{{ t.label }}</a-select-option>
-          </a-select>
-        </a-form-item>
-        <a-form-item label="切分策略">
-          <a-select v-model:value="ingest.chunk_profile">
-            <a-select-option value="auto">智能自动</a-select-option>
-            <a-select-option value="laws">条文切分</a-select-option>
-            <a-select-option value="report">章节切分</a-select-option>
-            <a-select-option value="table">表格切分</a-select-option>
-            <a-select-option value="image">视觉与 OCR</a-select-option>
-            <a-select-option value="one">整篇索引</a-select-option>
-          </a-select>
-        </a-form-item>
-        <a-form-item label="日期">
-          <a-input v-model:value="ingest.issued_date" placeholder="YYYY-MM-DD" />
-        </a-form-item>
+        <ui-form-item label="文件性质">
+          <ui-select v-model:value="ingest.doc_type" @change="onIngestTypeChange">
+            <ui-select-option v-for="t in DOC_TYPE_SPECS" :key="t.id" :value="t.id">{{ t.label }}</ui-select-option>
+          </ui-select>
+        </ui-form-item>
+        <ui-form-item label="切分策略">
+          <ui-select v-model:value="ingest.chunk_profile">
+            <ui-select-option value="auto">智能自动</ui-select-option>
+            <ui-select-option value="laws">条文切分</ui-select-option>
+            <ui-select-option value="report">章节切分</ui-select-option>
+            <ui-select-option value="table">表格切分</ui-select-option>
+            <ui-select-option value="image">视觉与 OCR</ui-select-option>
+            <ui-select-option value="one">整篇索引</ui-select-option>
+          </ui-select>
+        </ui-form-item>
+        <ui-form-item label="日期">
+          <ui-input v-model:value="ingest.issued_date" placeholder="YYYY-MM-DD" />
+        </ui-form-item>
       </div>
 
-      <a-form-item label="规范化文件名称">
-        <a-input v-model:value="ingest.title" />
-      </a-form-item>
+      <ui-form-item label="规范化文件名称">
+        <ui-input v-model:value="ingest.title" />
+      </ui-form-item>
 
       <!-- 根据文件性质动态切换专属字段表单 -->
       <div v-if="ingest.doc_type === 'regulation'" class="form-grid-3">
-        <a-form-item label="主管部门 / 发文机关">
-          <a-auto-complete v-model:value="ingest.dept" :options="deptOptions" />
-        </a-form-item>
-        <a-form-item label="发文字号 / 编号">
-          <a-input v-model:value="ingest.doc_no" placeholder="如：发文字号或文档编号" />
-        </a-form-item>
-        <a-form-item label="效力状态">
-          <a-select v-model:value="ingest.status">
-            <a-select-option value="现行">现行</a-select-option>
-            <a-select-option value="试行">试行</a-select-option>
-            <a-select-option value="已废止">已废止</a-select-option>
-          </a-select>
-        </a-form-item>
+        <ui-form-item label="主管部门 / 发文机关">
+          <ui-auto-complete v-model:value="ingest.dept" :options="deptOptions" />
+        </ui-form-item>
+        <ui-form-item label="发文字号 / 编号">
+          <ui-input v-model:value="ingest.doc_no" placeholder="如：发文字号或文档编号" />
+        </ui-form-item>
+        <ui-form-item label="效力状态">
+          <ui-select v-model:value="ingest.status">
+            <ui-select-option value="现行">现行</ui-select-option>
+            <ui-select-option value="试行">试行</ui-select-option>
+            <ui-select-option value="已废止">已废止</ui-select-option>
+          </ui-select>
+        </ui-form-item>
       </div>
 
       <div v-else-if="ingest.doc_type === 'finance'" class="form-grid-3">
-        <a-form-item label="公司主体">
-          <a-input v-model:value="ingest.meta.entity" placeholder="如：公司或主体名称" />
-        </a-form-item>
-        <a-form-item label="报告期">
-          <a-input v-model:value="ingest.meta.period" placeholder="如：2025年报 / 2025Q3" />
-        </a-form-item>
-        <a-form-item label="审计/报表口径">
-          <a-input v-model:value="ingest.meta.audit_status" placeholder="已审计 / 合并口径 / 预算" />
-        </a-form-item>
+        <ui-form-item label="公司主体">
+          <ui-input v-model:value="ingest.meta.entity" placeholder="如：公司或主体名称" />
+        </ui-form-item>
+        <ui-form-item label="报告期">
+          <ui-input v-model:value="ingest.meta.period" placeholder="如：2025年报 / 2025Q3" />
+        </ui-form-item>
+        <ui-form-item label="审计/报表口径">
+          <ui-input v-model:value="ingest.meta.audit_status" placeholder="已审计 / 合并口径 / 预算" />
+        </ui-form-item>
       </div>
 
       <div v-else-if="ingest.doc_type === 'contract'" class="form-grid-3">
-        <a-form-item label="甲方">
-          <a-input v-model:value="ingest.meta.party_a" />
-        </a-form-item>
-        <a-form-item label="乙方 / 相对方">
-          <a-input v-model:value="ingest.meta.party_b" />
-        </a-form-item>
-        <a-form-item label="合同金额">
-          <a-input v-model:value="ingest.meta.amount" placeholder="如：480.00万元" />
-        </a-form-item>
+        <ui-form-item label="甲方">
+          <ui-input v-model:value="ingest.meta.party_a" />
+        </ui-form-item>
+        <ui-form-item label="乙方 / 相对方">
+          <ui-input v-model:value="ingest.meta.party_b" />
+        </ui-form-item>
+        <ui-form-item label="合同金额">
+          <ui-input v-model:value="ingest.meta.amount" placeholder="如：480.00万元" />
+        </ui-form-item>
       </div>
 
       <div v-else-if="ingest.doc_type === 'report'" class="form-grid-2">
-        <a-form-item label="报告类型 / 阶段">
-          <a-input v-model:value="ingest.meta.stage" placeholder="可研 / 尽调 / 方案 / 会议纪要" />
-        </a-form-item>
-        <a-form-item label="编制单位 / 作者">
-          <a-input v-model:value="ingest.meta.author" />
-        </a-form-item>
+        <ui-form-item label="报告类型 / 阶段">
+          <ui-input v-model:value="ingest.meta.stage" placeholder="可研 / 尽调 / 方案 / 会议纪要" />
+        </ui-form-item>
+        <ui-form-item label="编制单位 / 作者">
+          <ui-input v-model:value="ingest.meta.author" />
+        </ui-form-item>
       </div>
 
       <div v-else-if="ingest.doc_type === 'spreadsheet'" class="form-grid-2">
-        <a-form-item label="工作表清单">
-          <a-input v-model:value="ingest.meta.sheets" />
-        </a-form-item>
-        <a-form-item label="核心表头字段">
-          <a-input v-model:value="ingest.meta.columns" />
-        </a-form-item>
+        <ui-form-item label="工作表清单">
+          <ui-input v-model:value="ingest.meta.sheets" />
+        </ui-form-item>
+        <ui-form-item label="核心表头字段">
+          <ui-input v-model:value="ingest.meta.columns" />
+        </ui-form-item>
       </div>
 
       <div v-else-if="ingest.doc_type === 'image'" class="form-grid-2">
-        <a-form-item label="图像类别">
-          <a-input v-model:value="ingest.meta.image_type" placeholder="流程图 / 规划图 / 架构图 / 扫描件" />
-        </a-form-item>
-        <a-form-item label="分辨率 / 格式">
-          <a-input v-model:value="ingest.meta.dimensions" />
-        </a-form-item>
+        <ui-form-item label="图像类别">
+          <ui-input v-model:value="ingest.meta.image_type" placeholder="流程图 / 规划图 / 架构图 / 扫描件" />
+        </ui-form-item>
+        <ui-form-item label="分辨率 / 格式">
+          <ui-input v-model:value="ingest.meta.dimensions" />
+        </ui-form-item>
       </div>
 
-      <a-form-item label="AI 一句话摘要 / 核心提要">
-        <a-input v-model:value="ingest.summary" placeholder="核心内容摘要，支持全文检索" />
-      </a-form-item>
-    </a-form>
+      <ui-form-item label="AI 一句话摘要 / 核心提要">
+        <ui-input v-model:value="ingest.summary" placeholder="核心内容摘要，支持全文检索" />
+      </ui-form-item>
+    </ui-form>
   </aui-dialog>
 
   <!-- 新建 / 重命名项目、文件夹弹窗 -->
@@ -310,111 +310,111 @@ export const DocsModals = {
            :title="folderModal.mode === 'rename' ? '重命名 / 移动文件夹' : '新建项目或子文件夹'"
            :ok-text="folderModal.mode === 'rename' ? '保存' : '创建'"
            @ok="confirmCreateFolder">
-    <a-form layout="vertical">
-      <a-form-item label="项目名称">
-        <a-auto-complete v-model:value="folderModal.project" :options="projectOptions" size="large"
+    <ui-form layout="vertical">
+      <ui-form-item label="项目名称">
+        <ui-auto-complete v-model:value="folderModal.project" :options="projectOptions" size="large"
                          placeholder="选择已有项目或输入新项目名" />
-      </a-form-item>
-      <a-form-item :label="folderModal.mode === 'rename' ? '新文件夹路径' : '子文件夹路径'">
-        <a-input v-model:value="folderModal.path" size="large"
+      </ui-form-item>
+      <ui-form-item :label="folderModal.mode === 'rename' ? '新文件夹路径' : '子文件夹路径'">
+        <ui-input v-model:value="folderModal.path" size="large"
                  placeholder="多级目录用 / 分隔，留空则仅创建项目" />
-      </a-form-item>
+      </ui-form-item>
       <p v-if="folderModal.mode === 'rename'" class="ingest-hint">
         下级文件夹和文件会同步更新路径与归属。
       </p>
-    </a-form>
+    </ui-form>
   </aui-dialog>
 
   <!-- 文件属性与多态元数据编辑弹窗 -->
   <aui-dialog v-model:open="metaModal.open" :width="640" title="编辑文件属性与项目归属" ok-text="保存"
            :confirm-loading="metaModal.saving" @ok="confirmSaveMeta">
-    <a-form layout="vertical">
+    <ui-form layout="vertical">
       <div class="form-grid-2">
-        <a-form-item label="所属项目">
-          <a-auto-complete v-model:value="metaModal.project" :options="projectOptions" />
-        </a-form-item>
-        <a-form-item label="子文件夹路径">
-          <a-auto-complete v-model:value="metaModal.folder" :options="folderOptions" placeholder="多级用 / 分隔" />
-        </a-form-item>
+        <ui-form-item label="所属项目">
+          <ui-auto-complete v-model:value="metaModal.project" :options="projectOptions" />
+        </ui-form-item>
+        <ui-form-item label="子文件夹路径">
+          <ui-auto-complete v-model:value="metaModal.folder" :options="folderOptions" placeholder="多级用 / 分隔" />
+        </ui-form-item>
       </div>
       <div class="form-grid-3">
-        <a-form-item label="文件性质">
-          <a-select v-model:value="metaModal.doc_type">
-            <a-select-option v-for="t in DOC_TYPE_SPECS" :key="t.id" :value="t.id">{{ t.label }}</a-select-option>
-          </a-select>
-        </a-form-item>
-        <a-form-item label="日期">
-          <a-input v-model:value="metaModal.issued_date" placeholder="YYYY-MM-DD" />
-        </a-form-item>
-        <a-form-item label="状态">
-          <a-select v-model:value="metaModal.status">
-            <a-select-option value="现行">现行</a-select-option>
-            <a-select-option value="试行">试行</a-select-option>
-            <a-select-option value="已废止">已废止</a-select-option>
-          </a-select>
-        </a-form-item>
+        <ui-form-item label="文件性质">
+          <ui-select v-model:value="metaModal.doc_type">
+            <ui-select-option v-for="t in DOC_TYPE_SPECS" :key="t.id" :value="t.id">{{ t.label }}</ui-select-option>
+          </ui-select>
+        </ui-form-item>
+        <ui-form-item label="日期">
+          <ui-input v-model:value="metaModal.issued_date" placeholder="YYYY-MM-DD" />
+        </ui-form-item>
+        <ui-form-item label="状态">
+          <ui-select v-model:value="metaModal.status">
+            <ui-select-option value="现行">现行</ui-select-option>
+            <ui-select-option value="试行">试行</ui-select-option>
+            <ui-select-option value="已废止">已废止</ui-select-option>
+          </ui-select>
+        </ui-form-item>
       </div>
-      <a-form-item label="文件名称">
-        <a-input v-model:value="metaModal.title" />
-      </a-form-item>
+      <ui-form-item label="文件名称">
+        <ui-input v-model:value="metaModal.title" />
+      </ui-form-item>
       <div v-if="metaModal.doc_type === 'regulation'" class="form-grid-2">
-        <a-form-item label="主管部门">
-          <a-input v-model:value="metaModal.dept" />
-        </a-form-item>
-        <a-form-item label="文号">
-          <a-input v-model:value="metaModal.doc_no" />
-        </a-form-item>
+        <ui-form-item label="主管部门">
+          <ui-input v-model:value="metaModal.dept" />
+        </ui-form-item>
+        <ui-form-item label="文号">
+          <ui-input v-model:value="metaModal.doc_no" />
+        </ui-form-item>
       </div>
       <div v-else-if="metaModal.doc_type === 'finance'" class="form-grid-3">
-        <a-form-item label="公司主体">
-          <a-input v-model:value="metaModal.meta.entity" />
-        </a-form-item>
-        <a-form-item label="报告期">
-          <a-input v-model:value="metaModal.meta.period" />
-        </a-form-item>
-        <a-form-item label="审计/口径">
-          <a-input v-model:value="metaModal.meta.audit_status" />
-        </a-form-item>
+        <ui-form-item label="公司主体">
+          <ui-input v-model:value="metaModal.meta.entity" />
+        </ui-form-item>
+        <ui-form-item label="报告期">
+          <ui-input v-model:value="metaModal.meta.period" />
+        </ui-form-item>
+        <ui-form-item label="审计/口径">
+          <ui-input v-model:value="metaModal.meta.audit_status" />
+        </ui-form-item>
       </div>
       <div v-else-if="metaModal.doc_type === 'contract'" class="form-grid-3">
-        <a-form-item label="甲方">
-          <a-input v-model:value="metaModal.meta.party_a" />
-        </a-form-item>
-        <a-form-item label="乙方">
-          <a-input v-model:value="metaModal.meta.party_b" />
-        </a-form-item>
-        <a-form-item label="合同金额">
-          <a-input v-model:value="metaModal.meta.amount" />
-        </a-form-item>
+        <ui-form-item label="甲方">
+          <ui-input v-model:value="metaModal.meta.party_a" />
+        </ui-form-item>
+        <ui-form-item label="乙方">
+          <ui-input v-model:value="metaModal.meta.party_b" />
+        </ui-form-item>
+        <ui-form-item label="合同金额">
+          <ui-input v-model:value="metaModal.meta.amount" />
+        </ui-form-item>
       </div>
       <div v-else-if="metaModal.doc_type === 'report'" class="form-grid-2">
-        <a-form-item label="报告类型/阶段">
-          <a-input v-model:value="metaModal.meta.stage" />
-        </a-form-item>
-        <a-form-item label="编制单位/作者">
-          <a-input v-model:value="metaModal.meta.author" />
-        </a-form-item>
+        <ui-form-item label="报告类型/阶段">
+          <ui-input v-model:value="metaModal.meta.stage" />
+        </ui-form-item>
+        <ui-form-item label="编制单位/作者">
+          <ui-input v-model:value="metaModal.meta.author" />
+        </ui-form-item>
       </div>
       <div v-else-if="metaModal.doc_type === 'spreadsheet'" class="form-grid-2">
-        <a-form-item label="工作表清单">
-          <a-input v-model:value="metaModal.meta.sheets" />
-        </a-form-item>
-        <a-form-item label="核心表头字段">
-          <a-input v-model:value="metaModal.meta.columns" />
-        </a-form-item>
+        <ui-form-item label="工作表清单">
+          <ui-input v-model:value="metaModal.meta.sheets" />
+        </ui-form-item>
+        <ui-form-item label="核心表头字段">
+          <ui-input v-model:value="metaModal.meta.columns" />
+        </ui-form-item>
       </div>
       <div v-else-if="metaModal.doc_type === 'image'" class="form-grid-2">
-        <a-form-item label="图像类别">
-          <a-input v-model:value="metaModal.meta.image_type" />
-        </a-form-item>
-        <a-form-item label="视觉描述">
-          <a-input v-model:value="metaModal.meta.visual_summary" />
-        </a-form-item>
+        <ui-form-item label="图像类别">
+          <ui-input v-model:value="metaModal.meta.image_type" />
+        </ui-form-item>
+        <ui-form-item label="视觉描述">
+          <ui-input v-model:value="metaModal.meta.visual_summary" />
+        </ui-form-item>
       </div>
-      <a-form-item label="一句话摘要">
-        <a-input v-model:value="metaModal.summary" />
-      </a-form-item>
-    </a-form>
+      <ui-form-item label="一句话摘要">
+        <ui-input v-model:value="metaModal.summary" />
+      </ui-form-item>
+    </ui-form>
   </aui-dialog>
 `,
 }

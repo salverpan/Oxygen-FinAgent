@@ -27,7 +27,7 @@ export const TV_I18N = {
     style_candle: '蜡烛图', style_hollow: '空心蜡烛', style_line: '折线图', style_area: '面积图',
     modal_sym_title: '标的', modal_cmp_title: '叠加对比标的', modal_ind_title: '技术指标库 (30)',
     search_sym_ph: '搜索任意美股 / A股 / 港股 / 商品 / 指数', search_ind_ph: '搜索指标名称或缩写 (如 SuperTrend / RSI / 布林)',
-    cat_all: '全部 (30)', cat_trend: '趋势 (14)', cat_mom: '动量 (9)', cat_volat: '波动率 (3)', cat_vol: '成交量 (4)', cat_extra: '图层与脚本',
+    cat_all: '全部 (31)', cat_trend: '趋势 (14)', cat_mom: '动量 (10)', cat_volat: '波动率 (3)', cat_vol: '成交量 (4)', cat_extra: '图层与脚本',
     cmp_scale_label: '叠加坐标系', cmp_added: '已叠加', cmp_add: '+ 叠加',
     scale_pct_same: '同 % 坐标', scale_left_axis: '左独立轴', scale_new_pane: '新窗格',
     scale_badge_pct: '同%', scale_badge_left: '左轴', scale_badge_pane: '副窗',
@@ -62,10 +62,10 @@ export const TV_I18N = {
     strat_net: '策略净收益', strat_win: '胜率', strat_pf: '盈亏比', strat_dd: '最大回撤', strat_cnt: '成交笔数',
     strat_trades: '最近信号明细', strat_dir: '方向', strat_time: '区间', strat_entry: '开仓价', strat_exit: '平仓价', strat_pnl: '单笔收益',
     long_lbl: '多', short_lbl: '空', rr_lbl: '盈亏比', target_lbl: '目标', stop_lbl: '止损', bars_unit: '根',
-    act_eye: '隐藏 / 显示', act_settings: '参数设置', act_remove: '移除',
+    act_eye: '隐藏 / 显示', act_settings: '参数设置', act_remove: '移除', act_drag_pane: '上下拖动调整副图顺序',
     act_switch_scale: '点击切换坐标系 (同% / 左轴 / 副窗)',
     layer_markers: '事件锚点', layer_markers_scope: '事件范围', scope_all: '全部', scope_company: '公司', scope_macro: '宏观', ev_irrelevant: '不相关', open_pine_cta: '打开 Pine 编辑器编写脚本',
-    tip_snap: '导出 PNG', tip_theme: '浅色 / 深色', tip_fs: '全屏', tip_lang: '切换语言',
+    tip_snap: '导出 PNG', tip_theme: '浅色 / 深色', tip_fs: '全屏', tip_lang: '切换语言', tip_refresh: '刷新行情 K 线', tip_updated: '更新于',
     loading_bars: '正在加载行情 K 线…', no_bars: '暂无该标的 K 线数据', searching: '搜索中…',
     wl_empty: '暂无自选标的，可点击左上角搜索添加',
   },
@@ -94,7 +94,7 @@ export const TV_I18N = {
     style_candle: 'Candles', style_hollow: 'Hollow Candles', style_line: 'Line', style_area: 'Area',
     modal_sym_title: 'Symbol', modal_cmp_title: 'Compare or Add Symbol', modal_ind_title: 'Indicators Library (30)',
     search_sym_ph: 'Search US / A-Share / HK / Futures / Index', search_ind_ph: 'Search indicator (e.g. SuperTrend, RSI, Ichimoku)',
-    cat_all: 'All (30)', cat_trend: 'Trend (14)', cat_mom: 'Momentum (9)', cat_volat: 'Volatility (3)', cat_vol: 'Volume (4)', cat_extra: 'Layers & Pine',
+    cat_all: 'All (31)', cat_trend: 'Trend (14)', cat_mom: 'Momentum (10)', cat_volat: 'Volatility (3)', cat_vol: 'Volume (4)', cat_extra: 'Layers & Pine',
     cmp_scale_label: 'Scale Mode', cmp_added: 'Added', cmp_add: '+ Add',
     scale_pct_same: 'Same % Scale', scale_left_axis: 'Left Scale', scale_new_pane: 'New Pane',
     scale_badge_pct: '%', scale_badge_left: 'Left', scale_badge_pane: 'Pane',
@@ -129,10 +129,10 @@ export const TV_I18N = {
     strat_net: 'Net Profit', strat_win: 'Win Rate', strat_pf: 'Profit Factor', strat_dd: 'Max Drawdown', strat_cnt: 'Trades',
     strat_trades: 'Recent Trades', strat_dir: 'Side', strat_time: 'Period', strat_entry: 'Entry', strat_exit: 'Exit', strat_pnl: 'Return',
     long_lbl: 'Long', short_lbl: 'Short', rr_lbl: 'R:R', target_lbl: 'Target', stop_lbl: 'Stop', bars_unit: 'bars',
-    act_eye: 'Toggle Visibility', act_settings: 'Settings', act_remove: 'Remove',
+    act_eye: 'Toggle Visibility', act_settings: 'Settings', act_remove: 'Remove', act_drag_pane: 'Drag to reorder sub-pane',
     act_switch_scale: 'Cycle Scale Mode (Same % / Left / Pane)',
     layer_markers: 'Event Markers', layer_markers_scope: 'Marker Scope', scope_all: 'All', scope_company: 'Company', scope_macro: 'Macro', ev_irrelevant: 'Not relevant', open_pine_cta: 'Open Pine Editor',
-    tip_snap: 'Export PNG', tip_theme: 'Light / Dark', tip_fs: 'Fullscreen', tip_lang: 'Switch Language',
+    tip_snap: 'Export PNG', tip_theme: 'Light / Dark', tip_fs: 'Fullscreen', tip_lang: 'Switch Language', tip_refresh: 'Refresh K-line', tip_updated: 'Updated',
     loading_bars: 'Loading OHLCV bars…', no_bars: 'No K-line data available', searching: 'Searching…',
     wl_empty: 'No watchlist symbols yet',
   },
@@ -196,6 +196,30 @@ export const INDICATOR_CATALOG = [
   { type: 'dc', cat: 'trend', pane: 'main', name: { zh: 'DC 唐奇安通道', en: 'Donchian Channels (DC)' }, desc: { zh: '海龟交易法经典 N 周期高低突破通道', en: 'N-period high/low breakout channel' }, defaults: { params: { length: 20 }, style: { color: '#06b6d4', width: 1.2, dash: false } } },
   { type: 'vwap', cat: 'trend', pane: 'main', name: { zh: 'VWAP 成交量加权均价', en: 'VWAP · Volume Weighted Avg Price' }, desc: { zh: '机构执行与日内成本基准线', en: 'Institutional volume-weighted cost benchmark' }, defaults: { params: {}, style: { color: '#ec4899', width: 1.5, dash: true } } },
   { type: 'env', cat: 'trend', pane: 'main', name: { zh: 'Envelope 均线包络线', en: 'Moving Average Envelope' }, desc: { zh: '均线上下固定百分比轨道', en: 'Fixed percentage bands around SMA' }, defaults: { params: { length: 20, pct: 3 }, style: { color: '#f59e0b', width: 1.2, dash: true } } },
+  {
+    type: 'news_flow', cat: 'mom', pane: 'sub',
+    name: { zh: 'NEWS 新闻情绪流', en: 'NEWS · News Sentiment Flow' },
+    desc: { zh: '融合资产归因、信源权重、物理半衰期与强反向逆转的新闻情绪指标（支持副图与主图背景色带）', en: 'Asset-aware news sentiment flow with physical decay, reversal reset & split-regime highlighting' },
+    defaults: {
+      params: {
+        showSub: true,
+        showMainBand: false,
+        showMainBg: true,
+        layerArea: true,
+        layerLine: false,
+        layerNarrative: true,
+        layerImpulse: false,
+        layerDots: true,
+        layerDotStroke: false,
+        layerRevLabel: true,
+        reversalReset: true,
+        smoothCurve: true,
+        horizonScale: 1.0,
+        priceConfirm: false,
+      },
+      style: { color: '#089981', width: 1.8, dash: false },
+    },
+  },
   { type: 'macd', cat: 'mom', pane: 'sub', name: { zh: 'MACD 指数平滑异同移动平均线', en: 'MACD (12, 26, 9)' }, desc: { zh: '4 态强弱动量柱 + DIF/DEA 交叉', en: '4-state momentum histogram + DIF/DEA' }, defaults: { params: { fast: 12, slow: 26, signal: 9, source: 'close' }, style: { color: '#2962ff', width: 1.25, dash: false } } },
   { type: 'rsi', cat: 'mom', pane: 'sub', name: { zh: 'RSI 相对强弱指标', en: 'RSI · Relative Strength Index' }, desc: { zh: '经典超买超卖动量摆荡指标', en: 'Overbought / oversold momentum oscillator' }, defaults: { params: { length: 14, upper: 70, lower: 30, source: 'close' }, style: { color: '#6d28d9', width: 1.4, dash: false } } },
   { type: 'stoch', cat: 'mom', pane: 'sub', name: { zh: 'Stochastic 随机震荡指标', en: 'Stochastic Oscillator (%K / %D)' }, desc: { zh: '追踪收盘价在周期高低区间中的位置', en: 'Close position within N-period high-low range' }, defaults: { params: { kLen: 14, dSmooth: 3 }, style: { color: '#2962ff', width: 1.25, dash: false } } },
@@ -705,9 +729,148 @@ function calcCMF(bars, len = 20) {
   return out
 }
 
-export function computeIndicatorInstance(inst, bars) {
+function intervalToHours(interval, bars) {
+  const iv = String(interval || '').trim().toLowerCase()
+  const fixed = { '1m': 1 / 60, '5m': 5 / 60, '15m': 0.25, '30m': 0.5, '60m': 1, '1h': 1, '2h': 2, '4h': 4, '6h': 6, '1d': 24, '1w': 168, '1mo': 720 }
+  if (fixed[iv] != null) return fixed[iv]
+  if (iv === '1m' || interval === '1M') return interval === '1M' ? 720 : 1 / 60
+  if (Array.isArray(bars) && bars.length >= 2) {
+    const t0 = Date.parse(String(bars[0].time || '').replace(' ', 'T'))
+    const t1 = Date.parse(String(bars[1].time || '').replace(' ', 'T'))
+    if (Number.isFinite(t0) && Number.isFinite(t1) && t1 > t0) return Math.max(0.25, (t1 - t0) / 3600000)
+  }
+  return 24
+}
+
+export function calcNewsFlow(bars, markers, params = {}, interval = '1d', timeToBarIdxFn = null) {
+  const n = Array.isArray(bars) ? bars.length : 0
+  if (!n) return { flowScore: [], narrativeScore: [], impulse: [], strength: [], conflicted: [], splitRegime: [], disagreement: [], reversed: [], activeHorizon: [], markerByBar: [] }
+  const horizonScale = Math.max(0.2, Math.min(3.0, Number(params.horizonScale ?? 1.0) || 1.0))
+  const reversalReset = params.reversalReset !== false
+  const priceConfirm = !!params.priceConfirm
+  const barHours = intervalToHours(interval, bars)
+
+  const markerByBar = new Array(n).fill(null)
+  if (Array.isArray(markers) && markers.length) {
+    const idxByDate = new Map()
+    for (let i = 0; i < n; i++) {
+      const bt = String(bars[i].time || '').trim()
+      if (bt) {
+        idxByDate.set(bt, i)
+        if (bt.length >= 10 && !idxByDate.has(bt.slice(0, 10))) idxByDate.set(bt.slice(0, 10), i)
+      }
+    }
+    for (const mk of markers) {
+      if (!mk) continue
+      const mt = String(mk.time || '').trim()
+      let bIdx = null
+      if (typeof timeToBarIdxFn === 'function') bIdx = timeToBarIdxFn(mt, bars, interval)
+      if (bIdx == null) bIdx = idxByDate.has(mt) ? idxByDate.get(mt) : idxByDate.get(mt.slice(0, 10))
+      if (bIdx != null && bIdx >= 0 && bIdx < n) {
+        if (!markerByBar[bIdx] || (Number(mk.impact_max || 0) > Number(markerByBar[bIdx].impact_max || 0))) {
+          markerByBar[bIdx] = mk
+        }
+      }
+    }
+  }
+
+  // Optional ATR series for conservative price-confirmation feedback (off by default)
+  const atr = priceConfirm ? calcATR(bars, 14) : null
+
+  const flowScore = new Array(n).fill(0)
+  const impulse = new Array(n).fill(0)
+  const strength = new Array(n).fill(0)
+  const conflicted = new Array(n).fill(false)
+  const splitRegime = new Array(n).fill(false)
+  const disagreement = new Array(n).fill(0)
+  const reversed = new Array(n).fill(false)
+  const activeHorizon = new Array(n).fill(48 * horizonScale)
+  const narrativeScore = new Array(n).fill(0)
+
+  let acc = 0
+  let slowAcc = 0
+  const slowDecay = Math.exp(-Math.LN2 * (barHours / (30 * 24 * Math.max(0.5, horizonScale))))
+  let activeHorizonH = 48
+  let inSplitRegime = false
+
+  for (let i = 0; i < n; i++) {
+    let priceFactor = 1.0
+    if (priceConfirm && i > 0 && Math.abs(acc) > 0.15) {
+      const prevClose = Number(bars[i - 1].close || 0)
+      const curClose = Number(bars[i].close || 0)
+      const atrV = (atr && atr[i - 1] > 0) ? atr[i - 1] : Math.max(1e-6, prevClose * 0.015)
+      if (prevClose > 0 && curClose > 0) {
+        const z = (curClose - prevClose) / Math.max(1e-6, atrV)
+        const aligned = z * Math.sign(acc)
+        if (aligned > 0.35) priceFactor = Math.min(1.6, 1.0 + aligned * 0.3)
+        else if (aligned < -0.25) priceFactor = Math.max(0.6, 1.0 + aligned * 0.35)
+      }
+    }
+
+    const effHorizonH = Math.max(6, activeHorizonH * horizonScale * priceFactor)
+    const decay = Math.exp(-Math.LN2 * (barHours / effHorizonH))
+    const prevDecayed = acc * decay
+
+    const mk = markerByBar[i]
+    if (mk) {
+      const sScore = Number.isFinite(Number(mk.sentiment_score))
+        ? Number(mk.sentiment_score)
+        : (mk.sentiment === 'bullish' ? 0.55 : (mk.sentiment === 'bearish' ? -0.55 : 0))
+      const str = Number.isFinite(Number(mk.strength)) ? Number(mk.strength) : Math.log1p(Math.max(1, Number(mk.impact_max || 2)))
+      const dis = Number.isFinite(Number(mk.disagreement)) ? Number(mk.disagreement) : 0
+      const isConf = !!mk.conflicted
+      const horizH = Math.max(12, Number(mk.horizon_hours || 48))
+      const revHint = !!mk.reversal_hint
+
+      impulse[i] = sScore
+      strength[i] = str
+      conflicted[i] = isConf
+      disagreement[i] = dis
+
+      const shock = sScore * (0.75 + str * 0.45)
+      slowAcc = slowAcc * slowDecay + sScore * (0.35 + str * 0.22)
+      if (isConf) {
+        inSplitRegime = true
+        acc = reversalReset ? (prevDecayed * 0.4 + shock) : (prevDecayed + shock)
+        activeHorizonH = Math.min(activeHorizonH, 48)
+      } else if (reversalReset && shock !== 0 && prevDecayed !== 0 && (shock * prevDecayed < 0)) {
+        let rho = Math.max(0, Math.min(1, Math.abs(shock) / (0.45 * Math.abs(prevDecayed) + 0.32)))
+        if (revHint && Math.abs(shock) >= 0.45) rho = 1.0
+        acc = prevDecayed * (1 - rho) + shock
+        if (Math.abs(shock) >= 0.25) inSplitRegime = false
+        if (rho >= 0.72 && (acc * prevDecayed < 0)) {
+          reversed[i] = true
+          activeHorizonH = horizH
+        }
+      } else {
+        acc = prevDecayed + shock
+        if (Math.abs(shock) >= 0.25) {
+          inSplitRegime = false
+          activeHorizonH = Math.max(activeHorizonH * 0.7, horizH)
+        }
+      }
+    } else {
+      acc = prevDecayed
+      slowAcc = slowAcc * slowDecay
+    }
+
+    if (Math.abs(acc) < 0.08 && !conflicted[i]) inSplitRegime = false
+    splitRegime[i] = inSplitRegime
+    activeHorizon[i] = activeHorizonH * horizonScale
+    flowScore[i] = Math.tanh(acc * 0.85)
+    narrativeScore[i] = Math.tanh(slowAcc * 0.55)
+  }
+
+  return { flowScore, narrativeScore, impulse, strength, conflicted, splitRegime, disagreement, reversed, activeHorizon, markerByBar }
+}
+
+export function computeIndicatorInstance(inst, bars, extraCtx = null) {
   if (!Array.isArray(bars) || !bars.length) return {}
   const p = inst.params || {}
+  if (inst.type === 'news_flow') {
+    const ctx = extraCtx || {}
+    return calcNewsFlow(bars, ctx.markers || [], p, ctx.interval || '1d', ctx.timeToBarIdx || null)
+  }
   const src = extractSource(bars, p.source || 'close')
   switch (inst.type) {
     case 'ma': return { line: calcSMA(src, p.length) }
@@ -1671,6 +1834,7 @@ export function indDisplayTitle(inst) {
     stochrsi: `StochRSI(${p.length})`, kdj: `KDJ(${p.kLen},${p.dSmooth})`, cci: `CCI(${p.length})`,
     wr: `WR(${p.length})`, roc: `ROC(${p.length})`, mom: `MOM(${p.length})`, atr: `ATR(${p.length})`,
     adx: `ADX(${p.length})`, bbw: `BBW(${p.length})`, obv: 'OBV', mfi: `MFI(${p.length})`, cmf: `CMF(${p.length})`,
+    news_flow: Number(p.horizonScale ?? 1) !== 1 ? `NEWS(${Number(p.horizonScale).toFixed(1)}×)` : 'NEWS',
     pine: inst.title || 'Pine Script',
   }
   return m[inst.type] || String(inst.type || '').toUpperCase()

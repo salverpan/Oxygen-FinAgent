@@ -22,7 +22,7 @@
   <img src="https://img.shields.io/badge/DuckDB%20%2B%20Parquet-量化数仓-FFF000?logo=duckdb&logoColor=black" alt="DuckDB + Parquet" />
   <img src="https://img.shields.io/badge/Rust%20Tantivy%20%2B%20USearch-情报引擎-EA580C" alt="Tantivy + USearch" />
   <img src="https://img.shields.io/badge/双语界面-EN%20%2F%20中文-6366F1" alt="中英双语" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-22C55E" alt="MIT License" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-F59E0B" alt="MITNC-1.1 License" /></a>
 </p>
 
 <p>
@@ -90,7 +90,7 @@
 
 ### 对话内嵌事件标注 Superchart 与智能推荐追问卡
 
-告别纯文字堆砌：O2 直接在回答中渲染基于 **TradingView Lightweight Charts v5** 的可交互 K 线图，自动标出关键事件节点与支撑阻力价位，支持一键收藏/固定至看板；同时通过 **`Recommended` 交互推荐卡片**（`ask_user`）引导下一步深度研究动作。
+告别纯文字堆砌：O2 直接在回答中渲染基于 **SuperChart** 的可交互 K 线图，自动标出关键事件节点与支撑阻力价位，支持一键收藏/固定至看板；同时通过 **`Recommended` 交互推荐卡片**（`ask_user`）引导下一步深度研究动作。
 
 <table>
   <tr>
@@ -494,3 +494,10 @@ cd ..
 
 - **本地优先的数据主权**：所有 API 密钥（`config.json`）、本地数据库（`data/`）、私有文档（`docs/`）与向量缓存均完全存储于你的个人设备中，并已通过 `.gitignore` 严格排除在版本控制之外。
 - **投研免责声明**：O2 提供的行情看板、风险雷达、新闻情绪分析与量化回测功能仅用于学术研究、数据分析与信息参考，**不构成任何形式的投资建议或交易承诺**。
+
+---
+
+## 📄 开源与许可协议
+
+- **O2 本体代码**：采用 **MIT + No Capture License ([MITNC-1.1](./LICENSE))**（`LicenseRef-MITNC-1.1`，源码可见协议）。
+- **第三方依赖独立边界（`AGPL-3.0-only`）**：超级图表内嵌的 Pine Script 运行时依赖 `pinets`（v0.13.1）独立受 **`AGPL-3.0-only`** 协议约束，与 O2 本体 `MITNC-1.1` 边界独立。详见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) 与 [licenses/pinets-AGPL-3.0.txt](./licenses/pinets-AGPL-3.0.txt)。

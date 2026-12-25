@@ -74,6 +74,19 @@ export function useMarket(ctx) {
   let _sseReconnectTimer = 0
   let _intradayKlineTimer = 0
   let _intradaySyncRunning = false
+  const _terminalEventListeners = new Set()
+
+  function subscribeTerminalEvent(fn) {
+    if (typeof fn !== 'function') return () => {}
+    _terminalEventListeners.add(fn)
+    return () => { _terminalEventListeners.delete(fn) }
+  }
+
+  function _emitTerminalEvent(topic, data) {
+    for (const fn of _terminalEventListeners) {
+      try { fn(topic, data) } catch (_e) { /* ignore listener error */ }
+    }
+  }
 
   function isIntradayInterval(iv) {
     return iv === '5m' || iv === '15m' || iv === '30m' || iv === '60m'
@@ -596,9 +609,14 @@ export function useMarket(ctx) {
   }
 
   function connectTerminalStream() {
+    _bindVisibilityReconnect()
     startIntradayKlineLoop()
     if (typeof EventSource === 'undefined') return
-    if (_sseSource) return
+    if (_sseSource && _sseSource.readyState !== 2) return
+    if (_sseSource) {
+      try { _sseSource.close() } catch (_e) { /* ignore */ }
+      _sseSource = null
+    }
     clearTimeout(_sseReconnectTimer)
     try {
       const es = new EventSource('/api/stream/terminal')
@@ -628,8 +646,34 @@ export function useMarket(ctx) {
           if (d._meta && d._meta.open_markets) terminalBusState.openMarkets = d._meta.open_markets
         } else if (msg.topic === 'watchlist_quote' && d && d.secid && d.quote) {
           patchWatchlistQuote(d.secid, d.quote)
+        } else if (msg.topic === 'watchlist_quotes_batch' && d && typeof d === 'object') {
+          const cur = marketOverview.watchlist || []
+          if (cur.length) {
+            let changed = false
+            const next = cur.map((w) => {
+              const q = w && w.secid ? d[w.secid] : null
+              if (!q || q.price == null) return w
+              if (w.price === q.price && w.pct === q.pct && w.chg === q.chg) return w
+              changed = true
+              return {
+                ...w,
+                price: q.price ?? w.price,
+                chg: q.chg ?? w.chg,
+                pct: q.pct ?? w.pct,
+              }
+            })
+            if (changed) marketOverview.watchlist = next
+          }
         } else if (msg.topic === 'bar_ticks' && d) {
           applyBarTicks(d)
+          _emitTerminalEvent('bar_ticks', d)
+        } else if (msg.topic === 'live_bars' && d) {
+          _emitTerminalEvent('live_bars', d)
+        } else if (msg.topic === 'kline_updated' && d) {
+          if (d.secid && d.interval) {
+            _klineClientCache.delete(_klineCacheKey(d.secid, d.interval))
+          }
+          _emitTerminalEvent('kline_updated', d)
         } else if (msg.topic === 'movers' && d && d.ok) {
           marketMovers.gainers = d.gainers || []
           marketMovers.losers = d.losers || []
@@ -667,12 +711,26 @@ export function useMarket(ctx) {
         terminalBusState.connected = false
         try { es.close() } catch (_e) { /* ignore */ }
         if (_sseSource === es) _sseSource = null
-        if (typeof document !== 'undefined' && !document.hidden) {
-          clearTimeout(_sseReconnectTimer)
-          _sseReconnectTimer = setTimeout(() => connectTerminalStream(), 5000)
-        }
+        clearTimeout(_sseReconnectTimer)
+        const delay = (typeof document !== 'undefined' && document.hidden) ? 15000 : 3500
+        _sseReconnectTimer = setTimeout(() => connectTerminalStream(), delay)
       }
     } catch (_e) { /* ignore */ }
+  }
+
+  let _visListenerBound = false
+  function _onPageResume() {
+    if (typeof document !== 'undefined' && document.hidden) return
+    if (!_sseSource || _sseSource.readyState === 2) {
+      clearTimeout(_sseReconnectTimer)
+      connectTerminalStream()
+    }
+  }
+  function _bindVisibilityReconnect() {
+    if (_visListenerBound || typeof document === 'undefined') return
+    _visListenerBound = true
+    document.addEventListener('visibilitychange', _onPageResume)
+    if (typeof window !== 'undefined') window.addEventListener('focus', _onPageResume)
   }
 
   async function syncVisibleIntradayKlines() {
@@ -772,6 +830,11 @@ export function useMarket(ctx) {
   function disconnectTerminalStream() {
     clearTimeout(_sseReconnectTimer)
     stopIntradayKlineLoop()
+    if (_visListenerBound && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', _onPageResume)
+      if (typeof window !== 'undefined') window.removeEventListener('focus', _onPageResume)
+      _visListenerBound = false
+    }
     if (_sseSource) {
       try { _sseSource.close() } catch (_e) { /* ignore */ }
       _sseSource = null
@@ -1305,6 +1368,7 @@ export function useMarket(ctx) {
     terminalBusState,
     connectTerminalStream,
     disconnectTerminalStream,
+    subscribeTerminalEvent,
     geoExpandedIds,
     toggleGeoExpand,
     macroFxGrid,

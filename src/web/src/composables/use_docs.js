@@ -1,5 +1,5 @@
 import { shallowRef, ref, reactive, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue/dist/vue.esm-bundler.js'
-import { Modal } from 'ant-design-vue'
+import { uiConfirm } from '../components/ui/index.js'
 import { DOC_TYPE_MAP, CHUNK_PROFILE_LABELS, DOC_TYPE_SPECS, IMAGE_EXT, INGEST_ACCEPT } from '../core/constants.js'
 import { api } from '../core/api.js'
 import { auiMessage as message } from '../aui_components.js'
@@ -685,10 +685,10 @@ export function useDocs(ctx) {
   function measureTable() {
     const wrap = tableCard.value
     if (!wrap) return
-    const pag = wrap.querySelector('.ant-table-pagination')
-    const head = wrap.querySelector('.ant-table-header') || wrap.querySelector('.ant-table-thead')
-    const pagH = pag ? pag.getBoundingClientRect().height : 48
-    const headH = head ? head.getBoundingClientRect().height : 39
+    const pag = wrap.querySelector('.ui-table-pagination')
+    const head = wrap.querySelector('.ui-table-header')
+    const pagH = pag ? pag.getBoundingClientRect().height : 45
+    const headH = head ? head.getBoundingClientRect().height : 37
     tableY.value = Math.max(180, Math.floor(wrap.clientHeight - pagH - headH))
   }
 
@@ -1155,7 +1155,7 @@ export function useDocs(ctx) {
     return {
       draggable: true,
       onClick: (e) => {
-        if (e.target.closest('.doc-op, .ant-dropdown, .ant-dropdown-menu')) return
+        if (e.target.closest('.doc-op, .aui-dropdown-content, [data-shadcn-portal], [data-reka-popper-content-wrapper]')) return
         activeTreeDocId.value = record.id
         if (record.project) {
           treeExpanded[treeKeyProject(record.project)] = true
@@ -1419,7 +1419,7 @@ export function useDocs(ctx) {
       })
     }
     if (n > 0) {
-      Modal.confirm({
+      uiConfirm({
         title: `删除${label}及其下 ${n} 份文件？`,
         content: '确认后仍可在右下角 3 秒内点击 Undo 撤销。',
         okText: '删除',
@@ -1474,7 +1474,7 @@ export function useDocs(ctx) {
   }
 
   function confirmClearKnowledgeBase() {
-    Modal.confirm({
+    uiConfirm({
       title: '彻底清空当前 Agent 内的全部知识库资料？',
       content: '将清空本软件内所有文档记录、全文与向量索引、OCR 缓存及内部托管副本，并将知识库目录切换为内部独立目录（绝不删除你桌面或其它位置的原始文件）。',
       okText: '确认清空',
@@ -2181,7 +2181,7 @@ export function useDocs(ctx) {
     }
     if (key !== '已废止' && key !== '现行' && key !== '试行') return
     const label = key === '已废止' ? '废止' : key
-    Modal.confirm({
+    uiConfirm({
       title: `将「${record.title || '该文件'}」标记为${label}？`,
       okText: '确定',
       cancelText: '取消',

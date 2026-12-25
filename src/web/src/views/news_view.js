@@ -22,26 +22,30 @@ export const NewsView = {
               </button>
             </div>
 
-            <a-select v-model:value="newsFilters.category" :bordered="false" class="news-cat-sel" style="width:106px" size="small" @change="runNewsSearch(true)">
-              <a-select-option value="all">全部分类</a-select-option>
-              <a-select-option v-for="cat in newsCategories" :key="cat" :value="cat">{{ cat }}</a-select-option>
-            </a-select>
+            <ui-select v-model:value="newsFilters.category" :bordered="false" class="news-cat-sel" style="width:106px" size="small" @change="runNewsSearch(true)">
+              <ui-select-option value="all">全部分类</ui-select-option>
+              <ui-select-option v-for="cat in newsCategories" :key="cat" :value="cat">{{ cat }}</ui-select-option>
+            </ui-select>
 
-            <span class="o2-vsep"></span>
-            <div class="o2-text-tabs">
-              <button v-for="hw in [{h:1,l:'1H'},{h:6,l:'6H'},{h:24,l:'24H'},{h:168,l:'7D'},{h:0,l:'全部'}]" :key="hw.h"
-                      type="button" :class="['o2-text-tab', newsFilters.hours === hw.h ? 'on' : '']"
-                      @click="newsFilters.hours = hw.h; runNewsSearch(true)">{{ hw.l }}</button>
-            </div>
+            <ui-separator orientation="vertical" />
+            <ui-tabs :model-value="String(newsFilters.hours)" @update:model-value="(v) => { newsFilters.hours = Number(v); runNewsSearch(true) }">
+              <ui-tabs-list class="h-7">
+                <ui-tabs-trigger v-for="hw in [{h:1,l:'1H'},{h:6,l:'6H'},{h:24,l:'24H'},{h:168,l:'7D'},{h:0,l:'全部'}]" :key="hw.h" :value="String(hw.h)" class="px-2">
+                  {{ hw.l }}
+                </ui-tabs-trigger>
+              </ui-tabs-list>
+            </ui-tabs>
 
-            <span class="o2-vsep"></span>
-            <div class="o2-text-tabs">
-              <button v-for="lg in [{id:'all',l:L('All','全部')},{id:'zh',l:L('ZH','中')},{id:'en',l:L('EN','英')},{id:'ru',l:L('RU','俄')},{id:'ja',l:L('JA','日')}]" :key="lg.id"
-                      type="button" :class="['o2-text-tab', newsFilters.lang === lg.id ? 'on' : '']"
-                      @click="newsFilters.lang = lg.id; runNewsSearch(true)">{{ lg.l }}</button>
-            </div>
+            <ui-separator orientation="vertical" />
+            <ui-tabs :model-value="newsFilters.lang" @update:model-value="(v) => { newsFilters.lang = v; runNewsSearch(true) }">
+              <ui-tabs-list class="h-7">
+                <ui-tabs-trigger v-for="lg in [{id:'all',l:L('All','全部')},{id:'zh',l:L('ZH','中')},{id:'en',l:L('EN','英')},{id:'ru',l:L('RU','俄')},{id:'ja',l:L('JA','日')}]" :key="lg.id" :value="lg.id" class="px-2">
+                  {{ lg.l }}
+                </ui-tabs-trigger>
+              </ui-tabs-list>
+            </ui-tabs>
 
-            <span class="o2-vsep"></span>
+            <ui-separator orientation="vertical" />
             <button type="button" :class="['o2-text-tab', newsFilters.unread ? 'on' : '']"
                     :aria-pressed="!!newsFilters.unread"
                     @click="newsFilters.unread = !newsFilters.unread; runNewsSearch(true)">

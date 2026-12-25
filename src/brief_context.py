@@ -117,7 +117,7 @@ def _summarize_custom_widget(
     w: dict[str, Any],
     custom_map: dict[str, dict[str, Any]],
 ) -> str:
-    """Extract concise quantitative facts from a custom_echarts / lightweight live script widget."""
+    """Extract concise quantitative facts from a custom_echarts live script widget."""
     cfg = w.get("config") if isinstance(w.get("config"), dict) else {}
     cid = str(cfg.get("customWidgetId") or cfg.get("widget_id") or "")
     rec = custom_map.get(cid) or {}
@@ -141,63 +141,47 @@ def _summarize_custom_widget(
             if sub and len(sub) >= 4:
                 bits.append(sub[:140])
 
-        # 2. Extract latest numeric values from series (supports both ECharts and Lightweight specs)
-        if opt.get("__engine") == "lightweight":
-            l_ser = opt.get("series") or []
-            s_parts = []
-            for s in l_ser[:4]:
-                if not isinstance(s, dict):
-                    continue
-                dat = s.get("data") or []
-                if not dat:
-                    continue
-                val = _extract_last_num(dat[-1])
-                snm = str(s.get("name") or s.get("title") or s.get("type") or "序列")
-                if val is not None:
-                    s_parts.append(f"{snm}={val:.4g}")
-            if s_parts:
-                bits.append("最新: " + ", ".join(s_parts))
-        else:
-            x_obj = opt.get("xAxis")
-            if isinstance(x_obj, list) and x_obj:
-                x_obj = x_obj[0]
-            x_labels = (x_obj.get("data") or []) if isinstance(x_obj, dict) else []
-            y_obj = opt.get("yAxis")
-            if isinstance(y_obj, list) and y_obj:
-                y_obj = y_obj[0]
-            y_labels = (y_obj.get("data") or []) if isinstance(y_obj, dict) else []
-            cat_labels = x_labels if (isinstance(x_labels, list) and x_labels) else (y_labels if isinstance(y_labels, list) else [])
+        # 2. Extract latest numeric values from ECharts series
+        x_obj = opt.get("xAxis")
+        if isinstance(x_obj, list) and x_obj:
+            x_obj = x_obj[0]
+        x_labels = (x_obj.get("data") or []) if isinstance(x_obj, dict) else []
+        y_obj = opt.get("yAxis")
+        if isinstance(y_obj, list) and y_obj:
+            y_obj = y_obj[0]
+        y_labels = (y_obj.get("data") or []) if isinstance(y_obj, dict) else []
+        cat_labels = x_labels if (isinstance(x_labels, list) and x_labels) else (y_labels if isinstance(y_labels, list) else [])
 
-            ser_list = opt.get("series") or []
-            s_parts = []
-            for s in ser_list[:5]:
-                if not isinstance(s, dict):
+        ser_list = opt.get("series") or []
+        s_parts = []
+        for s in ser_list[:5]:
+            if not isinstance(s, dict):
+                continue
+            dat = s.get("data") or []
+            if not dat or not isinstance(dat, list):
+                continue
+            snm = str(s.get("name") or "").strip()
+            stype = str(s.get("type") or "")
+            # For categorical bar charts with <= 12 bars and no series name (like chokepoints), pair labels & values
+            if stype == "bar" and cat_labels and len(cat_labels) == len(dat) and len(dat) <= 14 and len(ser_list) <= 2:
+                paired = []
+                for lbl, pt in zip(cat_labels, dat):
+                    v = _extract_last_num(pt)
+                    if v is not None:
+                        paired.append((str(lbl), v))
+                if paired:
+                    head_p = paired[:4]
+                    txt = ", ".join(f"{k}:{v:g}" for k, v in head_p)
+                    s_parts.append(f"{snm + ':' if snm else ''}{txt}")
                     continue
-                dat = s.get("data") or []
-                if not dat or not isinstance(dat, list):
-                    continue
-                snm = str(s.get("name") or "").strip()
-                stype = str(s.get("type") or "")
-                # For categorical bar charts with <= 12 bars and no series name (like chokepoints), pair labels & values
-                if stype == "bar" and cat_labels and len(cat_labels) == len(dat) and len(dat) <= 14 and len(ser_list) <= 2:
-                    paired = []
-                    for lbl, pt in zip(cat_labels, dat):
-                        v = _extract_last_num(pt)
-                        if v is not None:
-                            paired.append((str(lbl), v))
-                    if paired:
-                        head_p = paired[:4]
-                        txt = ", ".join(f"{k}:{v:g}" for k, v in head_p)
-                        s_parts.append(f"{snm + ':' if snm else ''}{txt}")
-                        continue
-                # Otherwise take latest point (and prev delta if time series)
-                val_last = _extract_last_num(dat[-1])
-                if val_last is not None:
-                    lbl_last = str(cat_labels[-1]) if (cat_labels and len(cat_labels) == len(dat)) else ""
-                    tag = snm or lbl_last or stype or "数值"
-                    s_parts.append(f"{tag}={val_last:.4g}")
-            if s_parts:
-                bits.append("; ".join(s_parts[:4]))
+            # Otherwise take latest point (and prev delta if time series)
+            val_last = _extract_last_num(dat[-1])
+            if val_last is not None:
+                lbl_last = str(cat_labels[-1]) if (cat_labels and len(cat_labels) == len(dat)) else ""
+                tag = snm or lbl_last or stype or "数值"
+                s_parts.append(f"{tag}={val_last:.4g}")
+        if s_parts:
+            bits.append("; ".join(s_parts[:4]))
 
     # 3. Fallback to concise description if no structured series/subtext was extracted
     if not bits and desc and "交互式数据可视化" not in desc:
