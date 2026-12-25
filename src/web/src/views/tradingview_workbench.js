@@ -1732,24 +1732,32 @@ export const TradingViewWorkbench = {
           strokeClipped(true, true, splitCol)
         }
 
-        // Layer 3b: Slow Narrative Trend curve (30-day half-life dashed regime line)
+        // Layer 3b: Slow Narrative Trend curve (20-bar EMA dashed regime line)
         if (params.layerNarrative !== false && Array.isArray(res.narrativeScore) && res.narrativeScore.length) {
-          const slowPts = []
+          const slowRuns = []
+          let slowRun = []
           for (let i = loIdx; i <= hiIdx; i++) {
             const v = Number(res.narrativeScore[i] || 0)
             if (Math.abs(v) > 0.008) {
-              slowPts.push([idxToX(i + 0.5, layout), valToY(v)])
+              slowRun.push({ x: idxToX(i + 0.5, layout), y: valToY(v) })
+            } else {
+              if (slowRun.length >= 2) slowRuns.push(slowRun)
+              slowRun = []
             }
           }
-          if (slowPts.length >= 2) {
+          if (slowRun.length >= 2) slowRuns.push(slowRun)
+          if (slowRuns.length) {
+            const isDarkTheme = rootRef.value && rootRef.value.getAttribute('data-theme') === 'dark'
             g.save()
             g.setLineDash([4, 3])
-            g.strokeStyle = dark ? 'rgba(148, 163, 184, 0.72)' : 'rgba(71, 85, 105, 0.65)'
+            g.strokeStyle = isDarkTheme ? 'rgba(148, 163, 184, 0.78)' : 'rgba(71, 85, 105, 0.72)'
             g.lineWidth = isOverlay ? 1.1 : 1.35
             g.lineJoin = 'round'
-            g.beginPath()
-            traceMonotoneNews(slowPts, smooth, true)
-            g.stroke()
+            for (const seg of slowRuns) {
+              g.beginPath()
+              traceMonotoneNews(seg, smooth, true)
+              g.stroke()
+            }
             g.restore()
           }
         }

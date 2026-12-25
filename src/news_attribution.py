@@ -272,37 +272,35 @@ CAUSAL_FACTORS: dict[str, dict[str, Any]] = {
     "OIL_SHOCK": {
         "label_zh": "油价冲击",
         "label_en": "Oil Shock",
-        "pos_kws": ("油价大涨", "原油飙升", "减产", "霍尔木兹", "油气供应中断", "油轮遇袭", "oil surges", "oil jumps", "OPEC cuts", "Hormuz", "supply disruption"),
-        "neg_kws": ("油价暴跌", "原油大跌", "增产", "库存大增", "oil plunges", "oil tumbles", "OPEC hikes output"),
+        "pos_kws": ("油价大涨", "原油飙升", "OPEC减产", "霍尔木兹海峡", "油气供应中断", "油轮遇袭", "oil surges", "oil jumps", "OPEC cuts", "Strait of Hormuz"),
+        "neg_kws": ("油价暴跌", "原油大跌", "OPEC增产", "原油库存大增", "oil plunges", "oil tumbles", "OPEC hikes output"),
         "effects": {
             "OIL_GAS": 0.90,
             "SHIPPING_LOGISTICS": 0.65,
             "COAL_CHEMICAL": 0.55,
             "AIRLINES": -0.80,
             "EV_BATTERY": 0.35,
-            "US_EQ": -0.30,
         },
     },
     "US_RATE_TIGHTENING": {
         "label_zh": "美债利率",
         "label_en": "US Rates",
-        "pos_kws": ("鹰派", "推迟降息", "加息", "通胀反弹", "美债收益率飙升", "hawkish", "rate hike", "higher for longer", "yields surge", "hotter CPI"),
-        "neg_kws": ("降息", "鸽派", "通胀降温", "降息预期升温", "美债收益率回落", "rate cut", "dovish", "cooling CPI", "yields fall"),
+        "pos_kws": ("美联储鹰派", "推迟降息", "美联储加息", "美通胀反弹", "美债收益率飙升", "Fed hawkish", "Fed rate hike", "higher for longer", "Treasury yields surge", "hotter US CPI"),
+        "neg_kws": ("美联储降息", "美联储鸽派", "美通胀降温", "降息预期升温", "美债收益率大跌", "Fed rate cut", "Fed dovish", "cooling US CPI", "Treasury yields fall"),
         "effects": {
             "FX_USD": 0.85,
             "GOLD_PRECIOUS": -0.78,
             "RATES_BOND": -0.85,
             "US_EQ": -0.58,
             "HK_EQ": -0.62,
-            "AI_COMPUTE": -0.45,
             "CRYPTO_WEB3": -0.55,
         },
     },
     "CN_STIMULUS": {
         "label_zh": "国内宽松",
         "label_en": "CN Stimulus",
-        "pos_kws": ("降准", "降息", "LPR下调", "财政刺激", "特别国债", "以旧换新", "稳增长", "提振消费", "政治局会议利好", "PBOC cuts", "China stimulus", "RRR cut"),
-        "neg_kws": ("社融低于预期", "信贷收缩", "通缩压力", "监管收紧", "China credit miss"),
+        "pos_kws": ("央行降准", "央行降息", "LPR下调", "财政刺激", "特别国债", "以旧换新", "政治局会议", "PBOC cuts", "China stimulus", "RRR cut"),
+        "neg_kws": ("社融低于预期", "信贷收缩", "China credit miss"),
         "effects": {
             "CN_EQ": 0.88,
             "CN_STAR_TECH": 0.80,
@@ -316,40 +314,36 @@ CAUSAL_FACTORS: dict[str, dict[str, Any]] = {
     "AI_CAPEX": {
         "label_zh": "AI算力周期",
         "label_en": "AI Capex",
-        "pos_kws": ("资本开支上调", "算力需求爆发", "GPU供不应求", "大模型突破", "智算中心", "AI capex", "AI demand surges", "Blackwell", "data center boom"),
-        "neg_kws": ("AI资本开支放缓", "算力过剩", "砍单", "AI泡沫", "AI capex cut", "order cut"),
+        "pos_kws": ("资本开支上调", "算力需求爆发", "GPU供不应求", "智算中心", "AI capex", "AI demand surges", "Blackwell", "data center boom"),
+        "neg_kws": ("AI资本开支放缓", "算力过剩", "AI砍单", "AI泡沫", "AI capex cut"),
         "effects": {
             "AI_COMPUTE": 0.92,
             "SEMICONDUCTOR": 0.82,
             "CN_STAR_TECH": 0.75,
             "CLOUD_SOFTWARE": 0.65,
-            "US_EQ": 0.45,
         },
     },
     "CHIP_RESTRICTIONS": {
         "label_zh": "芯片管制",
         "label_en": "Chip Curbs",
-        "pos_kws": ("出口管制", "芯片禁令", "实体清单", "光刻机限制", "export controls", "chip ban", "entity list", "chip curbs"),
-        "neg_kws": ("放宽出口", "恢复供货", "解除限制", "ease chip curbs", "export license"),
+        "pos_kws": ("芯片出口管制", "芯片禁令", "半导体出口管制", "光刻机限制", "chip export controls", "chip ban", "semiconductor curbs"),
+        "neg_kws": ("放宽芯片出口", "恢复芯片供货", "ease chip curbs", "chip export license"),
         "effects": {
             "CN_STAR_TECH": 0.55,  # Domestic substitution catalyst in China STAR tech
             "SEMICONDUCTOR": -0.55,  # Global chip supply-chain drag
-            "US_EQ": -0.35,
         },
     },
     "GEO_RISK": {
         "label_zh": "地缘避险",
         "label_en": "Geo Risk",
-        "pos_kws": ("空袭", "导弹", "军事冲突", "升级", "制裁升级", "封锁海峡", "airstrike", "missile", "escalation", "war widens", "sanctions"),
-        "neg_kws": ("停火", "和平谈判", "达成协议", "局势缓和", "ceasefire", "peace talks", "de-escalation", "truce"),
+        "pos_kws": ("发动空袭", "导弹袭击", "军事冲突升级", "封锁霍尔木兹", "全面制裁", "airstrike", "missile strike", "war escalates", "Strait blockade"),
+        "neg_kws": ("达成停火", "停火协议", "和平谈判突破", "ceasefire deal", "peace agreement", "truce reached"),
         "effects": {
             "GOLD_PRECIOUS": 0.85,
             "OIL_GAS": 0.78,
             "DEFENSE_AERO": 0.75,
             "SHIPPING_LOGISTICS": 0.68,
             "AIRLINES": -0.70,
-            "EU_JP_EQ": -0.50,
-            "US_EQ": -0.40,
         },
     },
 }
@@ -848,7 +842,8 @@ def fetch_concentric_candidates(
                         _merge(d, "L1", 0.78, f"成分·{hit_c}")
 
             # ---- L2: Standard 35-Topic Sector / Theme Resonance (via topics_json + keyword fallback) ----
-            if topics:
+            want_l2 = bool(topics) and (asset_class != "stock" or len(by_id) < 5)
+            if want_l2:
                 # Query by persisted topics_json AND topic keywords for un-backfilled legacy rows
                 conds = []
                 params = [start_ts, end_ts]
@@ -866,11 +861,11 @@ def fetch_concentric_candidates(
                         conds.append("(instr(lower(IFNULL(ni.title_zh,'')), ?) > 0 OR instr(lower(IFNULL(ni.title_orig,'')), ?) > 0)")
                         params.extend([kl, kl])
                 if conds:
-                    min_imp = 2 if asset_class in ("index", "etf", "commodity", "fx", "crypto") else 3
+                    min_imp = 3 if asset_class in ("index", "etf", "commodity", "fx", "crypto") else 4
                     l2_rows = c.execute(
                         f"{base_select} WHERE IFNULL(ni.is_canonical,1)=1 AND ni.published_at >= ? AND ni.published_at <= ? "
                         f"AND IFNULL(ni.impact, 2) >= ? AND ({' OR '.join(conds)}) "
-                        f"ORDER BY ni.impact DESC, ni.published_at DESC LIMIT 420",
+                        f"ORDER BY ni.impact DESC, ni.published_at DESC LIMIT 240",
                         [params[0], params[1], min_imp, *params[2:]],
                     ).fetchall()
                     for r in l2_rows:
@@ -895,7 +890,7 @@ def fetch_concentric_candidates(
                     # Fetch recent high-impact macro/geo/industry shocks in window
                     l3_rows = c.execute(
                         f"{base_select} WHERE IFNULL(ni.is_canonical,1)=1 AND ni.published_at >= ? AND ni.published_at <= ? "
-                        f"AND IFNULL(ni.impact, 0) >= 3 ORDER BY ni.impact DESC, ni.published_at DESC LIMIT 320",
+                        f"AND IFNULL(ni.impact, 0) >= 4 ORDER BY ni.impact DESC, ni.published_at DESC LIMIT 120",
                         (start_ts, end_ts),
                     ).fetchall()
                     for r in l3_rows:
@@ -1106,8 +1101,8 @@ def fetch_symbol_wire_sync(news_store, secid: str, name: str = "", force: bool =
             for it in fetched:
                 title = it["title"]
                 url = it["url"]
-                uid = hashlib.sha1(f"wire:{sid}:{url or title}".encode("utf-8")).hexdigest()[:24]
-                if c.execute("SELECT 1 FROM news_items WHERE uid=?", (uid,)).fetchone():
+                guid = hashlib.sha1(f"wire:{sid}:{url or title}".encode("utf-8")).hexdigest()[:24]
+                if c.execute("SELECT 1 FROM news_items WHERE guid_hash=?", (guid,)).fetchone():
                     continue
                 if url and c.execute("SELECT 1 FROM news_items WHERE url=?", (url,)).fetchone():
                     continue
@@ -1124,12 +1119,12 @@ def fetch_symbol_wire_sync(news_store, secid: str, name: str = "", force: bool =
                 if has_topics:
                     cur = c.execute(
                         """INSERT INTO news_items
-                           (uid, feed_id, feed_name, category, lang, title_orig, summary_orig,
+                           (guid_hash, feed_id, feed_name, category, lang, title_orig, summary_orig,
                             title_zh, summary_zh, title_en, summary_en, url, published_at, fetched_at,
                             l1_status, sentiment, impact, topics_json, is_canonical)
                            VALUES (?, 'ticker_wire', ?, '个股', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'done', ?, 3, ?, 1)""",
                         (
-                            uid, it["feed_name"], it["lang"], title, it["summary"],
+                            guid, it["feed_name"], it["lang"], title, it["summary"],
                             zh_t, zh_s, en_t, en_s, url, it["published_at"], now_int,
                             sent, json.dumps(topics, ensure_ascii=False),
                         ),
@@ -1137,12 +1132,12 @@ def fetch_symbol_wire_sync(news_store, secid: str, name: str = "", force: bool =
                 else:
                     cur = c.execute(
                         """INSERT INTO news_items
-                           (uid, feed_id, feed_name, category, lang, title_orig, summary_orig,
+                           (guid_hash, feed_id, feed_name, category, lang, title_orig, summary_orig,
                             title_zh, summary_zh, title_en, summary_en, url, published_at, fetched_at,
                             l1_status, sentiment, impact, is_canonical)
                            VALUES (?, 'ticker_wire', ?, '个股', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'done', ?, 3, 1)""",
                         (
-                            uid, it["feed_name"], it["lang"], title, it["summary"],
+                            guid, it["feed_name"], it["lang"], title, it["summary"],
                             zh_t, zh_s, en_t, en_s, url, it["published_at"], now_int,
                             sent,
                         ),
@@ -1186,3 +1181,46 @@ def trigger_symbol_wire_async(news_store, secid: str, name: str = "", on_done=No
 
     threading.Thread(target=_worker, daemon=True, name=f"o2-wire-{sid[:16]}").start()
     return True
+
+
+def backfill_news_topics(news_store, batch_size: int = 3000, max_rows: int = 200000) -> dict[str, int]:
+    """Fast local zero-LLM backfill of standard 35 topics_json for historical news_items."""
+    if news_store is None:
+        return {"scanned": 0, "tagged": 0}
+    scanned = 0
+    tagged = 0
+    last_id = 0
+    try:
+        while scanned < max_rows:
+            with news_store.con() as c:
+                cols = {r[1] for r in c.execute("PRAGMA table_info(news_items)").fetchall()}
+                if "topics_json" not in cols:
+                    return {"scanned": scanned, "tagged": tagged}
+                rows = c.execute(
+                    """SELECT id, title_zh, title_orig, summary_zh, summary_orig
+                       FROM news_items
+                       WHERE id > ? AND (topics_json IS NULL OR topics_json = '' OR topics_json = '[]')
+                       ORDER BY id ASC LIMIT ?""",
+                    (last_id, int(batch_size)),
+                ).fetchall()
+            if not rows:
+                break
+            updates: list[tuple[str, int]] = []
+            for r in rows:
+                rid = int(r["id"])
+                last_id = rid
+                scanned += 1
+                blob = f"{r['title_zh'] or ''} {r['title_orig'] or ''} {(r['summary_zh'] or r['summary_orig'] or '')[:220]}"
+                tps = classify_topics(blob, max_topics=4)
+                if tps:
+                    updates.append((json.dumps(tps, ensure_ascii=False), rid))
+                    tagged += 1
+                else:
+                    # Mark scanned empty rows so subsequent startups skip them
+                    updates.append(('["NONE"]', rid))
+            if updates:
+                with news_store._write_lock, news_store.con() as c:
+                    c.executemany("UPDATE news_items SET topics_json=? WHERE id=?", updates)
+    except Exception:
+        pass
+    return {"scanned": scanned, "tagged": tagged}

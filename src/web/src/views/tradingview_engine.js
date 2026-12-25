@@ -788,8 +788,8 @@ export function calcNewsFlow(bars, markers, params = {}, interval = '1d', timeTo
   const narrativeScore = new Array(n).fill(0)
 
   let acc = 0
-  let slowAcc = 0
-  const slowDecay = Math.exp(-Math.LN2 * (barHours / (30 * 24 * Math.max(0.5, horizonScale))))
+  let slowEma = 0
+  const slowAlpha = 2 / (Math.max(8, Math.round(20 * horizonScale)) + 1)
   let activeHorizonH = 48
   let inSplitRegime = false
 
@@ -828,7 +828,6 @@ export function calcNewsFlow(bars, markers, params = {}, interval = '1d', timeTo
       disagreement[i] = dis
 
       const shock = sScore * (0.75 + str * 0.45)
-      slowAcc = slowAcc * slowDecay + sScore * (0.35 + str * 0.22)
       if (isConf) {
         inSplitRegime = true
         acc = reversalReset ? (prevDecayed * 0.4 + shock) : (prevDecayed + shock)
@@ -851,14 +850,17 @@ export function calcNewsFlow(bars, markers, params = {}, interval = '1d', timeTo
       }
     } else {
       acc = prevDecayed
-      slowAcc = slowAcc * slowDecay
     }
 
+    // Soft-clamp acc so consecutive days preserve dynamic nuance instead of flatlining at +-1.0
+    acc = Math.max(-3.0, Math.min(3.0, acc))
     if (Math.abs(acc) < 0.08 && !conflicted[i]) inSplitRegime = false
     splitRegime[i] = inSplitRegime
     activeHorizon[i] = activeHorizonH * horizonScale
-    flowScore[i] = Math.tanh(acc * 0.85)
-    narrativeScore[i] = Math.tanh(slowAcc * 0.55)
+    const fs = Math.tanh(acc * 0.58)
+    flowScore[i] = fs
+    slowEma = i === 0 ? fs : (slowEma + slowAlpha * (fs - slowEma))
+    narrativeScore[i] = slowEma
   }
 
   return { flowScore, narrativeScore, impulse, strength, conflicted, splitRegime, disagreement, reversed, activeHorizon, markerByBar }
